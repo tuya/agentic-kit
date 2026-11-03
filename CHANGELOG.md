@@ -35,6 +35,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 ### Changed
 
 - pal — prefer PSRAM for ESP-IDF PAL allocations, with internal RAM fallback (#48).
+- iot-client — increase the default HTTP timeout from 5 to 10 seconds (#48).
 - **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
   - Run MQTT processing to send queued messages. A full publish queue returns `OPRT_MQTT_QUEUE_FULL`.
 - ci — GitLab pipelines run the same job set at three moments: merge-request events (a detached pipeline on the MR head, satisfying the project's "Pipelines must succeed" gate), `master`/`main` pushes (the merge itself, plus `pages`), and manual pipelines (`IS_RELEASE=true` releases skip the history gitleaks scan); bare branch and tag pushes no longer run GitLab CI — open the MR (GitHub's push CI still covers `feature/**` directly) (PR pending).
