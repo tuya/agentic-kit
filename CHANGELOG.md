@@ -12,6 +12,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Added
 
+- tuya-lan — discovery, Session, local DP and network failure diagnostics without logging message bodies (#48).
 - iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
   - Complete `PUBACK` packets in the current receive batch are handled before pending publishes expire.
 - iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR pending).
@@ -19,7 +20,13 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 - ci — GitLab pipeline mirrors the GitHub checks (sanitizers, POSIX examples) and adds the valgrind leak, CodeScan and gitleaks secret-detection gates (GitLab MR !5).
   - External contributions must pass the CodeScan gate; `BLOCK_ON_VULN=false` switches it to report-only.
 - Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
+- biz-client — `AGENTIC_KIT_BIZ_LOG_LEVEL` lowers business-service logs below the SDK-wide ceiling (#48).
 - biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
+- tuya-lan — application-driven LAN 3.5 discovery, authenticated Sessions and local DP control (#48).
+  - Opt in with CMake `AGENTIC_KIT_ENABLE_LAN=ON` or ESP-IDF `CONFIG_AGENTIC_KIT_ENABLE_LAN=y`; both default off.
+  - Server/datagram callbacks are optional members of `pal_t`; custom LAN ports must implement them. Rebuild consumers after the layout change and pass only `config.pal`.
+- iot-client — `iot_client_apply_local_dps()` validates local DP controls, marks changes dirty and invokes existing callbacks (#48).
+
 - iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).
   - `iot_client_get_binding_status()` reuses an existing client's endpoint and TLS settings.
 - Examples — `unbind_demo` checks cloud binding status before client initialization/reconnect and after a removal notice (#44).
@@ -39,6 +46,10 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Fixed
 
+- tuya-lan — close affected Sessions immediately on protocol, callback, resource and report/send errors, including unexpected pre-authentication Frames (#48).
+- tuya-lan — include device identity in query replies (#48).
+- tuya-lan — align discovery Frames, App reply port and handshake payload lengths with TuyaOpen LAN 3.5 (#48).
+- pal — socket handle allocation failures emit an explicit allocation diagnostic (#48).
 - iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).
 - iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
   - The stall window is `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 s default); an `ack_timeout_ms` longer than it is cut short with `IOT_PUBLISH_ACK_DISCONNECTED`.
