@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Historical bare `(#N)` references identify [GitHub PRs](https://github.com/tuya/agentic-kit/pulls).
 New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## [Unreleased]
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
@@ -27,6 +29,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
   - Build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000 ms).
 - **BREAKING** pal, SDK-wide — mandatory `wal_clock_time` supplies Unix UTC milliseconds for cloud signing, DP, biz-client, and TAI media/Ping timestamps (warning when unavailable), while `time_ms` fixes FreeRTOS tick-wrap handling (#45).
   - Custom PALs must implement `wal_clock_time` (FreeRTOS defaults to `gettimeofday()`, POSIX to `CLOCK_REALTIME`) and rebuild.
+
 
 ### Fixed
 
