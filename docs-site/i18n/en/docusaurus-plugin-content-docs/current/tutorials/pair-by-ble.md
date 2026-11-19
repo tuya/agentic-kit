@@ -8,6 +8,8 @@ sidebar_position: 7
 
 > Corresponding example: `examples/esp-idf/pair/pair-by-ble/`
 
+For single-mode BLE products, use the [BLE-only activation example](./ble-only-activate.md).
+
 This chapter explains how to Provision a device over BLE (Bluetooth Low Energy) on an embedded device. The Tuya App passes the WiFi credentials and Provisioning token to the device over a BLE connection, so the device can complete Provisioning without a camera or a screen.
 
 ## Applicable scenarios {#适用场景}
