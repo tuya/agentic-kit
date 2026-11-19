@@ -64,6 +64,7 @@ static const pal_t *local_test_base_pal;
 static pal_t local_test_pal;
 static long local_alloc_fail_after = -1;
 static int local_lock_depth;
+static unsigned local_failed_locked_allocs;
 static int local_connect_attempts = -1;
 
 static void *local_test_connect(const char *host, uint16_t port, uint32_t timeout_ms)
@@ -75,7 +76,10 @@ static void *local_test_connect(const char *host, uint16_t port, uint32_t timeou
 
 static void *local_test_malloc(size_t len)
 {
-    if (local_alloc_fail_after == 0) return NULL;
+    if (local_alloc_fail_after == 0) {
+        if (local_lock_depth > 0) ++local_failed_locked_allocs;
+        return NULL;
+    }
     if (local_alloc_fail_after > 0) --local_alloc_fail_after;
     return local_test_base_pal->malloc(len);
 }
@@ -143,13 +147,20 @@ static void save_callback(const char *dp_state_json, void *user_data)
 static int  schema_cb_count;
 static char schema_cb_id[64];
 static char schema_cb_schema[512];
+static bool schema_cb_saw_committed_state;
 
 static void schema_update_callback(const char *schema_id, const char *new_schema, void *user_data)
 {
-    (void)user_data;
     schema_cb_count++;
     strncpy(schema_cb_id, schema_id ? schema_id : "", sizeof(schema_cb_id) - 1);
     strncpy(schema_cb_schema, new_schema ? new_schema : "", sizeof(schema_cb_schema) - 1);
+    if (user_data) {
+        iot_client_t *client = user_data;
+        iot_dp_value_t value;
+        schema_cb_saw_committed_state = local_lock_depth == 0 && client->schema == new_schema &&
+            iot_dp_get(client, 7, &value) == OPRT_OK && value.type == IOT_DP_TYPE_STRING &&
+            strcmp(value.value.string, "") == 0;
+    }
 }
 
 /* ---- message callback capture (report round-trip) ---- */
@@ -909,6 +920,77 @@ static int test_local_dps_allocation_rollback(void)
     return -1;
 }
 
+static int test_schema_upgrade_allocation_rollback(void)
+{
+    static const char current[] =
+        "[{\"id\":1,\"type\":\"bool\"},"
+        "{\"id\":2,\"type\":\"value\"},"
+        "{\"id\":3,\"type\":\"enum\",\"property\":{\"range\":[\"white\",\"warm\",\"cold\"]}},"
+        "{\"id\":4,\"type\":\"string\"},"
+        "{\"id\":5,\"type\":\"raw\"},"
+        "{\"id\":6,\"type\":\"string\"}]";
+    static const char next[] =
+        "[{\"id\":1,\"type\":\"bool\"},"
+        "{\"id\":2,\"type\":\"value\",\"property\":{\"min\":10,\"max\":50}},"
+        "{\"id\":3,\"type\":\"enum\",\"property\":{\"range\":[\"cold\",\"white\"]}},"
+        "{\"id\":4,\"type\":\"string\"},"
+        "{\"id\":5,\"type\":\"raw\"},"
+        "{\"id\":6,\"type\":\"raw\"},"
+        "{\"id\":7,\"type\":\"string\"}]";
+    static const uint8_t raw[] = {0, 1, 0xff};
+    unsigned locked_failures = 0;
+    for (long fail_at = 0; fail_at < 256; ++fail_at) {
+        iot_client_t *client = make_client(&local_test_pal, current);
+        if (!client) return -1;
+        char *candidate = pal_strdup(client->pal, next);
+        if (!candidate) { destroy_client(client); return -1; }
+        const char *original = client->schema;
+        iot_dp_value_t bytes = {.type = IOT_DP_TYPE_RAW, .value.raw = {raw, sizeof(raw)}};
+        iot_dp_restore_json(client, "{\"dps\":{\"1\":true,\"2\":99,\"3\":\"cold\",\"4\":\"retained\",\"6\":\"AAH/\"}}");
+        iot_dp_set(client, 5, &bytes);
+        reset_dp_cb();
+        save_cb_count = schema_cb_count = 0;
+        schema_cb_saw_committed_state = false;
+        iot_dp_set_callback(client, dp_callback, NULL);
+        iot_dp_set_save_callback(client, save_callback, NULL);
+        iot_dp_set_schema_update_callback(client, schema_update_callback, client);
+
+        local_failed_locked_allocs = 0;
+        local_alloc_fail_after = fail_at;
+        int rc = iot_dp_install_schema_upgrade(client, candidate);
+        local_alloc_fail_after = -1;
+        if (local_failed_locked_allocs) ++locked_failures;
+
+        iot_dp_value_t value;
+        bool applied = rc == OPRT_OK;
+        bool ok = local_lock_depth == 0 && dp_cb_count == 0 && save_cb_count == 0 &&
+            iot_dp_get(client, 1, &value) == OPRT_OK && value.value.boolean &&
+            iot_dp_get(client, 2, &value) == OPRT_OK && value.value.integer == (applied ? 10 : 99) &&
+            iot_dp_get(client, 3, &value) == OPRT_OK && value.value.enum_index == (applied ? 0 : 2) &&
+            iot_dp_get(client, 4, &value) == OPRT_OK && strcmp(value.value.string, "retained") == 0 &&
+            iot_dp_get(client, 5, &value) == OPRT_OK && value.value.raw.len == sizeof(raw) &&
+            memcmp(value.value.raw.data, raw, sizeof(raw)) == 0 &&
+            iot_dp_report_all_dirty(client) == OPRT_UNINITIALIZED;
+        if (applied) {
+            ok = ok && locked_failures >= 3 && schema_cb_count == 1 && schema_cb_saw_committed_state &&
+                 iot_dp_get(client, 6, &value) == OPRT_OK && value.type == IOT_DP_TYPE_RAW &&
+                 value.value.raw.len == 0;
+        } else {
+            client->pal->free(candidate);
+            ok = ok && (rc == OPRT_DP_SCHEMA_PARSE_FAILED || rc == OPRT_MALLOC_FAILED) &&
+                 client->schema == original && schema_cb_count == 0 &&
+                 iot_dp_get(client, 6, &value) == OPRT_OK && value.type == IOT_DP_TYPE_STRING &&
+                 strcmp(value.value.string, "AAH/") == 0 &&
+                 iot_dp_get(client, 7, &value) == OPRT_DP_INVALID_ID;
+        }
+        destroy_client(client);
+        if (!ok) { printf("  schema upgrade state mismatch at allocation prefix %ld (%d)\n", fail_at, rc); return -1; }
+        if (applied) return 0;
+    }
+    printf("  allocation sweep never reached a successful schema upgrade\n");
+    return -1;
+}
+
 /* ============================================================================
  * Mock-backed tests
  * ============================================================================ */
@@ -1205,6 +1287,9 @@ static int test_schema_check_update(void)
     client->pal = pal;
     strncpy(client->devid, TEST_DEVID, sizeof(client->devid) - 1);
     strncpy(client->secret_key, TEST_SECRET_KEY, sizeof(client->secret_key) - 1);
+    strncpy(client->local_key, TEST_LOCAL_KEY, sizeof(client->local_key) - 1);
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->message_callback = msg_callback;
     strncpy(client->schema_id, "dp_test_schema", sizeof(client->schema_id) - 1);
     snprintf(client->https_url, sizeof(client->https_url), "%s", ATOP_MOCK_URL);
     client->cacert = g_cacert;
@@ -1220,9 +1305,8 @@ static int test_schema_check_update(void)
 
     /* live values before the upgrade */
     iot_dp_value_t on = { .type = IOT_DP_TYPE_BOOL,  .value.boolean = true };
-    iot_dp_value_t n  = { .type = IOT_DP_TYPE_VALUE, .value.integer = 42 };
-    iot_dp_set(client, 1, &on);
-    iot_dp_set(client, 2, &n);
+    iot_dp_set(client, 1, &on);  /* Dirty local write. */
+    iot_dp_restore_json(client, "{\"dps\":{\"2\":42}}");  /* Clean persisted value. */
 
     /* mock's "update" schema = DP 1,2,3,7 (adds enum 3 and string 7) */
     if (iot_dp_schema_check_update(client) != OPRT_OK) { printf("  schema_check_update failed\n"); goto out; }
@@ -1236,12 +1320,52 @@ static int test_schema_check_update(void)
     /* newly-added DPs were defaulted (have a value) */
     if (iot_dp_get(client, 3, &g) != OPRT_OK) { printf("  new DP3 not defaulted\n"); goto out; }
     if (iot_dp_get(client, 7, &g) != OPRT_OK) { printf("  new DP7 not defaulted\n"); goto out; }
+    if (iot_client_message_connect(client) != OPRT_OK) goto out;
+    msg_cb_count = 0;
+    for (int i = 0; i < 20 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    msg_cb_count = 0;
+    msg_cb_data[0] = '\0';
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) goto out;
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (!msg_cb_count || !strstr(msg_cb_data, "\"1\":true") || strstr(msg_cb_data, "\"2\":") ||
+        !strstr(msg_cb_data, "\"3\":\"white\"") || !strstr(msg_cb_data, "\"7\":\"\"")) {
+        printf("  dirty report after schema upgrade did not preserve dirty/clean selection\n");
+        goto out;
+    }
     rc = 0;
 out:
+    iot_client_message_disconnect(client);
     iot_dp_deinit(client);
     if (client->schema) pal->free(client->schema);
     client->cacert = NULL;
     pal->free(client);
+    return rc;
+}
+
+static int test_schema_check_update_rejects_unusable_schema(void)
+{
+    iot_client_t *client = make_client(get_default_pal(), TEST_SCHEMA);
+    if (!client) return -1;
+    snprintf(client->schema_id, sizeof(client->schema_id), "dp_invalid_upgrade");
+    snprintf(client->https_url, sizeof(client->https_url), "%s", ATOP_MOCK_URL);
+    client->cacert = g_cacert;
+    int rc = -1;
+    schema_cb_count = 0;
+    iot_dp_set_schema_update_callback(client, schema_update_callback, NULL);
+    iot_dp_value_t on = {.type = IOT_DP_TYPE_BOOL, .value.boolean = true};
+    if (iot_dp_set(client, 1, &on) != OPRT_OK) goto done;
+
+    iot_dp_value_t got;
+    if (iot_dp_schema_check_update(client) != OPRT_DP_SCHEMA_PARSE_FAILED || schema_cb_count ||
+        strcmp(client->schema, TEST_SCHEMA) != 0 ||
+        iot_dp_get(client, 1, &got) != OPRT_OK || !got.value.boolean ||
+        iot_dp_report_all_dirty(client) != OPRT_UNINITIALIZED) {
+        printf("  expected an unusable cloud schema to leave values and dirty state intact\n");
+        goto done;
+    }
+    rc = 0;
+done:
+    destroy_client(client);
     return rc;
 }
 
@@ -1346,6 +1470,7 @@ int main(void)
     RUN_TEST(test_local_dps_requires_schema);
     RUN_TEST(test_local_dps_callback_ownership);
     RUN_TEST(test_local_dps_allocation_rollback);
+    RUN_TEST(test_schema_upgrade_allocation_rollback);
 
     /* mock-backed */
     RUN_TEST(test_report_roundtrip);
@@ -1354,6 +1479,7 @@ int main(void)
     RUN_TEST(test_report_disconnect_restores_dirty);
     RUN_TEST(test_report_send_failure_restores_dirty);
     RUN_TEST(test_schema_check_update);
+    RUN_TEST(test_schema_check_update_rejects_unusable_schema);
     RUN_TEST(test_schema_newest_no_update);
 
     stop_mocks();

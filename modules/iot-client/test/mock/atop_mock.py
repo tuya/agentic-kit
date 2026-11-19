@@ -513,6 +513,8 @@ def handle_schema_newest_get(request_data, config):
 
         if version == 'NOUPDATE':
             result = []
+        elif request_json.get('schemaId') == 'dp_invalid_upgrade':
+            result = [{"id": 1, "type": "obj", "property": {"type": "bitmap"}}]
         else:
             result = [
                 {"id": 1, "type": "bool",   "mode": "rw"},

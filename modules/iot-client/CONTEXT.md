@@ -116,6 +116,9 @@ _Avoid_: device state, sync state.
 **Schema upgrade**:
 Replacing the device's schema with a newer version for the same Schema ID, fetched by
 the application polling the cloud (there is no MQTT schema-change notification).
+The IoT Client commits the new schema and DP state together, preserving compatible
+values and pending reports. A rejected candidate leaves the active schema and DP state intact.
+See [ADR 0005](docs/adr/0005-schema-upgrade-is-atomic.md).
 _Avoid_: migration, update (too generic).
 
 **ATOP interface**:

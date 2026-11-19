@@ -52,6 +52,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Fixed
 
+- iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
 - iot-client — retain credentials and schema after successful Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
 - Examples — retry BLE-only DP snapshot saves and Unbind cleanup while disconnected on ESP-IDF (GitLab MR !8, GitHub PR #49).
 - iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).

@@ -92,9 +92,10 @@ typedef void (*iot_dp_callback_t)(uint8_t dp_id, const iot_dp_value_t *value, vo
 /**
  * @brief Schema-upgrade notification.
  *
- * Fired by iot_dp_schema_check_update() when a newer schema is fetched and the
- * registry has been rebuilt. @p new_schema is SDK-owned and valid only during
- * the callback; the application should persist it (keyed by @p schema_id).
+ * Fired after iot_dp_schema_check_update() commits the schema and DP state,
+ * outside the DP lock. @p new_schema is SDK-owned and valid only during the
+ * callback. The application should dump the committed DP state and persist the
+ * matching snapshot and schema together.
  */
 typedef void (*iot_schema_update_callback_t)(const char *schema_id, const char *new_schema, void *user_data);
 
@@ -261,10 +262,11 @@ IOT_API int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json)
 /**
  * @brief Query the cloud for the newest schema (tuya.device.schema.newest.get).
  *
- * On a newer schema: replaces client->schema, rebuilds the registry, and fires
- * the schema-update callback so the application can persist it. On no update
- * (empty / []): returns OPRT_OK without changes. Call this from the application
- * loop (optionally gated on a protocol-27 notice).
+ * Stages a new registry, retains compatible values and their dirty flags, and
+ * marks defaults dirty. If preparation fails, the active schema and all DP
+ * state are preserved and the function returns an error. A successful commit
+ * fires the schema-update callback. No update (empty / []) returns OPRT_OK.
+ * Call this from the application's IoT owner loop.
  */
 IOT_API int iot_dp_schema_check_update(iot_client_t *client);
 

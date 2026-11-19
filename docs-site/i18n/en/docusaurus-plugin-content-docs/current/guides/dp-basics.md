@@ -118,7 +118,7 @@ The schema is the JSON expression of the platform's product function definition:
 | --- | --- | --- |
 | First activation | Activation response | Carries the schema and schema_id (see `examples/posix/pair/api-activate/`) |
 | Restore on reboot | At startup | Fed back through the `schema`/`schema_id`/`dp_state` fields of `iot_client_config_t`; `iot_client_init()` rebuilds the DP registry and restores state automatically (no dirty bit, no report) |
-| Runtime upgrade | Periodic polling | `iot_dp_schema_check_update()` fetches the newest schema, keeps the current values of DPs that still exist, fills defaults for new DPs, and fires the update callback |
+| Runtime upgrade | Periodic polling | `iot_dp_schema_check_update()` retains compatible values and dirty flags, fills defaults, and notifies the application after committing the schema and DP state |
 
 ### The Device-Side Schema {#设备侧-schema}
 

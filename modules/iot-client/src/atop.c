@@ -618,12 +618,14 @@ int atop_schema_newest_get(const pal_t *pal, const schema_newest_request_t *requ
         IOT_LOGE("atop_schema_newest_get: failed to create JSON object");
         return OPRT_MALLOC_FAILED;
     }
-    cJSON_AddStringToObject(root, "schemaId", request->schema_id);
-    cJSON_AddStringToObject(root, "version", (request->version != NULL) ? request->version : "");
-    if (request->node_id != NULL && request->node_id[0] != '\0') {
-        cJSON_AddStringToObject(root, "nodeId", request->node_id);
+    if (!cJSON_AddStringToObject(root, "schemaId", request->schema_id) ||
+        !cJSON_AddStringToObject(root, "version", request->version ? request->version : "") ||
+        (request->node_id && request->node_id[0] &&
+         !cJSON_AddStringToObject(root, "nodeId", request->node_id)) ||
+        !cJSON_AddNumberToObject(root, "t", (double)timestamp)) {
+        cJSON_Delete(root);
+        return OPRT_MALLOC_FAILED;
     }
-    cJSON_AddNumberToObject(root, "t", (double)timestamp);
 
     char *post_data = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -677,33 +679,19 @@ int atop_schema_newest_get(const pal_t *pal, const schema_newest_request_t *requ
         }
     }
 
-    if (cJSON_IsString(schema_item)) {
-        const char *s = schema_item->valuestring;
-        if (!schema_str_is_empty(s)) {
-            response->schema = pal_strdup(pal, s);
-            response->updated = (response->schema != NULL);
-        }
-    } else if (cJSON_IsArray(schema_item)) {
-        if (cJSON_GetArraySize(schema_item) > 0) {
-            char *s = cJSON_PrintUnformatted(schema_item);
-            if (s != NULL) {
-                response->schema = pal_strdup(pal, s);
-                cJSON_free(s);
-                response->updated = (response->schema != NULL);
-            }
-        }
-    } else if (cJSON_IsObject(schema_item)) {
-        if (schema_item->child != NULL) {
-            char *s = cJSON_PrintUnformatted(schema_item);
-            if (s != NULL) {
-                response->schema = pal_strdup(pal, s);
-                cJSON_free(s);
-                response->updated = (response->schema != NULL);
-            }
-        }
+    bool is_string = cJSON_IsString(schema_item);
+    bool is_container = cJSON_IsArray(schema_item) || cJSON_IsObject(schema_item);
+    bool has_schema = is_string ? !schema_str_is_empty(schema_item->valuestring)
+                                : !cJSON_IsNull(schema_item) && (!is_container || schema_item->child);
+    if (has_schema) {
+        /* Both paths allocate through the process-wide PAL allocator. */
+        response->schema = is_string ? pal_strdup(pal, schema_item->valuestring)
+                                     : cJSON_PrintUnformatted(schema_item);
+        response->updated = (response->schema != NULL);
     }
 
     atop_base_response_free(pal, &atop_response);
+    if (has_schema && !response->updated) return OPRT_MALLOC_FAILED;
 
     if (response->updated) {
         IOT_LOGI("atop_schema_newest_get: newer schema received (%zu bytes)",
