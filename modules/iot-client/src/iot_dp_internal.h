@@ -21,6 +21,10 @@
  */
 bool iot_dp_rebuild(iot_client_t *client);
 
+/* Commit a fetched schema and its DP state together. Takes ownership of the
+ * separately PAL-allocated schema on success only. Call on the IoT owner. */
+int iot_dp_install_schema_upgrade(iot_client_t *client, char *schema);
+
 /* For a client still being constructed and discarded if restore fails. */
 int iot_dp_restore_json_strict(iot_client_t *client, const char *dp_state_json);
 

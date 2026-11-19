@@ -180,25 +180,19 @@ ordinary changes.
 
 ### iot-client — DP state and schema
 
-- **`schema` and `dp_state` are one artefact; persist and restore them together.** A NULL, empty,
-  `"[]"` or unparseable schema is not an error anywhere: `iot_dp_rebuild()` installs *loose mode*
-  with one `IOT_LOGI` line and `iot_client_init()` still returns a healthy client. In loose mode
+- **`schema` and `dp_state` are one artefact; persist and restore them together.** With a NULL,
+  empty, `"[]"` or unparseable schema, cloud Activation and `iot_client_init()` can still use
+  *loose mode*. Local Activation requires a usable schema, and a rejected upgrade preserves
+  the active registry. In loose mode
   cloud DP-sets are never dispatched, every `iot_dp_get`/`set` returns `OPRT_DP_INVALID_ID`,
   `iot_dp_restore_json()` discards the whole snapshot and still returns `OPRT_OK`, and
   `iot_dp_dump_json()` returns `{"dps":{}}` — which an app that periodically persists writes over
   its own good snapshot, making the loss permanent.
-- **Dirty bits are never persisted, and two paths silently clear them.** (1) Restore marks nothing
-  dirty, so `iot_dp_report_all_dirty()` after a boot is a guaranteed no-op returning `OPRT_OK` and
-  the cloud serves its pre-reboot values forever — first activation works because
-  `iot_dp_init_defaults()` dirties everything, so this appears only on a device's *second* boot.
-  (2) `iot_dp_schema_check_update()` snapshots, rebuilds, restores with `mark_dirty=false` and
-  re-defaults, so a DP the app had `iot_dp_set()` but not yet reported comes back clean — and
-  `dp_fire_save` appears nowhere in that path. So: call `iot_dp_report_all()` (not `_dirty`) after
-  every successful (re)connect, and in `iot_schema_update_callback_t` persist the new schema
-  **and** re-dump the DP state before reporting. Otherwise the two persisted artefacts describe
-  different schemas, and next boot the `iot_dp_validate_json()` gate — which breaks on the *first*
-  non-conforming entry — discards the entire DP state. `examples/posix/dp-management/` has this
-  bug.
+- **Dirty bits are never persisted.** A snapshot restore seeds values as clean, so call
+  `iot_dp_report_all()` after every successful (re)connect. Schema upgrade carries over dirty
+  bits for compatible values and marks defaults dirty. In `iot_schema_update_callback_t`, dump
+  the committed DP state and persist it with the new schema before reporting. A mismatched pair
+  can cause `iot_dp_validate_json()` to reject the entire snapshot on the next boot.
 - **Schema constraints are read only from the entry's `property` object** — `range` (enum only),
   `min`, `max`, `maxlen`. An enum DP without `property.range` loses its upper-bound check *and*
   switches wire form from the label string to a bare integer (`"4":2`, not `"4":"charging"`),
