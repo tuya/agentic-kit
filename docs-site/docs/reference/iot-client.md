@@ -238,7 +238,9 @@ iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config
 
 阻塞等待 App 扫码激活。内部通过 MQTT 监听激活事件，激活成功后返回包含 `devid`、`secret_key`、`local_key` 的客户端实例。
 
-**返回值：** 成功返回 `iot_client_t *`；超时或失败返回 `NULL`。
+云端激活成功后，即使设备首次连接 MQTT 失败，函数也会返回已激活的客户端。应用可以保存凭据和 schema，再用同一个客户端调用 `iot_client_connect()`。要在首次设备 MQTT 连接前保存凭据，请设置 `mqtt_disable_auto_connect = true`，保存后再连接。
+
+**返回值：** 激活成功返回 `iot_client_t *`，等待超时、激活失败或客户端初始化失败时返回 `NULL`。
 
 ---
 
@@ -256,7 +258,7 @@ iot_client_t *iot_client_init_on_boarding_with_token(
 - `config` — 配网配置
 - `token` — 激活 Token（格式：`{region}{token}{secret}`，如 `AYH73H8u7Ap4pX`）
 
-**返回值：** 成功返回 `iot_client_t *`；失败返回 `NULL`。
+**返回值：** 激活成功返回 `iot_client_t *`，首次设备 MQTT 连接失败时仍保留激活凭据和 schema，恢复方式与二维码激活相同。激活或客户端初始化失败时返回 `NULL`。
 
 ---
 
@@ -361,10 +363,11 @@ void iot_client_deinit(iot_client_t *client);
 int iot_client_connect(iot_client_t *client);
 ```
 
-连接 MQTT broker 并订阅设备入站 topic。两种场景需要调用：
+连接 MQTT broker 并订阅设备入站 topic。已连接时直接返回 `OPRT_OK`。以下场景需要调用：
 
 1. 初始化/激活时设了 `mqtt_disable_auto_connect = true`，需要自行建链；
-2. 链路断开后重连——与 [`iot_client_disconnect()`](#iot_client_disconnect) 配对用在应用自己的重连循环里。
+2. 云端激活成功后，重试失败的首次设备 MQTT 连接；
+3. 链路断开后重连——与 [`iot_client_disconnect()`](#iot_client_disconnect) 配对用在应用自己的重连循环里。
 
 **不会自动重试，也不会自动刷新 CA 证书**：TLS 握手失败会直接返回 `OPRT_TLS_HANDSHAKE_FAILED`。证书恢复由应用负责——收到该错误码后需先用 `iot_get_ca_certificate()` 重新获取并重新赋值 `client->cacert`，再发起重连；否则 broker 证书轮换后，重连循环会对同一个注定失败的握手无限重试。可参考 `examples/posix/dp-management/` 的写法。
 

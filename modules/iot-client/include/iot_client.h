@@ -343,15 +343,64 @@ struct iot_dp_context;
 IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config);
 
 /**
+ * @brief Install Activation credentials and DP state for a local-only device.
+ *
+ * Call after iot_init(). Requires nonempty credentials and a usable schema.
+ * The optional saved DP snapshot is validated against that schema before it is
+ * restored. DPs without saved values receive schema defaults. Initialization
+ * performs no IoT DNS, ATOP or MQTT operations. Use the returned client for
+ * local DP operations and release it with iot_client_deinit().
+ *
+ * @return The local client on success, NULL on invalid credentials, schema,
+ *         snapshot, or allocation failure.
+ */
+IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+
+/**
+ * @brief Apply an authenticated local DP set from a LAN/BLE transport.
+ *
+ * The application authenticates the request before calling this function. Input
+ * is a non-empty bare DP object, e.g. {"1":true,"2":42}, in exactly @p len bytes
+ * (excluding a terminating NUL). The slice must contain one object and optional
+ * whitespace, with no NUL bytes. JSON decoding uses cJSON. Decoded IDs must be
+ * decimal strings in 1..255, without leading zeros or duplicates.
+ * Values use the schema's wire form: bool, integer, string, enum label/index,
+ * or base64 for raw. Integer values must be integral and fit int32_t.
+ *
+ * The whole batch is validated and its storage/notification snapshots allocated
+ * before committing: any error leaves all DP values and dirty flags unchanged
+ * and fires no callback. Success marks each supplied DP dirty, fires the save
+ * callback once, then the existing DP callback once per supplied DP in request
+ * order, all outside the internal lock. Callback values are borrowed for the
+ * duration of each call and independent of the live cache. Raw DPs are omitted
+ * from the persistence snapshot, as with other DP writes.
+ *
+ * This function never publishes MQTT. The application owns cloud reporting and
+ * must serialize any callback-initiated MQTT operation with its IoT process loop.
+ * The caller keeps @p client alive through all callbacks and until return.
+ * Schema access mode is not enforced, matching the existing DP API.
+ *
+ * @return OPRT_OK on success. OPRT_INVALID_PARAMETER for malformed/empty input,
+ *         cJSON parse failure, or duplicate IDs.
+ *         OPRT_UNINITIALIZED if the DP context is unavailable.
+ *         OPRT_DP_INVALID_ID for an unknown/out-of-range ID or loose mode;
+ *         OPRT_DP_TYPE_MISMATCH / OPRT_DP_VALUE_OUT_OF_RANGE for schema violations;
+ *         OPRT_MALLOC_FAILED if staging or notification allocation fails.
+ */
+IOT_API int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_t len);
+
+/**
  * @brief Initialize IoT client via QR code on-boarding (first-time activation).
  *
  * Blocks until a user scans the QR code and the device is activated, or
- * until the configured timeout expires.  On success the returned client is
- * fully connected; persist its devid / secret_key / local_key for future
- * calls to iot_client_init().
+ * until the configured timeout expires. The returned client retains its
+ * Activation credentials and schema even if the initial device MQTT
+ * connection fails. Call iot_client_connect() to check or retry that connection.
+ * Set mqtt_disable_auto_connect to persist the Activation artefact before
+ * the first device MQTT connection attempt.
  *
  * @param config On-boarding configuration (uuid, authkey, product_key, timeout_ms, etc.)
- * @return Pointer to iot_client_t on success (contains devid, secret_key, local_key, schema_id), NULL on error or timeout
+ * @return Activated client on success, NULL on Activation or initialization error or timeout.
  */
 IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config);
 
@@ -361,11 +410,14 @@ IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t
  * Skips the QR-code MQTT activation wait and directly sends the activation
  * request using the provided token. Region is derived from the first two
  * characters of the token; env is taken from @p config.
- * Does not require DNS/MQTT — calls ATOP directly.
+ * The activation request uses ATOP directly. The SDK then resolves connection
+ * endpoints and attempts device MQTT unless disabled. As with QR code
+ * Activation, a failed device MQTT connection leaves the activated client
+ * available for persistence and explicit retry via iot_client_connect().
  *
  * @param config On-boarding configuration (uuid, authkey, product_key, etc.)
  * @param token  Activation token: [region:2][activation_token][secret:4]
- * @return Pointer to iot_client_t on success, NULL on error
+ * @return Activated client on success, NULL on Activation or initialization error.
  */
 IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boarding_config_t *config, const char *token);
 
@@ -444,14 +496,18 @@ IOT_API void iot_client_deinit(iot_client_t *client);
 /**
  * @brief Connect to the MQTT broker and subscribe to the device's inbound topic.
  *
- * Needed on two paths: after an init/activation that set `mqtt_disable_auto_connect`
- * true, and to re-establish a link that dropped. Call it on the MQTT owner
- * thread (the thread running iot_client_process()): when the process loop has
- * already closed the connection itself -- detected transport loss, or a publish
- * awaiting PUBACK past the liveness window -- this call tears the dead client
- * down and builds a fresh link, and that teardown must not race a concurrent
- * process call. Pairing with iot_client_disconnect() first is only for closing
- * a link that is still up.
+ * Needed on three paths: after an init/Activation that set `mqtt_disable_auto_connect`
+ * true, to retry the first device connection when the MQTT attempt after
+ * Activation fails (the activated client keeps its credentials), and to
+ * re-establish a link that dropped.
+ *
+ * Call it on the MQTT owner thread (the thread running iot_client_process()):
+ * when the process loop has already closed the connection itself -- detected
+ * transport loss, or a publish awaiting PUBACK past the liveness window -- this
+ * call tears the dead client down and builds a fresh link, and that teardown
+ * must not race a concurrent process call. Pairing with iot_client_disconnect()
+ * first is only for closing a link that is still up. An already-connected
+ * client returns OPRT_OK without opening a second link.
  *
  * There is no automatic retry and no automatic CA refresh: a TLS failure comes
  * straight back as OPRT_TLS_HANDSHAKE_FAILED. Cert recovery belongs to the app

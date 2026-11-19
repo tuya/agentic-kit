@@ -205,11 +205,10 @@ ordinary changes.
   which the cloud ignores; top-level `min`/`max`/`maxlen` on a `value`/`string` DP means no range
   check at all. Publishing succeeds either way and dump/restore stays self-consistent, so
   persistence tests pass too.
-- **Access mode is never parsed, let alone enforced**, though `CONTEXT.md` states the ro/wr/rw
-  rule as a domain fact (`mode` appears in `src/` only in a comment). The parser reads `id`,
-  `type`, `min`, `max`, `maxlen`, `range` and nothing else; `iot_dp_set`/`iot_dp_report` on a `wr`
-  DP return `OPRT_OK` and publish, and any rejection is cloud-side with no device-visible signal.
-  Enforce direction in the application if the product needs it.
+- **Access mode is application policy.** `iot_dp_get_schema_info()` exposes whether the
+  schema marks a DP `ro`. The BLE-only examples reject local writes to read-only DPs in
+  their adapter. The IoT write, downlink, and report APIs do not enforce direction; preserve
+  their existing contract and enforce any additional product rules in the application.
 - **A protocol-5 downlink is always "consumed", even when nothing was applied.**
   `iot_dp_dispatch_downlink()` returns consumed for every protocol-5 envelope — non-object `dps`,
   every DP rejected, or the callback snapshot's malloc failing — with per-DP rejections at
@@ -218,11 +217,9 @@ ordinary changes.
 
 ### iot-client — credentials, config, transport
 
-- **A new `iot_client_config_t` field must be written in three places.** Both on-boarding entry
-  points build a fresh `iot_client_config_t client_config = {0}` and hand-copy ~14 fields before
-  delegating to `iot_client_init()`. A field wired only in `iot_client_init()` reads 0/NULL/false
-  on every device that *activates*, while the restart path (init with persisted credentials —
-  what every test and manual re-run takes) works perfectly.
+- **An on-boarding config field needs forwarding in `iot_client_on_board()`.** Token and QR
+  code Activation share one mapping into `iot_client_config_t`. When adding a cloud option,
+  check that mapping, `iot_client_install_activation()` and `iot_client_start_cloud()`.
 - **`secret_key` authenticates, `local_key` decrypts.** MQTT's password is an MD5 of
   `secret_key`; every payload is AES-GCM'd with the first 16 bytes of `local_key`. A wrong or
   truncated `local_key` leaves a fully connected, completely deaf client: CONNECT, SUBACK and
@@ -382,4 +379,6 @@ and independent encrypted peer harness. No external credentials or mock servers
 are needed. The harness initializes the shared PAL/cJSON binding via `iot_init_default()`.
 It covers low-MTU Pairing/Provisioning, replay and mode checks, padding/CRC,
 transport order/timeouts, notification backpressure, entropy failure and isolation.
+It also drives the ESP-IDF BLE-only example's Activation persistence logic with
+in-memory storage to verify reconnect-independent snapshot retries and Unbind recovery.
 The full suite remains serial: `ctest --test-dir build --output-on-failure --no-tests=error --timeout 180`.

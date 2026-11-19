@@ -244,7 +244,8 @@ int iot_client_report_init_versions(iot_client_t *client,
     return ret;
 }
 
-IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
+static iot_client_t *iot_client_install_activation(const iot_client_config_t *config,
+                                                    bool require_schema, bool seed_defaults)
 {
     if (!config) {
         IOT_LOGE("Invalid config for iot_client_init");
@@ -281,8 +282,8 @@ IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
     client->ota_confirm_callback = config->ota_confirm_callback;
     client->ota_confirm_user_data = config->ota_confirm_user_data;
 
-    /* DP layer: restore persisted schema_id / schema from config (restart path).
-     * On-boarding paths leave these NULL here and set them after activation. */
+    /* Both cloud activation and application-supplied credentials install the
+     * schema and its saved values through this path. */
     if (config->schema_id && config->schema_id[0] != '\0') {
         strncpy(client->schema_id, config->schema_id, sizeof(client->schema_id) - 1);
         client->schema_id[sizeof(client->schema_id) - 1] = '\0';
@@ -291,32 +292,64 @@ IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
         client->schema = pal_strdup(pal, config->schema);
     }
 
-    if (client->devid[0] != '\0') {
-        iot_client_dns_resolve(client);
-    }
-
-    if (client->mqtt_url[0] != '\0' && !config->mqtt_disable_auto_connect) {
-        int ret = iot_client_message_connect(client);
-        if (ret != OPRT_OK) {
-            IOT_LOGE("MQTT connect failed: %d", ret);
-            iot_client_deinit(client);
-            return NULL;
-        }
-    }
-
-    /* No test executes this call (a non-empty devid resolves DNS against the
-     * real IoT-DNS service here); the skip/no-skip contract is pinned at the
-     * helper against the ATOP mock — this wiring line is pinned by review. */
-    iot_client_report_init_versions(client, config);
-
     /* DP layer: build the registry from the (possibly restored) schema, then
      * restore persisted DP values without marking dirty / publishing. */
-    iot_dp_rebuild(client);
+    if (!iot_dp_rebuild(client) && require_schema) {
+        IOT_LOGE("Local activation requires a usable DP schema");
+        iot_client_deinit(client);
+        return NULL;
+    }
     if (config->dp_state && config->dp_state[0] != '\0') {
-        iot_dp_restore_json(client, config->dp_state);
+        if (require_schema) {
+            if (iot_dp_restore_json_strict(client, config->dp_state) != OPRT_OK) {
+                iot_client_deinit(client);
+                return NULL;
+            }
+        } else {
+            iot_dp_restore_json(client, config->dp_state);
+        }
+    }
+    if (seed_defaults && iot_dp_init_defaults(client) != OPRT_OK && require_schema) {
+        iot_client_deinit(client);
+        return NULL;
     }
 
     return client;
+}
+
+static int iot_client_start_cloud(iot_client_t *client, const iot_client_config_t *config)
+{
+    if (client->devid[0] != '\0') iot_client_dns_resolve(client);
+    if (client->mqtt_url[0] != '\0' && !config->mqtt_disable_auto_connect) {
+        return iot_client_message_connect(client);
+    }
+    return OPRT_OK;
+}
+
+IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
+{
+    iot_client_t *client = iot_client_install_activation(config, false, false);
+    if (!client) return NULL;
+    int ret = iot_client_start_cloud(client, config);
+    if (ret != OPRT_OK) {
+        IOT_LOGE("MQTT connect failed: %d", ret);
+        iot_client_deinit(client);
+        return NULL;
+    }
+    iot_client_report_init_versions(client, config);
+    return client;
+}
+
+IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config)
+{
+    if (!config || !config->devid[0] || !config->secret_key[0] || !config->local_key[0] ||
+        !memchr(config->devid, 0, sizeof(config->devid)) ||
+        !memchr(config->secret_key, 0, sizeof(config->secret_key)) ||
+        !memchr(config->local_key, 0, sizeof(config->local_key))) {
+        IOT_LOGE("Local activation requires complete device credentials");
+        return NULL;
+    }
+    return iot_client_install_activation(config, true, true);
 }
 
 IOT_API void iot_client_deinit(iot_client_t *client)
@@ -412,7 +445,8 @@ IOT_API int iot_client_reset(iot_client_t *client,
     return OPRT_OK;
 }
 
-IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config)
+static iot_client_t *iot_client_on_board(const iot_on_boarding_config_t *config,
+                                         const char *token)
 {
     if (!config) {
         IOT_LOGE("Invalid config for iot_client_init_on_boarding");
@@ -459,22 +493,17 @@ IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t
     ob_cfg.dns_host = NULL;
     ob_cfg.dns_port = 0;
 
-    /* Wait for QR code activation */
     on_boarding_response_t ob_resp = {0};
-    int ret = on_boarding_with_qrcode(pal, &ob_cfg, &ob_resp);
+    int ret = token ? on_boarding_with_token(pal, &ob_cfg, token, &ob_resp)
+                    : on_boarding_with_qrcode(pal, &ob_cfg, &ob_resp);
     if (ret != OPRT_OK) {
-        IOT_LOGE("on_boarding_with_qrcode failed: %d", ret);
+        IOT_LOGE("%s activation failed: %d", token ? "Token" : "QR code", ret);
         return NULL;
     }
 
     IOT_LOGI("On-boarding successful, initializing client with activated credentials");
 
-    /* Build iot_client_config_t from activation results and call iot_client_init.
-     * Hand-copy block — AGENTS.md invariant: a new iot_client_config_t field must
-     * be written here AND in iot_client_init_on_boarding_with_token AND read in
-     * iot_client_init(). No test executes this forwarding (the public onboarding
-     * path resolves DNS against the real service), so a dropped line fails
-     * silently — pinned by review only. */
+    /* Token and QR code activation use the same device-state installation. */
     iot_client_config_t client_config = {0};
     strncpy(client_config.devid, ob_resp.devid, sizeof(client_config.devid) - 1);
     strncpy(client_config.secret_key, ob_resp.secret_key, sizeof(client_config.secret_key) - 1);
@@ -492,125 +521,35 @@ IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t
     client_config.ota_confirm_callback = config->ota_confirm_callback;
     client_config.ota_confirm_user_data = config->ota_confirm_user_data;
     client_config.sw_ver = sw_ver;
-    /* schema / schema_id come from the activation response. iot_client_init()
-     * copies them and rebuilds the DP registry from the schema (dp_state is then
-     * initialized from the schema); first activation has no persisted DP values. */
-    client_config.schema    = ob_resp.schema;
+    client_config.schema = ob_resp.schema;
     client_config.schema_id = ob_resp.schema_id;
-    client_config.dp_state  = NULL;
 
-    iot_client_t *client = iot_client_init(&client_config);
-    pal->free(ob_resp.schema);   /* iot_client_init copied it (or failed) */
-    if (client == NULL) {
-        IOT_LOGE("iot_client_init failed after on-boarding");
-        return NULL;
+    iot_client_t *client = iot_client_install_activation(&client_config, false, true);
+    pal->free(ob_resp.schema);
+    client_config.schema = NULL;
+    if (!client) return NULL;
+
+    ret = iot_client_start_cloud(client, &client_config);
+    if (ret != OPRT_OK) {
+        IOT_LOGW("MQTT connect after Activation failed (%d); keeping credentials for retry", ret);
     }
-
-    /* First activation: seed schema-derived default DP values (marked dirty) so
-     * the app can report a complete initial state. */
-    iot_dp_init_defaults(client);
-
+    iot_client_report_init_versions(client, &client_config);
     return client;
 }
 
-IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boarding_config_t *config, const char *token)
+IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config)
 {
-    if (!config) {
-        IOT_LOGE("Invalid config for iot_client_init_on_boarding_with_token");
-        return NULL;
-    }
+    return iot_client_on_board(config, NULL);
+}
 
-    const pal_t *pal = get_pal();
-    if (!pal) {
-        IOT_LOGE("iot_client_init_on_boarding_with_token: PAL not initialized — call iot_init() first");
-        return NULL;
-    }
-
-    if (config->uuid[0] == '\0') {
-        IOT_LOGE("uuid is required for on boarding with token");
-        return NULL;
-    }
-
-    if (!token || token[0] == '\0') {
+IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boarding_config_t *config,
+                                                           const char *token)
+{
+    if (!token || !token[0]) {
         IOT_LOGE("token is required for on boarding with token");
         return NULL;
     }
-
-    IOT_LOGI("iot_client_init_on_boarding_with_token: uuid=%s", config->uuid);
-
-    on_boarding_config_t ob_cfg = {0};
-    strncpy(ob_cfg.uuid, config->uuid, sizeof(ob_cfg.uuid) - 1);
-    strncpy(ob_cfg.authkey, config->authkey, sizeof(ob_cfg.authkey) - 1);
-    strncpy(ob_cfg.product_key, config->product_key, sizeof(ob_cfg.product_key) - 1);
-
-    const char *sw_ver = (config->sw_ver && config->sw_ver[0])
-                         ? config->sw_ver
-                         : IOT_SDK_SW_VER;
-    strncpy(ob_cfg.sw_ver, sw_ver, sizeof(ob_cfg.sw_ver) - 1);
-    strncpy(ob_cfg.pv, IOT_SDK_PV, sizeof(ob_cfg.pv) - 1);
-    strncpy(ob_cfg.bv, IOT_SDK_BV, sizeof(ob_cfg.bv) - 1);
-
-    ob_cfg.modules = config->modules;
-    ob_cfg.feature = config->feature;
-    ob_cfg.skill_param = config->skill_param;
-    if (config->firmware_key[0] != '\0')
-        strncpy(ob_cfg.firmware_key, config->firmware_key, sizeof(ob_cfg.firmware_key) - 1);
-
-    ob_cfg.env = config->env;
-    ob_cfg.mqtt_disable_tls = config->mqtt_disable_tls;
-    ob_cfg.cacert = config->cacert;
-    ob_cfg.cert_bundle_attach = config->cert_bundle_attach;
-    ob_cfg.dns_host = NULL;
-    ob_cfg.dns_port = 0;
-
-    on_boarding_response_t ob_resp = {0};
-    int ret = on_boarding_with_token(pal, &ob_cfg, token, &ob_resp);
-    if (ret != OPRT_OK) {
-        IOT_LOGE("on_boarding_with_token failed: %d", ret);
-        return NULL;
-    }
-
-    IOT_LOGI("On-boarding with token successful, initializing client with activated credentials");
-
-    /* Hand-copy block — same AGENTS.md invariant as in iot_client_init_on_boarding():
-     * a new iot_client_config_t field must be forwarded here too, and no test
-     * executes this forwarding — pinned by review only. */
-    iot_client_config_t client_config = {0};
-    strncpy(client_config.devid, ob_resp.devid, sizeof(client_config.devid) - 1);
-    strncpy(client_config.secret_key, ob_resp.secret_key, sizeof(client_config.secret_key) - 1);
-    strncpy(client_config.local_key, ob_resp.local_key, sizeof(client_config.local_key) - 1);
-    client_config.region = ob_resp.region;
-    client_config.env = ob_resp.env;
-    client_config.mqtt_disable_tls = config->mqtt_disable_tls;
-    client_config.mqtt_disable_auto_connect = config->mqtt_disable_auto_connect;
-    client_config.skip_version_report = config->skip_version_report;
-    client_config.cacert = config->cacert;
-    client_config.cert_bundle_attach = config->cert_bundle_attach;
-    client_config.message_callback = config->message_callback;
-    client_config.reset_callback = config->reset_callback;
-    client_config.reset_user_data = config->reset_user_data;
-    client_config.ota_confirm_callback = config->ota_confirm_callback;
-    client_config.ota_confirm_user_data = config->ota_confirm_user_data;
-    client_config.sw_ver = sw_ver;
-    /* schema / schema_id come from the activation response. iot_client_init()
-     * copies them and rebuilds the DP registry from the schema (dp_state is then
-     * initialized from the schema); first activation has no persisted DP values. */
-    client_config.schema    = ob_resp.schema;
-    client_config.schema_id = ob_resp.schema_id;
-    client_config.dp_state  = NULL;
-
-    iot_client_t *client = iot_client_init(&client_config);
-    pal->free(ob_resp.schema);   /* iot_client_init copied it (or failed) */
-    if (client == NULL) {
-        IOT_LOGE("iot_client_init failed after on-boarding with token");
-        return NULL;
-    }
-
-    /* First activation: seed schema-derived default DP values (marked dirty) so
-     * the app can report a complete initial state. */
-    iot_dp_init_defaults(client);
-
-    return client;
+    return iot_client_on_board(config, token);
 }
 
 IOT_API int iot_client_get_session_token(iot_client_t *client, const char *agent_code, char *token, size_t token_len)

@@ -237,7 +237,9 @@ iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config
 
 Blocks while waiting for App QR-code Activation. Internally, it listens for the Activation event over MQTT and, after successful Activation, returns a client instance containing `devid`, `secret_key`, and `local_key`.
 
-**Return value:** An `iot_client_t *` on success; `NULL` on timeout or failure.
+If cloud Activation succeeds and the first device MQTT connection fails, the function returns the activated client. Save its credentials and schema, then retry with `iot_client_connect()` on the same client. To persist the Activation artefact before the first device MQTT attempt, set `mqtt_disable_auto_connect = true`, save the artefact, and connect explicitly.
+
+**Return value:** An activated `iot_client_t *`, or `NULL` on timeout, Activation failure, or client initialization failure.
 
 ---
 
@@ -255,7 +257,7 @@ Starts Activation directly with a known Activation Token, skipping the MQTT wait
 - `config` - Provisioning configuration
 - `token` - Activation Token (format: `{region}{token}{secret}`, for example `AYH73H8u7Ap4pX`)
 
-**Return value:** An `iot_client_t *` on success; `NULL` on failure.
+**Return value:** An activated `iot_client_t *` that retains the credentials and schema if the first device MQTT connection fails, with the same retry behavior as QR code Activation. Returns `NULL` on Activation or client initialization failure.
 
 ---
 
@@ -360,10 +362,11 @@ Deinitializes the IoT Client, disconnects MQTT, and releases all resources.
 int iot_client_connect(iot_client_t *client);
 ```
 
-Connects to the MQTT broker and subscribes to the device's inbound topic. Call it in either of these cases:
+Connects to the MQTT broker and subscribes to the device's inbound topic. Returns `OPRT_OK` immediately if already connected. Call it in these cases:
 
 1. `mqtt_disable_auto_connect = true` was set during initialization/Activation, so the application must establish the connection;
-2. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
+2. Retrying the first device MQTT connection after successful cloud Activation;
+3. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
 
 **It does not retry automatically or refresh the CA certificate automatically**: a TLS handshake failure returns `OPRT_TLS_HANDSHAKE_FAILED` immediately. Certificate recovery is the application's responsibility. After receiving this error, first use `iot_get_ca_certificate()` to retrieve the certificate again and reassign `client->cacert`, then reconnect. Otherwise, after a broker certificate rotation, the reconnection loop retries the same handshake that is guaranteed to fail forever. See `examples/posix/dp-management/` for an example.
 
