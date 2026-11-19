@@ -118,7 +118,7 @@ schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`�
 | --- | --- | --- |
 | 首次激活 | 激活响应 | 携带 schema 与 schema_id（见 `examples/posix/pair/api-activate/`） |
 | 重启回灌 | 启动时 | 通过 `iot_client_config_t` 的 `schema`/`schema_id`/`dp_state` 回灌，`iot_client_init()` 自动重建 DP registry 并恢复状态（不置 dirty、不上报） |
-| 运行期升级 | 周期轮询 | `iot_dp_schema_check_update()` 拉取最新 schema，保留仍存在 DP 的当前值、新增 DP 填默认值，并触发升级回调 |
+| 运行期升级 | 周期轮询 | `iot_dp_schema_check_update()` 保留兼容值和待上报标记，填充默认值，成功提交 schema 和 DP 状态后触发升级回调 |
 
 ### 设备侧 schema {#设备侧-schema}
 

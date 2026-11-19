@@ -93,7 +93,6 @@ iot_client_t *client = iot_client_init(&cfg);
 
 ## schema 升级时的持久化 {#schema-升级时的持久化}
 
-应用周期调用 `iot_dp_schema_check_update()` 轮询最新 schema。若有更新,SDK 会**保留仍存在的 DP 的当前值、给新增 DP 填默认值**,然后触发 `iot_schema_update_callback_t`。在该回调里:
+应用周期调用 `iot_dp_schema_check_update()` 轮询最新 schema。SDK 会保留兼容的 DP 值和待上报标记，为新增或不再兼容的 DP 填充默认值，再一次提交新 schema 和 DP 状态。准备失败时函数返回错误，当前的 schema、DP 值和待上报标记保持原状。
 
-1. 把新的 `schema` 覆盖持久化(`schema_id` 不变,无需重写);
-2. 建议随后调一次 `iot_dp_report_all()` 做一次全量同步。
+成功提交后，`iot_schema_update_callback_t` 可以通过 `iot_dp_dump_json()` 取得新 schema 对应的快照。将 schema 和快照一起保存，`schema_id` 沿用原值。应用可随后调用 `iot_dp_report_all()` 进行全量上报。
