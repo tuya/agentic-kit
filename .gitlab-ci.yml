@@ -204,9 +204,9 @@ test:
         echo "Route them through the log_tag_* macros in common/log.h instead."
         exit 1
       fi
-    # Reproduce the pinned upstream-header checks; the host CTest matrix below
-    # separately exercises PAL behavior against test shims.
-    - cmake --build ${CMAKE_BUILD_DIR} --target check_freertos_pal
+    # Run the pinned upstream-header check directly. This job has prebuilt
+    # artifacts and no submodules, so a CMake build could fail on regeneration.
+    - python3 tools/check_freertos_pal.py
     # Serial ctest with the empty-list count guard lives in tools/ci_ctest.sh
     # (the CI image's ctest does not honour --test-dir and may predate
     # --no-tests=error; the script header documents both).
@@ -366,7 +366,7 @@ examples:
     # libopus install above, so require it only when opus is present.
     - |
       MISSING=""
-      for t in activate_demo scan_by_app_pair_demo scan_by_device_pair_demo \
+      for t in activate_demo ble_only_activate scan_by_app_pair_demo scan_by_device_pair_demo \
                unbind_demo dp_management_demo ota_demo ota_confirm_demo \
                ai/role-management/role_management_demo \
                udp_chat_demo udp_edu_camera_demo \
