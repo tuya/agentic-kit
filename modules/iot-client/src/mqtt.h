@@ -66,19 +66,34 @@ int mqtt_client_connect(mqtt_client *client);
 int mqtt_client_subscribe(mqtt_client *client);
 
 /**
- * @brief Publish message to topic
+ * @brief Copy and queue a message for a topic.
  *
  * @param client MQTT client pointer
  * @param topic Topic to publish to
  * @param message Message data
  * @param message_len Length of message
- * @return int 0 on success, -1 on failure
+ * @return OPRT_OK if queued, or an error on failure to enqueue.
  */
 int mqtt_client_publish(mqtt_client *client, const char *topic,
                         const uint8_t *message, size_t message_len);
 
+typedef void (*mqtt_publish_sent_callback_t)(bool sent, void *user_data);
+
+/* Select either local send or broker confirmation as the completion point. */
+typedef struct {
+    uint32_t ack_timeout_ms;
+    iot_publish_ack_callback_t ack_callback;
+    mqtt_publish_sent_callback_t sent_callback;
+    void *user_data;
+} mqtt_publish_completion_t;
+
+/* OPRT_OK transfers message ownership to the queue. */
+int mqtt_client_enqueue_publish(mqtt_client *client, const char *topic,
+                                uint8_t *message, size_t message_len,
+                                const mqtt_publish_completion_t *completion);
+
 /**
- * @brief Process MQTT events (call this in a loop)
+ * @brief Send queued messages and process MQTT events on the connection owner thread.
  *
  * @param client MQTT client pointer
  * @param timeout_ms Timeout in milliseconds

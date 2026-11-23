@@ -29,6 +29,7 @@
 /* -0x0008..-0x000C are used by iot_dp.h (DP error codes) */
 #define OPRT_OTA_VERIFY_FAILED        (-0x000D) //-13, OTA firmware digest mismatch
 #define OPRT_ATOP_BUSINESS_ERROR      (-0x000E) //-14, ATOP call reached the cloud but was rejected (see errorCode)
+#define OPRT_MQTT_QUEUE_FULL          (-0x000F) //-15, MQTT publish queue is full
 
 /* ---- Logging subsystem ----
  * The IoT SDK shares the process-wide log facade (see log.h).
@@ -110,6 +111,27 @@ IOT_API int iot_init(const pal_t *pal);
  */
 typedef void (*iot_message_callback_t)(const char *topic, size_t topic_len,
                                        const uint8_t *data, size_t data_len);
+
+/** Completion result for a queued MQTT QoS 1 publish. */
+typedef enum {
+    IOT_PUBLISH_ACK_RECEIVED,
+    IOT_PUBLISH_ACK_TIMEOUT,
+    IOT_PUBLISH_ACK_DISCONNECTED,
+    IOT_PUBLISH_ACK_SEND_FAILED,
+} iot_publish_ack_result_t;
+
+/**
+ * @brief Completion callback for iot_client_publish_with_ack().
+ *
+ * Runs on the processing thread or during MQTT teardown. Keep the callback
+ * brief and defer MQTT processing and client lifecycle changes until it returns.
+ * The Packet ID is local to the connection. DISCONNECTED reports ID 0 if the
+ * connection closed before the message was sent. SEND_FAILED reports an error
+ * from the local send. RECEIVED confirms receipt by the broker.
+ */
+typedef void (*iot_publish_ack_callback_t)(uint16_t packet_id,
+                                           iot_publish_ack_result_t result,
+                                           void *user_data);
 
 /**
  * @brief Callback for authenticated AI control messages delivered over MQTT.
@@ -450,24 +472,64 @@ IOT_API void iot_client_disconnect(iot_client_t *client);
 
 /**
  * @brief Process MQTT events (call this in a loop to receive messages)
+ *
+ * One application thread owns the connection and drives both queued sends and
+ * incoming MQTT traffic. Other threads may enqueue publishes while connected.
+ * Quiesce producers before changing the connection lifecycle. Callbacks may
+ * enqueue more messages and should defer processing and lifecycle operations
+ * until they return.
+ *
+ * Detected transport loss or a publish awaiting PUBACK for 30 seconds closes
+ * the connection and completes outstanding publish callbacks before reporting
+ * an error. Call iot_client_connect() on the owner thread to reconnect.
+ *
  * @param client Pointer to iot_client_t instance
- * @param timeout_ms Processing timeout in milliseconds
- * @return OPRT_OK on success, error code on failure
+ * @param timeout_ms Reserved. MQTT uses the configured receive timeout.
+ * @return OPRT_OK on success, or an error code for send, receive, or connection failure.
  */
 IOT_API int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
 
 /**
- * @brief Publish an encrypted message via MQTT.
+ * @brief Queue an encrypted MQTT QoS 1 publish.
  *
  * Encrypts @p data with AES-128-GCM (P2.3) using the client's local_key
- * and publishes to the device's outbound topic.
+ * and queues it for the device's outbound topic. The caller can release @p data
+ * after return. iot_client_process() sends queued messages. Use
+ * iot_client_publish_with_ack() to observe the result for an individual message.
  *
  * @param client   Pointer to iot_client_t instance
  * @param data     Plaintext data to encrypt and send
  * @param data_len Length of data in bytes
- * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client is NULL
+ * @return OPRT_OK when queued, OPRT_MQTT_QUEUE_FULL when the queue is full,
+ *         or another error on failure to enqueue.
  */
 IOT_API int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t data_len);
+
+/**
+ * @brief Queue a QoS 1 publish and observe its result.
+ *
+ * Keep calling iot_client_process() to drive sends and confirmations. After
+ * successful enqueue, the callback runs once on acknowledgment, timeout, send
+ * failure, or connection closure. The deadline starts at successful local send.
+ * The connection can close while a publish is still queued or within its
+ * confirmation deadline.
+ * Initialize @p user_data before calling and keep it valid until completion.
+ * A separate processing thread can invoke the callback before the caller resumes.
+ *
+ * @param client         IoT client instance.
+ * @param data           Plaintext data to encrypt and send.
+ * @param data_len       Length of @p data in bytes.
+ * @param ack_timeout_ms Positive time to wait for broker confirmation.
+ * @param callback       Non-NULL completion callback.
+ * @param user_data      Opaque pointer passed to @p callback.
+ * @return Enqueue result, as for iot_client_publish(). Only OPRT_OK schedules
+ *         a callback.
+ */
+IOT_API int iot_client_publish_with_ack(iot_client_t *client,
+                                       const uint8_t *data, size_t data_len,
+                                       uint32_t ack_timeout_ms,
+                                       iot_publish_ack_callback_t callback,
+                                       void *user_data);
 
 /**
  * @brief Register the MQTT protocol-9000 AI control callback.

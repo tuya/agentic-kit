@@ -155,9 +155,9 @@ schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`�
 | --- | --- |
 | `iot_dp_set()` | 本地写值并置 dirty，不上报 |
 | `iot_dp_get()` | 读当前缓存值 |
-| `iot_dp_report()` | 校验后立即上报单个 DP |
-| `iot_dp_report_all()` | 全量上报；**连接/重连成功后必须由应用调用一次** |
-| `iot_dp_report_all_dirty()` | 把当前所有置脏（dirty）的 DP——含本地 set 置脏与上报失败保留脏位的——合并为一条批量上报 |
+| `iot_dp_report()` | 校验单个 DP 并将上报入队 |
+| `iot_dp_report_all()` | 将所有已知 DP 的上报入队。**连接或重连成功后由应用调用一次** |
+| `iot_dp_report_all_dirty()` | 将所有 dirty DP 合并成一条上报并入队 |
 | `iot_dp_set_callback()` | 注册云端下发回调，按 DP 分发 |
 | `iot_dp_validate_json()` | 校验 `{"dps":{...}}` 是否符合 schema |
 | `iot_dp_dump_json()` / `iot_dp_restore_json()` | 导出/回灌 DP 状态快照（不含 RAW） |
@@ -166,6 +166,8 @@ schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`�
 | `iot_dp_set_schema_update_callback()` | 注册 schema 升级通知回调 |
 
 全部签名以 `modules/iot-client/include/iot_dp.h` 为准。
+
+上报接口返回 `OPRT_OK` 后，由 MQTT 处理线程调用 `iot_client_process()` 发送。没有待上报数据时也会返回 `OPRT_OK`。入队或发送失败，或断开时丢弃了队列中的上报，对应 DP 会恢复为 dirty。
 
 ### 典型代码流 {#典型代码流}
 

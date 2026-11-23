@@ -12,6 +12,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Added
 
+- iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
 - docs — manual contribution workflow for GitLab 17.8.7: contribution guidelines, PR/MR templates and a GitLab-to-GitHub sync runbook (GitLab MR !5).
 - ci — GitLab pipeline mirrors the GitHub checks (sanitizers, POSIX examples) and adds the valgrind leak, CodeScan and gitleaks secret-detection gates (GitLab MR !5).
   - External contributions must pass the CodeScan gate; `BLOCK_ON_VULN=false` switches it to report-only.
@@ -24,6 +25,8 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Changed
 
+- **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
+  - Run MQTT processing to send queued messages. A full publish queue returns `OPRT_MQTT_QUEUE_FULL`.
 - ci — GitLab pipelines run the same job set at three moments: merge-request events (a detached pipeline on the MR head, satisfying the project's "Pipelines must succeed" gate), `master`/`main` pushes (the merge itself, plus `pages`), and manual pipelines (`IS_RELEASE=true` releases skip the history gitleaks scan); bare branch and tag pushes no longer run GitLab CI — open the MR (GitHub's push CI still covers `feature/**` directly) (PR pending).
 - **BREAKING** pal — mandatory `wal_clock_time` provides Unix UTC milliseconds; `time_ms` keeps its monotonic timing contract (#45).
   - Custom PALs must supply `wal_clock_time` and rebuild SDK/PAL consumers.
@@ -34,6 +37,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Fixed
 
+- iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
 - tuya-ble — accept direct `0x0021` provisioning for pure-HarmonyOS apps and omit WiFi credentials from BLE logs (GitLab MR !7).
 - rtc-tcp-client — `tai_frame_verify` rejects a declared frame length smaller than the signature before deriving the payload size, preventing a size_t underflow that swept out of bounds inside the HMAC computation (CodeScan high; not reachable through the SDK's own receive path, where the frame-length guard rejects the frame first) (PR pending).
 - pal — FreeRTOS `time_ms` preserves tick wraps and converts non-integral tick periods correctly (#45).

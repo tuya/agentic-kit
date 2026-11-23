@@ -177,27 +177,28 @@ IOT_API int iot_dp_get(iot_client_t *client, uint8_t dp_id, iot_dp_value_t *out)
 /* ---- Reporting (uplink) ---- */
 
 /**
- * @brief Validate, cache, and immediately report a single DP. Clears its dirty bit on success.
- *        Fires the save callback (if registered).
+ * @brief Validate, cache, and queue a single DP report.
+ * Fires the save callback (if registered). A failed or discarded send restores
+ * the dirty bit for retry. Call iot_client_process() to send the queued report.
  */
 IOT_API int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *value);
 
 /**
- * @brief Report all dirty DPs in one batched message; clears dirty bits on success.
+ * @brief Queue all dirty DPs in one batched report.
  * @return OPRT_OK (also when nothing is dirty); OPRT_DP_PAYLOAD_TOO_LARGE if the
  *         batch exceeds the MQTT packet budget (split via iot_dp_report());
- *         or a transport error if the publish fails.
+ *         or an enqueue error. Failed or discarded sends restore the dirty bits.
  */
 IOT_API int iot_dp_report_all_dirty(iot_client_t *client);
 
 /**
- * @brief Report every known DP regardless of dirty state (reconnect sync); clears
- *        dirty on success. A DP counts as "known" once it has a value (set/reported/
+ * @brief Queue a report of every known DP regardless of dirty state, including after reconnect.
+ *        A DP counts as "known" once it has a value (set/reported/
  *        restored, or seeded by first-activation defaults); schema DPs that have
  *        never held a value are skipped. If no DP has a value yet (e.g. a clean
- *        first boot with no defaults seeded), this publishes nothing and returns OPRT_OK.
+ *        first boot with no defaults seeded), it returns OPRT_OK without queueing a report.
  * @return OPRT_OK; OPRT_DP_PAYLOAD_TOO_LARGE if the batch exceeds the MQTT packet
- *         budget (split via iot_dp_report()); or a transport error.
+ *         budget (split via iot_dp_report()); or an enqueue error.
  */
 IOT_API int iot_dp_report_all(iot_client_t *client);
 

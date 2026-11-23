@@ -40,9 +40,9 @@ ctest --test-dir build --output-on-failure --no-tests=error --timeout 180   # ne
 
 ## Architecture
 
-- **Two threading models, and the app owns only one loop.** iot-client: single-threaded,
-  app-driven — nothing runs unless the app calls `iot_client_process()`, and every DP / message /
-  reset callback fires on that thread. rtc-tcp-client: `tai_connect()` spawns a worker via
+- **The app owns the IoT process loop.** `iot_client_process()` sends queued MQTT messages
+  and drives reception. Cloud DP / message / reset callbacks fire on its calling thread.
+  rtc-tcp-client: `tai_connect()` spawns a worker via
   `pal->thread_create`, and every receive callback fires there, concurrently with the app.
   tuya-ble: no thread — it runs on whatever context the port's BLE stack calls `tuya_ble_recv()`
   from. Never move work between these worlds.
@@ -230,11 +230,11 @@ ordinary changes.
   keep returning `OPRT_OK`, and every inbound DP-set and device-remove notice is dropped. Persist
   devid/secret_key/local_key together, and verify a round-trip decrypt — not just that CONNECT
   succeeded.
-- **Everything that reaches the MQTT client must run on one thread.** `struct mqtt_client` has no
-  mutex, coreMQTT's thread-safety hooks are compiled out, and `MQTT_Publish` sends one PUBLISH as
-  several transport writes. The DP layer's mutex covers DP state only and is deliberately released
-  before publishing. Do not add a reporter thread beside the process loop: every ctest binary is
-  single-threaded, so no sanitizer can see the splice.
+- **Only the MQTT owner thread sends, receives, and manages the connection.** Publish calls
+  transfer an owned buffer into the bounded queue. The queue mutex covers queue operations only.
+  `iot_client_process()` sends queued packets in order and receives their `PUBACK`s. Callbacks
+  may enqueue more messages. The app quiesces publishers before connection lifecycle changes.
+  DP reports restore their dirty bits if enqueue or send fails or teardown discards the report.
 - **A new `iot_region_t` needs a `case` in BOTH env arms of `iot_region_to_host()`**, plus an
   entry in `iot_region_to_string()` (which returns the *wire* code, not the enum name). Both
   switches end in `default:`, so `-Wswitch` never fires and a miss succeeds at the HTTP layer

@@ -414,13 +414,15 @@ int iot_client_get_session_token(iot_client_t *client, const char *agent_code, c
 int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
 ```
 
-处理 MQTT 事件（接收消息、维持心跳）。在需要接收 MQTT 消息的场景下，应在循环中调用此函数。
+发送待发消息，接收 MQTT 消息并维持心跳。由一个应用线程独占连接并持续调用此函数。其他线程可以入队，回调也可以入队。连接、断开或销毁前，先让其他线程停止入队，并等回调返回。
 
 **参数：**
 - `client` — IoT 客户端实例
-- `timeout_ms` — 处理超时时间（毫秒）
+- `timeout_ms` — 保留参数。MQTT 使用配置的接收超时
 
-**返回值：** `OPRT_OK` 成功；`client` 为 NULL 时返回 `OPRT_INVALID_PARAMETER`；无 MQTT 连接时返回 `OPRT_UNINITIALIZED`。
+**返回值：** `OPRT_OK` 表示本轮处理成功。`client` 为 NULL 时返回 `OPRT_INVALID_PARAMETER`，无连接时返回 `OPRT_UNINITIALIZED`，发送或接收失败时返回 `OPRT_COMMUNICATION_ERROR`。
+
+检测到传输断开，或有一条消息发送 30 秒后仍未处理到对应的 `PUBACK`，本函数会关闭连接，在返回 `OPRT_COMMUNICATION_ERROR` 前交付待完成的回调。应用可在处理线程上调用 `iot_client_connect()` 重连。
 
 ---
 
@@ -430,14 +432,35 @@ int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
 int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t data_len);
 ```
 
-向 `smart/device/out/{deviceid}` 发布加密消息。
+将加密消息放入发送队列，由 `iot_client_process()` 以 QoS 1 发往 `smart/device/out/{deviceid}`。调用返回后可以释放明文。要获取逐条发送及确认结果，请使用 [`iot_client_publish_with_ack()`](#iot_client_publish_with_ack)。
 
 **参数：**
 - `client` — IoT 客户端实例
 - `data` — 明文数据（内部自动加密）
 - `data_len` — 数据长度
 
-**返回值：** `OPRT_OK` 成功；`client` 为 NULL 或 `data` 为 NULL / `data_len` 为 0 时返回 `OPRT_INVALID_PARAMETER`；无 MQTT 连接时返回 `OPRT_UNINITIALIZED`；加密缓冲区分配失败返回 `OPRT_MALLOC_FAILED`；加密或发布失败返回 `OPRT_COMMUNICATION_ERROR`。
+**返回值：** `OPRT_OK` 表示已入队。每条连接可排队 4 条待发消息，队列满时返回 `OPRT_MQTT_QUEUE_FULL`。参数无效时返回 `OPRT_INVALID_PARAMETER`，无 MQTT 连接时返回 `OPRT_UNINITIALIZED`，分配失败时返回 `OPRT_MALLOC_FAILED`，加密失败时返回 `OPRT_COMMUNICATION_ERROR`。
+
+---
+
+### `iot_client_publish_with_ack` {#iot_client_publish_with_ack}
+
+```c
+int iot_client_publish_with_ack(iot_client_t *client,
+                               const uint8_t *data, size_t data_len,
+                               uint32_t ack_timeout_ms,
+                               iot_publish_ack_callback_t callback,
+                               void *user_data);
+```
+
+将 QoS 1 消息入队，由 `iot_client_process()` 发送并按 Packet ID 跟踪 `PUBACK`。函数返回入队结果。`OPRT_OK` 表示后续会执行一次回调。调用前初始化 `user_data`，并保持它有效直到回调执行。参数 `ack_timeout_ms` 必须大于零，`callback` 必须非空。
+
+- `IOT_PUBLISH_ACK_RECEIVED` 表示在期限内处理了匹配的 `PUBACK`，确认范围到 broker。
+- `IOT_PUBLISH_ACK_TIMEOUT` 表示在期限内未处理匹配的 `PUBACK`。期限从本地发送完成时开始，由应用处理 MQTT 时检查。
+- `IOT_PUBLISH_ACK_SEND_FAILED` 表示处理线程执行本地发送失败，本次 `iot_client_process()` 也会返回错误。
+- `IOT_PUBLISH_ACK_DISCONNECTED` 表示连接已关闭。处理线程检测到断链，或应用主动关闭时，会同步执行剩余回调。仍在队列中且尚未发送的消息会收到 Packet ID `0`。
+
+对于已发送的消息，超时和断开都意味着 broker 是否已收到仍然未知。单条消息的回调超时后，coreMQTT 仍保留出站记录，直到处理到 `PUBACK` 或关闭连接。回调应尽快返回，MQTT 处理循环和连接生命周期操作应在回调返回后执行。
 
 ---
 

@@ -398,7 +398,7 @@ ffplay -f s16le -ar 16000 -ac 1 output_trigger_tts.pcm
 
 - **schema 和触发 DP 都编译在示例里**（`DEFAULT_SCHEMA` / `DEFAULT_BATTERY_DP`），没有命令行开关：设备写死了，产品也就固定了，换产品本来就要连凭据一起改。内置 schema（dp1 bool / dp2 value）取自该产品激活时云端返回的 DP 快照，DP 编号和类型必须和平台上的产品一致，否则云端会拒绝上报。指向 string/raw/enum 的 DP 会在联网前就被拒绝并列出原因。dp2 的 min/max 是按百分比推断的，raw 类型 DP 不会出现在快照里。
 - **`DEFAULT_REGION` 填错不会报错。** 区域不对时 IoT-DNS 会返回 HTTP 200 但不含端点，`mqtt_url` 为空，示例连不上 MQTT 却也拿不到明确的失败原因；ATOP 调用则会打到错误的数据中心被拒签。改设备时它必须和激活时拿到的 `client->region` 一致（启动横幅会回显当前区域/环境，先核对一眼）。
-- **`iot_dp_report_all_dirty()` 返回 0 只代表消息发出去了**，不代表云端规则命中。规则是否命中要在平台侧看事件记录（**智能体** > **智能体配置** > **设备事件管理**）。
+- **`iot_dp_report_all_dirty()` 返回 `OPRT_OK` 表示上报已入队，或当前没有 dirty DP。** 示例调用 `iot_client_process()` 发送队列中的消息。规则是否命中可在平台查看事件记录（**智能体** > **智能体配置** > **设备事件管理**）。
 - **触发器的平台调试仅支持虚拟设备**，真实设备验证请用本示例上报 DP。
 - 示例把 MQTT 收包和 TAI 重连放在同一个主线程循环里，TAI 的接收回调跑在 SDK 自己的 worker 线程上。跨线程共享的字段用 `volatile` 标注，含义见源码里的说明。
 - `--repeat` 大于 1 时，多次推送的 TTS 音频会**连续写入同一个文件**，摘要里会打印总字节数。需要分轮保存请自行按回合切文件。

@@ -790,6 +790,19 @@ IOT_API int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t
     return iot_client_message_publish(client, data, data_len);
 }
 
+IOT_API int iot_client_publish_with_ack(iot_client_t *client,
+                                       const uint8_t *data, size_t data_len,
+                                       uint32_t ack_timeout_ms,
+                                       iot_publish_ack_callback_t callback,
+                                       void *user_data)
+{
+    if (!client || !data || data_len == 0 || ack_timeout_ms == 0 || !callback) {
+        return OPRT_INVALID_PARAMETER;
+    }
+    return iot_client_message_publish_with_ack(client, data, data_len,
+                                               ack_timeout_ms, callback, user_data);
+}
+
 IOT_API int iot_get_ca_certificate(iot_client_t *client, const char *host, uint16_t port, char *ca_certificate, size_t ca_certificate_len)
 {
     if (client == NULL || host == NULL || ca_certificate == NULL || ca_certificate_len == 0) {

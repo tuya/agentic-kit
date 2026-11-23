@@ -56,6 +56,13 @@ _Avoid_: snapshot (reserve that for the serialised form), payload.
 A device→cloud push of current DP values.
 _Avoid_: publish (that is the transport verb), sync, send.
 
+**Publish confirmation**:
+The broker's MQTT QoS 1 PUBACK, matched to the Packet ID on the same connection.
+Publish calls enqueue the message. The application's MQTT processing thread
+owns the connection and sends queued messages in order. Confirmation arrives on
+that thread, and the deadline starts when local sending succeeds.
+_Avoid_: delivery confirmation (the broker does not confirm subscriber processing).
+
 **Downlink** (DP set):
 A cloud→device message that sets DP values.
 _Avoid_: command, control, write.

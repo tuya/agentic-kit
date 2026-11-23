@@ -27,6 +27,23 @@ struct NetworkContext {
 #define MAX_PASSWORD_LEN    20
 #define MAX_TOPIC_LEN       64
 #define MQTT_QOS_RECORD_COUNT 4
+#define MQTT_PUBLISH_QUEUE_CAPACITY 4
+#define MQTT_PUBACK_LIVENESS_MS 30000U
+
+typedef struct {
+    char topic[MAX_TOPIC_LEN];
+    uint8_t *payload;
+    size_t payload_len;
+    mqtt_publish_completion_t completion;
+} mqtt_queued_publish_t;
+
+typedef struct {
+    uint16_t packet_id;
+    uint32_t timeout_ms;
+    uint64_t sent_at_ms;
+    iot_publish_ack_callback_t callback;
+    void *user_data;
+} mqtt_pending_publish_t;
 
 // MQTT client structure
 struct mqtt_client {
@@ -39,6 +56,13 @@ struct mqtt_client {
     // QoS1 and QoS2 publish records
     MQTTPubAckInfo_t incoming_publish_records[MQTT_QOS_RECORD_COUNT];
     MQTTPubAckInfo_t outgoing_publish_records[MQTT_QOS_RECORD_COUNT];
+    mqtt_pending_publish_t pending[MQTT_QOS_RECORD_COUNT];
+
+    /* Producers share the queue. Only the processing thread touches MQTT state. */
+    void *queue_mutex;
+    mqtt_queued_publish_t queue[MQTT_PUBLISH_QUEUE_CAPACITY];
+    size_t queue_head;
+    size_t queue_count;
 
     char broker_host[MAX_BROKER_HOST_LEN];
     int broker_port;
@@ -48,7 +72,7 @@ struct mqtt_client {
     char subscribe_topic[MAX_TOPIC_LEN];
     mqtt_message_callback_t message_callback;
     void *user_data;
-    bool connected;
+    bool connected;               // Queue admission reads this under queue_mutex.
     /* Set when the link is known dead (a failed process loop). Kept separate
      * from `connected`, which still gates the teardown below: clearing that
      * instead would make mqtt_client_disconnect() return early and leak the TLS
@@ -233,6 +257,23 @@ static void tls_cleanup(NetworkContext_t *ctx)
     ctx->tcp_handle = NULL;
 }
 
+static bool mqtt_publish_deadline_reached(const mqtt_pending_publish_t *pending, uint64_t now_ms,
+                                          uint32_t timeout_ms)
+{
+    return now_ms - pending->sent_at_ms >= timeout_ms;
+}
+
+/* Retire the Packet ID on ACK or close before invoking its callback. */
+static void mqtt_complete_pending(mqtt_client *client, size_t i,
+                                  iot_publish_ack_result_t result)
+{
+    mqtt_pending_publish_t completed = client->pending[i];
+    client->pending[i] = (mqtt_pending_publish_t){0};
+    if (completed.callback) {
+        completed.callback(completed.packet_id, result, completed.user_data);
+    }
+}
+
 static void mqtt_event_callback(MQTTContext_t *pMqttContext,
                                 MQTTPacketInfo_t *pPacketInfo,
                                 MQTTDeserializedInfo_t *pDeserializedInfo) {
@@ -273,7 +314,18 @@ static void mqtt_event_callback(MQTTContext_t *pMqttContext,
             client->suback_status = 0x80;
         }
     } else if (pPacketInfo->type == MQTT_PACKET_TYPE_PUBACK) {
-        IOT_LOGD("Received PUBACK");
+        uint16_t packet_id = pDeserializedInfo->packetIdentifier;
+        IOT_LOGD("Received PUBACK (packet id=%u)", (unsigned)packet_id);
+        for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
+            mqtt_pending_publish_t *pending = &client->pending[i];
+            if (pending->packet_id == packet_id) {
+                iot_publish_ack_result_t result = pending->callback && mqtt_publish_deadline_reached(
+                    pending, client->pal->time_ms(), pending->timeout_ms)
+                    ? IOT_PUBLISH_ACK_TIMEOUT : IOT_PUBLISH_ACK_RECEIVED;
+                mqtt_complete_pending(client, i, result);
+                break;
+            }
+        }
     }
 }
 
@@ -353,6 +405,13 @@ mqtt_client *mqtt_client_create_with_config(const mqtt_client_config_t *config) 
     client->fixed_buffer.size = 0;
 
     // Setup transport interface
+    client->queue_mutex = pal->mutex_create();
+    if (!client->queue_mutex) {
+        IOT_LOGE("Failed to create MQTT publish queue mutex");
+        pal->free(client);
+        return NULL;
+    }
+
     client->transport.send = transport_send;
     client->transport.recv = transport_recv;
     client->transport.pNetworkContext = &client->network_context;
@@ -501,7 +560,9 @@ int mqtt_client_connect(mqtt_client *client) {
         return mqtt_abort_connect(client);
     }
 
+    client->pal->mutex_lock(client->queue_mutex);
     client->connected = true;
+    client->pal->mutex_unlock(client->queue_mutex);
     client->link_dead = false;
     IOT_LOGI("Successfully connected to MQTT broker");
     return OPRT_OK;
@@ -559,35 +620,139 @@ int mqtt_client_subscribe(mqtt_client *client) {
     return OPRT_COMMUNICATION_ERROR;
 }
 
-// Publish message
-int mqtt_client_publish(mqtt_client *client, const char *topic,
-                        const uint8_t *message, size_t message_len) {
-    if (!client) {
+int mqtt_client_enqueue_publish(mqtt_client *client, const char *topic,
+                                uint8_t *message, size_t message_len,
+                                const mqtt_publish_completion_t *completion)
+{
+    if (!client || !topic || (!message && message_len)) {
         return OPRT_INVALID_PARAMETER;
     }
+    size_t topic_len = strlen(topic);
+    if (topic_len == 0 || topic_len >= MAX_TOPIC_LEN) {
+        return OPRT_INVALID_PARAMETER;
+    }
+
+    const pal_t *pal = client->pal;
+    pal->mutex_lock(client->queue_mutex);
     if (!client->connected) {
+        pal->mutex_unlock(client->queue_mutex);
         return OPRT_UNINITIALIZED;
     }
-
-    MQTTPublishInfo_t publish_info = {0};
-    publish_info.qos = MQTTQoS1;
-    publish_info.retain = false;
-    publish_info.pTopicName = topic;
-    publish_info.topicNameLength = strlen(topic);
-    publish_info.pPayload = message;
-    publish_info.payloadLength = message_len;
-
-    MQTTStatus_t status = MQTT_Publish(&client->mqtt_context, &publish_info,
-                                      MQTT_GetPacketId(&client->mqtt_context));
-    mqtt_note_transport_state(client, status);
-
-    if (status != MQTTSuccess) {
-        IOT_LOGE("MQTT_Publish failed: %s (%d)", MQTT_Status_strerror(status), status);
-        return OPRT_COMMUNICATION_ERROR;
+    if (client->queue_count == MQTT_PUBLISH_QUEUE_CAPACITY) {
+        pal->mutex_unlock(client->queue_mutex);
+        return OPRT_MQTT_QUEUE_FULL;
     }
-
-    IOT_LOGD("Published message to topic: %s", topic);
+    size_t tail = (client->queue_head + client->queue_count) % MQTT_PUBLISH_QUEUE_CAPACITY;
+    mqtt_queued_publish_t *queued = &client->queue[tail];
+    *queued = (mqtt_queued_publish_t){
+        .payload = message,
+        .payload_len = message_len,
+    };
+    if (completion) queued->completion = *completion;
+    memcpy(queued->topic, topic, topic_len + 1);
+    client->queue_count++;
+    pal->mutex_unlock(client->queue_mutex);
     return OPRT_OK;
+}
+
+int mqtt_client_publish(mqtt_client *client, const char *topic,
+                        const uint8_t *message, size_t message_len)
+{
+    if (!client || !topic || (!message && message_len)) {
+        return OPRT_INVALID_PARAMETER;
+    }
+    uint8_t *copy = NULL;
+    if (message_len) {
+        copy = client->pal->malloc(message_len);
+        if (!copy) return OPRT_MALLOC_FAILED;
+        memcpy(copy, message, message_len);
+    }
+    int result = mqtt_client_enqueue_publish(client, topic, copy, message_len, NULL);
+    if (result != OPRT_OK) client->pal->free(copy);
+    return result;
+}
+
+static bool mqtt_take_publish(mqtt_client *client, mqtt_queued_publish_t *queued)
+{
+    const pal_t *pal = client->pal;
+    pal->mutex_lock(client->queue_mutex);
+    bool available = client->queue_count != 0;
+    if (available) {
+        *queued = client->queue[client->queue_head];
+        client->queue[client->queue_head] = (mqtt_queued_publish_t){0};
+        client->queue_head = (client->queue_head + 1) % MQTT_PUBLISH_QUEUE_CAPACITY;
+        client->queue_count--;
+    }
+    pal->mutex_unlock(client->queue_mutex);
+    return available;
+}
+
+static MQTTStatus_t mqtt_send_queued_publishes(mqtt_client *client)
+{
+    for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
+        mqtt_pending_publish_t *pending = &client->pending[i];
+        if (pending->packet_id) continue;
+
+        mqtt_queued_publish_t queued;
+        if (!mqtt_take_publish(client, &queued)) break;
+
+        MQTTPublishInfo_t publish_info = {
+            .qos = MQTTQoS1,
+            .pTopicName = queued.topic,
+            .topicNameLength = strlen(queued.topic),
+            .pPayload = queued.payload,
+            .payloadLength = queued.payload_len,
+        };
+        uint16_t packet_id = MQTT_GetPacketId(&client->mqtt_context);
+        MQTTStatus_t status = MQTT_Publish(&client->mqtt_context, &publish_info, packet_id);
+        mqtt_note_transport_state(client, status);
+        uint64_t sent_at_ms = status == MQTTSuccess ? client->pal->time_ms() : 0;
+        client->pal->free(queued.payload);
+        const mqtt_publish_completion_t *completion = &queued.completion;
+        if (completion->sent_callback) {
+            completion->sent_callback(status == MQTTSuccess, completion->user_data);
+        }
+
+        if (status != MQTTSuccess) {
+            IOT_LOGE("MQTT_Publish failed: %s (%d)", MQTT_Status_strerror(status), status);
+            if (completion->ack_callback) {
+                completion->ack_callback(packet_id, IOT_PUBLISH_ACK_SEND_FAILED, completion->user_data);
+            }
+            return status;
+        }
+
+        *pending = (mqtt_pending_publish_t){
+            .packet_id = packet_id,
+            .timeout_ms = completion->ack_timeout_ms,
+            .sent_at_ms = sent_at_ms,
+            .callback = completion->ack_callback,
+            .user_data = completion->ack_callback ? completion->user_data : NULL,
+        };
+        IOT_LOGD("Published message to topic: %s", queued.topic);
+    }
+    return MQTTSuccess;
+}
+
+static bool mqtt_expire_publish_acks(mqtt_client *client)
+{
+    bool stalled = false;
+    uint64_t now_ms = client->pal->time_ms();
+    for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
+        mqtt_pending_publish_t *pending = &client->pending[i];
+        if (!pending->packet_id) continue;
+
+        if (pending->callback && mqtt_publish_deadline_reached(pending, now_ms, pending->timeout_ms)) {
+            /* Keep the Packet ID reserved while the session can receive a late PUBACK. */
+            mqtt_pending_publish_t expired = *pending;
+            pending->callback = NULL;
+            pending->user_data = NULL;
+            expired.callback(expired.packet_id, IOT_PUBLISH_ACK_TIMEOUT, expired.user_data);
+        }
+        if (mqtt_publish_deadline_reached(pending, now_ms, MQTT_PUBACK_LIVENESS_MS)) {
+            stalled = true;
+        }
+    }
+    return stalled;
 }
 
 // Process MQTT events
@@ -599,17 +764,26 @@ int mqtt_client_process(mqtt_client *client, uint32_t timeout_ms) {
     if (!client->connected) {
         return OPRT_UNINITIALIZED;
     }
+    MQTTStatus_t status = mqtt_send_queued_publishes(client);
+    if (status == MQTTSuccess) {
+        status = MQTT_ProcessLoop(&client->mqtt_context);
+        mqtt_note_transport_state(client, status);
+        if (status != MQTTSuccess && status != MQTTNeedMoreBytes) {
+            IOT_LOGE("MQTT_ProcessLoop failed: %s (%d)", MQTT_Status_strerror(status), status);
+        }
+    }
 
-    MQTTStatus_t status = MQTT_ProcessLoop(&client->mqtt_context);
-
-    mqtt_note_transport_state(client, status);
-
-    if (status != MQTTSuccess && status != MQTTNeedMoreBytes) {
-        IOT_LOGE("MQTT_ProcessLoop failed: %s (%d)", MQTT_Status_strerror(status), status);
+    if (client->link_dead) {
+        mqtt_client_disconnect(client);
+        return OPRT_COMMUNICATION_ERROR;
+    }
+    if (mqtt_expire_publish_acks(client)) {
+        IOT_LOGW("Closing MQTT connection after %u ms without PUBACK", MQTT_PUBACK_LIVENESS_MS);
+        mqtt_client_disconnect(client);
         return OPRT_COMMUNICATION_ERROR;
     }
 
-    return OPRT_OK;
+    return status == MQTTSuccess || status == MQTTNeedMoreBytes ? OPRT_OK : OPRT_COMMUNICATION_ERROR;
 }
 
 // Disconnect
@@ -617,6 +791,10 @@ void mqtt_client_disconnect(mqtt_client *client) {
     if (!client || !client->connected) {
         return;
     }
+
+    client->pal->mutex_lock(client->queue_mutex);
+    client->connected = false;
+    client->pal->mutex_unlock(client->queue_mutex);
 
     /* A DISCONNECT on a link the process loop already found dead cannot arrive.
      * It is not merely useless: coreMQTT reports the failed send at ERROR level,
@@ -638,7 +816,18 @@ void mqtt_client_disconnect(mqtt_client *client) {
 
     release_mqtt_buffer(client);
 
-    client->connected = false;
+    mqtt_queued_publish_t queued;
+    while (mqtt_take_publish(client, &queued)) {
+        client->pal->free(queued.payload);
+        const mqtt_publish_completion_t *completion = &queued.completion;
+        if (completion->sent_callback) completion->sent_callback(false, completion->user_data);
+        if (completion->ack_callback) {
+            completion->ack_callback(0, IOT_PUBLISH_ACK_DISCONNECTED, completion->user_data);
+        }
+    }
+    for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
+        mqtt_complete_pending(client, i, IOT_PUBLISH_ACK_DISCONNECTED);
+    }
 
     IOT_LOGI("Disconnected from MQTT broker");
 }
@@ -654,6 +843,7 @@ void mqtt_client_destroy(mqtt_client *client) {
     }
 
     const pal_t *pal = client->pal;
+    pal->mutex_destroy(client->queue_mutex);
     pal->free(client);
 }
 

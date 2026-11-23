@@ -131,7 +131,13 @@ int demo_activate_run(const char *token,
      * the ids/types to match your product schema. */
     iot_dp_value_t on = { .type = IOT_DP_TYPE_BOOL, .value.boolean = true };
     if (iot_dp_set(client, 1, &on) == OPRT_OK) {
-        iot_dp_report_all_dirty(client);
+        int report_status = iot_dp_report_all_dirty(client);
+        if (report_status == OPRT_OK) {
+            report_status = iot_client_process(client, 0);
+        }
+        if (report_status != OPRT_OK) {
+            fprintf(stderr, "[%s] Initial DP report failed (%d)\n", TAG, report_status);
+        }
     }
 
     /* Pull the current state on demand (alternative to the save callback). */
