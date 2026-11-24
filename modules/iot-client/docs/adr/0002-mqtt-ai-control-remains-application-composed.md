@@ -19,8 +19,9 @@ lets an interrupt reach the application without waiting behind media bytes.
   a TAI Session is active.
 - Queue synchronization covers ownership transfer only. Packet ID allocation,
   full-frame writes, and PUBACK processing run on the connection owner thread.
-- The owner closes the connection on transport loss or when a publish goes 30
-  seconds without a PUBACK. The application controls reconnection.
+- The owner closes the connection on transport loss or when a publish exceeds
+  `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 seconds by default) without a PUBACK.
+  The application controls reconnection.
 - Callback data is borrowed and the callback must return promptly.
 - Event correlation, duplicate suppression, queue flushing, and rejection of
   stale media are application responsibilities.

@@ -27,8 +27,9 @@ struct NetworkContext {
 #define MAX_PASSWORD_LEN    20
 #define MAX_TOPIC_LEN       64
 #define MQTT_QOS_RECORD_COUNT 4
-#define MQTT_PUBLISH_QUEUE_CAPACITY 4
-#define MQTT_PUBACK_LIVENESS_MS 30000U
+/* Integrator knobs with documented defaults; see iot_client_config_defaults.h. */
+#define MQTT_PUBLISH_QUEUE_CAPACITY AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY
+#define MQTT_PUBACK_LIVENESS_MS AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS
 
 typedef struct {
     char topic[MAX_TOPIC_LEN];
@@ -257,12 +258,6 @@ static void tls_cleanup(NetworkContext_t *ctx)
     ctx->tcp_handle = NULL;
 }
 
-static bool mqtt_publish_deadline_reached(const mqtt_pending_publish_t *pending, uint64_t now_ms,
-                                          uint32_t timeout_ms)
-{
-    return now_ms - pending->sent_at_ms >= timeout_ms;
-}
-
 /* Retire the Packet ID on ACK or close before invoking its callback. */
 static void mqtt_complete_pending(mqtt_client *client, size_t i,
                                   iot_publish_ack_result_t result)
@@ -313,16 +308,21 @@ static void mqtt_event_callback(MQTTContext_t *pMqttContext,
             IOT_LOGW("Received SUBACK with invalid length");
             client->suback_status = 0x80;
         }
+    } else if (pPacketInfo->type == MQTT_PACKET_TYPE_PINGRESP) {
+        /* MQTT_ReceiveLoop delivers validated PINGRESPs to the callback. */
+        pMqttContext->waitingForPingResp = false;
     } else if (pPacketInfo->type == MQTT_PACKET_TYPE_PUBACK) {
         uint16_t packet_id = pDeserializedInfo->packetIdentifier;
         IOT_LOGD("Received PUBACK (packet id=%u)", (unsigned)packet_id);
         for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
             mqtt_pending_publish_t *pending = &client->pending[i];
             if (pending->packet_id == packet_id) {
-                iot_publish_ack_result_t result = pending->callback && mqtt_publish_deadline_reached(
-                    pending, client->pal->time_ms(), pending->timeout_ms)
-                    ? IOT_PUBLISH_ACK_TIMEOUT : IOT_PUBLISH_ACK_RECEIVED;
-                mqtt_complete_pending(client, i, result);
+                /* The broker's confirmation is in hand, so report RECEIVED even
+                 * when the deadline has passed: the deadline is evaluated again
+                 * below only for entries whose PUBACK never arrived, and a
+                 * confirmation that races the deadline must not read as a
+                 * timeout (the app would re-send an accepted message). */
+                mqtt_complete_pending(client, i, IOT_PUBLISH_ACK_RECEIVED);
                 break;
             }
         }
@@ -624,8 +624,12 @@ int mqtt_client_enqueue_publish(mqtt_client *client, const char *topic,
                                 uint8_t *message, size_t message_len,
                                 const mqtt_publish_completion_t *completion)
 {
-    if (!client || !topic || (!message && message_len)) {
+    if (!client || !topic || (!message && message_len) ||
+        (completion && completion->ack_callback && completion->sent_callback)) {
         return OPRT_INVALID_PARAMETER;
+    }
+    if (message_len > AGENTIC_KIT_MQTT_MAX_PACKET_SIZE) {
+        return OPRT_MQTT_PAYLOAD_TOO_LARGE;
     }
     size_t topic_len = strlen(topic);
     if (topic_len == 0 || topic_len >= MAX_TOPIC_LEN) {
@@ -660,6 +664,9 @@ int mqtt_client_publish(mqtt_client *client, const char *topic,
 {
     if (!client || !topic || (!message && message_len)) {
         return OPRT_INVALID_PARAMETER;
+    }
+    if (message_len > AGENTIC_KIT_MQTT_MAX_PACKET_SIZE) {
+        return OPRT_MQTT_PAYLOAD_TOO_LARGE;
     }
     uint8_t *copy = NULL;
     if (message_len) {
@@ -735,24 +742,72 @@ static MQTTStatus_t mqtt_send_queued_publishes(mqtt_client *client)
 
 static bool mqtt_expire_publish_acks(mqtt_client *client)
 {
-    bool stalled = false;
+    uint64_t ages_ms[MQTT_QOS_RECORD_COUNT] = {0};
+    uint64_t oldest_age_ms = 0;
     uint64_t now_ms = client->pal->time_ms();
+    bool stalled = false;
+    for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
+        const mqtt_pending_publish_t *pending = &client->pending[i];
+        if (!pending->packet_id) continue;
+        ages_ms[i] = now_ms - pending->sent_at_ms;
+        if (ages_ms[i] > oldest_age_ms) oldest_age_ms = ages_ms[i];
+        stalled |= ages_ms[i] >= MQTT_PUBACK_LIVENESS_MS;
+    }
+
+    /* A delayed poll can cross several deadlines. Expire callbacks only
+     * through the first connection deadline, then close the remaining ones. */
+    uint64_t overdue_ms = stalled ? oldest_age_ms - MQTT_PUBACK_LIVENESS_MS : 0;
     for (size_t i = 0; i < MQTT_QOS_RECORD_COUNT; i++) {
         mqtt_pending_publish_t *pending = &client->pending[i];
-        if (!pending->packet_id) continue;
-
-        if (pending->callback && mqtt_publish_deadline_reached(pending, now_ms, pending->timeout_ms)) {
+        if (pending->callback && ages_ms[i] >= overdue_ms &&
+            ages_ms[i] - overdue_ms >= pending->timeout_ms) {
             /* Keep the Packet ID reserved while the session can receive a late PUBACK. */
             mqtt_pending_publish_t expired = *pending;
             pending->callback = NULL;
             pending->user_data = NULL;
             expired.callback(expired.packet_id, IOT_PUBLISH_ACK_TIMEOUT, expired.user_data);
         }
-        if (mqtt_publish_deadline_reached(pending, now_ms, MQTT_PUBACK_LIVENESS_MS)) {
-            stalled = true;
-        }
     }
     return stalled;
+}
+
+static int32_t mqtt_receive_buffered_only(NetworkContext_t *network, void *buffer, size_t length)
+{
+    (void)network;
+    (void)buffer;
+    (void)length;
+    return 0;
+}
+
+static MQTTStatus_t mqtt_drain_received_packets(MQTTContext_t *context)
+{
+    while (context->index != 0) {
+        MQTTPacketInfo_t packet = {0};
+        MQTTStatus_t status = MQTT_ProcessIncomingPacketTypeAndLength(
+            context->networkBuffer.pBuffer, &context->index, &packet);
+        if (status == MQTTNeedMoreBytes) return MQTTSuccess;
+        if (status != MQTTSuccess) return status;
+        if (packet.remainingLength > context->index - packet.headerLength) return MQTTSuccess;
+
+        /* coreMQTT normally reads before parsing. These complete packets
+         * already arrived, so process them without polling the transport or
+         * running keepalive on an artificial idle read. */
+        TransportRecv_t receive = context->transportInterface.recv;
+        context->transportInterface.recv = mqtt_receive_buffered_only;
+        status = MQTT_ReceiveLoop(context);
+        context->transportInterface.recv = receive;
+        if (status != MQTTSuccess) return status;
+    }
+    return MQTTSuccess;
+}
+
+static MQTTStatus_t mqtt_process_receive_batch(MQTTContext_t *context)
+{
+    MQTTStatus_t status = mqtt_drain_received_packets(context);
+    if (status == MQTTSuccess) {
+        status = MQTT_ProcessLoop(context);
+    }
+    return status == MQTTSuccess ? mqtt_drain_received_packets(context) : status;
 }
 
 // Process MQTT events
@@ -766,7 +821,7 @@ int mqtt_client_process(mqtt_client *client, uint32_t timeout_ms) {
     }
     MQTTStatus_t status = mqtt_send_queued_publishes(client);
     if (status == MQTTSuccess) {
-        status = MQTT_ProcessLoop(&client->mqtt_context);
+        status = mqtt_process_receive_batch(&client->mqtt_context);
         mqtt_note_transport_state(client, status);
         if (status != MQTTSuccess && status != MQTTNeedMoreBytes) {
             IOT_LOGE("MQTT_ProcessLoop failed: %s (%d)", MQTT_Status_strerror(status), status);

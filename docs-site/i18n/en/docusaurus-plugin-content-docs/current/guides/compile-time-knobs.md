@@ -16,7 +16,7 @@ toc_labels:
 
 # Compile-Time Configuration
 
-The SDK provides **22 compile-time configuration options** for buffers, timeouts, task scheduling, and log levels. This page explains how to override defaults per product, describes the design, and provides quick-reference tables.
+The SDK provides **24 compile-time configuration options** for buffers, timeouts, task scheduling, and log levels. This page explains how to override defaults per product, describes the design, and provides quick-reference tables.
 
 **Recommended approach:** put the configuration options you want to change in one `agentic_kit_config.h`. There is no need to edit SDK sources or create separate override files per module.
 
@@ -196,10 +196,14 @@ See [Where Defaults Live](#默认值在哪里) for each subsystem's file path. T
 
 | Configuration macro | Default | When to adjust |
 |------|------|---------|
-| `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` | 4096 | When a single CONNECT/SUBSCRIBE/PUBLISH packet overflows. **Coupling**: the DP publish gate `DP_MQTT_MAX_PAYLOAD` in `iot_dp.c` derives from it and follows automatically |
+| `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` | 4096 | MQTT receive buffer size and byte limit for each outgoing ciphertext, including DP reports |
 | `AGENTIC_KIT_MQTT_SEND_TIMEOUT_MS` | 2000U | Weak networks, large-packet send timeouts |
 | `AGENTIC_KIT_MQTT_RECV_TIMEOUT_MS` | 1000U | Lower for a more responsive processing loop, raise to save wakeups |
 | `AGENTIC_KIT_MQTT_CONNECT_TIMEOUT_MS` | 10000U | Connection handshake budget on weak networks |
+| `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` | 4 | Number of messages waiting to send per connection. A full queue returns `OPRT_MQTT_QUEUE_FULL` |
+| `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` | 30000U | Connection-level deadline for an in-flight QoS 1 PUBACK. Processing closes the connection on expiry |
+
+Budget queued ciphertext per connection by multiplying the queue depth by the per-message ciphertext limit. Queue metadata, a message being sent, and concurrent encryption allocations need separate memory.
 
 ### iot-client: ATOP over HTTP {#iot-client-atop-over-http}
 

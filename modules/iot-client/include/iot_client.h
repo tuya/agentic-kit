@@ -30,6 +30,7 @@
 #define OPRT_OTA_VERIFY_FAILED        (-0x000D) //-13, OTA firmware digest mismatch
 #define OPRT_ATOP_BUSINESS_ERROR      (-0x000E) //-14, ATOP call reached the cloud but was rejected (see errorCode)
 #define OPRT_MQTT_QUEUE_FULL          (-0x000F) //-15, MQTT publish queue is full
+#define OPRT_MQTT_PAYLOAD_TOO_LARGE   (-0x0010) //-16, Encrypted MQTT payload exceeds the queue slot limit
 
 /* ---- Logging subsystem ----
  * The IoT SDK shares the process-wide log facade (see log.h).
@@ -444,8 +445,13 @@ IOT_API void iot_client_deinit(iot_client_t *client);
  * @brief Connect to the MQTT broker and subscribe to the device's inbound topic.
  *
  * Needed on two paths: after an init/activation that set `mqtt_disable_auto_connect`
- * false, and to re-establish a link that dropped (pair it with
- * iot_client_disconnect() in the app's reconnect loop).
+ * true, and to re-establish a link that dropped. Call it on the MQTT owner
+ * thread (the thread running iot_client_process()): when the process loop has
+ * already closed the connection itself -- detected transport loss, or a publish
+ * awaiting PUBACK past the liveness window -- this call tears the dead client
+ * down and builds a fresh link, and that teardown must not race a concurrent
+ * process call. Pairing with iot_client_disconnect() first is only for closing
+ * a link that is still up.
  *
  * There is no automatic retry and no automatic CA refresh: a TLS failure comes
  * straight back as OPRT_TLS_HANDSHAKE_FAILED. Cert recovery belongs to the app
@@ -479,9 +485,10 @@ IOT_API void iot_client_disconnect(iot_client_t *client);
  * enqueue more messages and should defer processing and lifecycle operations
  * until they return.
  *
- * Detected transport loss or a publish awaiting PUBACK for 30 seconds closes
- * the connection and completes outstanding publish callbacks before reporting
- * an error. Call iot_client_connect() on the owner thread to reconnect.
+ * Detected transport loss or a publish awaiting PUBACK for the connection's
+ * liveness window (AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS, 30 s by default)
+ * closes the connection and completes outstanding publish callbacks before
+ * reporting an error. Call iot_client_connect() on the owner thread to reconnect.
  *
  * @param client Pointer to iot_client_t instance
  * @param timeout_ms Reserved. MQTT uses the configured receive timeout.
@@ -496,12 +503,15 @@ IOT_API int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
  * and queues it for the device's outbound topic. The caller can release @p data
  * after return. iot_client_process() sends queued messages. Use
  * iot_client_publish_with_ack() to observe the result for an individual message.
+ * The ciphertext including its 40-byte P2.3 overhead must fit within
+ * AGENTIC_KIT_MQTT_MAX_PACKET_SIZE.
  *
  * @param client   Pointer to iot_client_t instance
  * @param data     Plaintext data to encrypt and send
  * @param data_len Length of data in bytes
  * @return OPRT_OK when queued, OPRT_MQTT_QUEUE_FULL when the queue is full,
- *         or another error on failure to enqueue.
+ *         OPRT_MQTT_PAYLOAD_TOO_LARGE if the encrypted payload exceeds the
+ *         queue slot limit, or another error on failure to enqueue.
  */
 IOT_API int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t data_len);
 
@@ -510,9 +520,11 @@ IOT_API int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t
  *
  * Keep calling iot_client_process() to drive sends and confirmations. After
  * successful enqueue, the callback runs once on acknowledgment, timeout, send
- * failure, or connection closure. The deadline starts at successful local send.
- * The connection can close while a publish is still queued or within its
- * confirmation deadline.
+ * failure, or connection closure. The deadline starts at successful local send;
+ * a PUBACK that races it still reports RECEIVED. A deadline longer than the
+ * connection's liveness window (AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS, 30 s by
+ * default) is cut short: the connection closes and the callback reports
+ * IOT_PUBLISH_ACK_DISCONNECTED.
  * Initialize @p user_data before calling and keep it valid until completion.
  * A separate processing thread can invoke the callback before the caller resumes.
  *

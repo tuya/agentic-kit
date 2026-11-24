@@ -719,6 +719,67 @@ static iot_client_t *make_connected_report_client(void)
     return client;
 }
 
+/* PAL whose transport writes can be armed to fail, to force an MQTT_Publish
+ * transmission failure on the processing thread. */
+static bool dp_fail_publish_send;
+
+static int dp_fail_send_when_armed(void *handle, const uint8_t *data, size_t len,
+                                   uint32_t timeout_ms)
+{
+    if (dp_fail_publish_send) return PAL_ERR_NET;
+    return get_default_pal()->tcp_send(handle, data, len, timeout_ms);
+}
+
+/* [10e] transmission failure restores the DP dirty bit. This is the restore
+ * arm [10c]/[10d] cannot reach: a report whose MQTT_Publish fails has already
+ * left the queue, so only the send-failure branch in mqtt_send_queued_publishes
+ * (sent=false -> dp_report_sent) can bring its dirty bit back. With that
+ * wiring broken the report is lost silently and this test fails. */
+static int test_report_send_failure_restores_dirty(void)
+{
+    pal_t pal = *get_default_pal();
+    pal.tcp_send = dp_fail_send_when_armed;
+    iot_client_t *client = make_client(&pal, TEST_SCHEMA);
+    if (!client) return -1;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+
+    int rc = -1;
+    if (connect_report_mock(client) != 0) { printf("  connect failed\n"); goto out; }
+
+    iot_dp_value_t v = { .type = IOT_DP_TYPE_VALUE, .value.integer = 11 };
+    if (iot_dp_report(client, 2, &v) != OPRT_OK) { printf("  iot_dp_report failed\n"); goto out; }
+
+    /* The write fails on the processing thread; the report never leaves. */
+    dp_fail_publish_send = true;
+    int process_rc = iot_client_process(client, 0);
+    dp_fail_publish_send = false;
+    if (process_rc != OPRT_COMMUNICATION_ERROR) {
+        printf("  expected the failed transmission to error the process loop\n");
+        goto out;
+    }
+
+    /* The loop closed the link; reconnect and require the report back. */
+    if (connect_report_mock(client) != 0) { printf("  reconnect failed\n"); goto out; }
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bit was not restored after the failed transmission\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"2\":11")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    dp_fail_publish_send = false;
+    iot_client_deinit(client);
+    return rc;
+}
+
 /* [10c] enqueue failure restores the DP dirty bit: a report refused with
  * OPRT_MQTT_QUEUE_FULL never left the device, so it must resurface via
  * iot_dp_report_all_dirty() once the queue drains. */
@@ -950,6 +1011,7 @@ int main(void)
     RUN_TEST(test_report_warns_when_utc_unavailable);
     RUN_TEST(test_report_queue_full_restores_dirty);
     RUN_TEST(test_report_disconnect_restores_dirty);
+    RUN_TEST(test_report_send_failure_restores_dirty);
     RUN_TEST(test_schema_check_update);
     RUN_TEST(test_schema_newest_no_update);
 

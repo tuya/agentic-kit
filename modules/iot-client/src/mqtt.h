@@ -79,7 +79,9 @@ int mqtt_client_publish(mqtt_client *client, const char *topic,
 
 typedef void (*mqtt_publish_sent_callback_t)(bool sent, void *user_data);
 
-/* Select either local send or broker confirmation as the completion point. */
+/* Select either local send or broker confirmation as the completion point.
+ * Setting both is unsupported: each callback still fires at most once per
+ * message, so one failed send may invoke both. */
 typedef struct {
     uint32_t ack_timeout_ms;
     iot_publish_ack_callback_t ack_callback;

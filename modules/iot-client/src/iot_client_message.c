@@ -252,8 +252,12 @@ static int iot_client_message_enqueue(iot_client_t *client,
     if (!client || !client->mqtt) {
         return OPRT_UNINITIALIZED;
     }
-    if (!data || data_len == 0 || data_len > SIZE_MAX - PV23_OVERHEAD) {
+    if (!data || data_len == 0) {
         return OPRT_INVALID_PARAMETER;
+    }
+    if (data_len > SIZE_MAX - PV23_OVERHEAD ||
+        data_len + PV23_OVERHEAD > AGENTIC_KIT_MQTT_MAX_PACKET_SIZE) {
+        return OPRT_MQTT_PAYLOAD_TOO_LARGE;
     }
 
     size_t enc_buf_len = data_len + PV23_OVERHEAD;

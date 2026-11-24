@@ -286,7 +286,12 @@ static unsigned mqtt_test_reads;
 static bool mqtt_test_wrong_thread;
 static bool mqtt_test_fail_write;
 static uint64_t mqtt_test_clock_offset_ms;
-static enum { MQTT_TEST_READ_SOCKET, MQTT_TEST_READ_AGAIN, MQTT_TEST_READ_EOF } mqtt_test_read_mode;
+static enum {
+    MQTT_TEST_READ_SOCKET,
+    MQTT_TEST_READ_AGAIN,
+    MQTT_TEST_READ_EOF,
+    MQTT_TEST_READ_ACK_BATCH,
+} mqtt_test_read_mode;
 
 static uint64_t mqtt_test_time_ms(void)
 {
@@ -307,6 +312,14 @@ static int track_mqtt_receive(void *handle, uint8_t *data, size_t len, uint32_t 
     mqtt_test_wrong_thread |= !pthread_equal(mqtt_process_thread, pthread_self());
     if (mqtt_test_read_mode == MQTT_TEST_READ_AGAIN) return PAL_ERR_AGAIN;
     if (mqtt_test_read_mode == MQTT_TEST_READ_EOF) return 0;
+    if (mqtt_test_read_mode == MQTT_TEST_READ_ACK_BATCH) {
+        /* SUBSCRIBE uses ID 1. The first two publishes use IDs 2 and 3. */
+        static const uint8_t acks[] = { 0x40, 2, 0, 2, 0x40, 2, 0, 3 };
+        if (len < sizeof(acks)) return PAL_ERR_NET;
+        memcpy(data, acks, sizeof(acks));
+        mqtt_test_read_mode = MQTT_TEST_READ_AGAIN;
+        return (int)sizeof(acks);
+    }
     return get_default_pal()->tcp_recv(handle, data, len, timeout_ms);
 }
 
@@ -428,14 +441,15 @@ static void observe_mqtt_ack(uint16_t packet_id, iot_publish_ack_result_t result
     observed->result = result;
 }
 
-static int enqueue_observed_publish(mqtt_client *client, mqtt_ack_observation_t *observed)
+static int enqueue_observed_publish(mqtt_client *client, uint32_t ack_timeout_ms,
+                                    mqtt_ack_observation_t *observed)
 {
     const pal_t *pal = get_default_pal();
     uint8_t *payload = pal->malloc(1);
     if (!payload) return OPRT_MALLOC_FAILED;
     *payload = 'a';
     const mqtt_publish_completion_t completion = {
-        .ack_timeout_ms = 5000,
+        .ack_timeout_ms = ack_timeout_ms,
         .ack_callback = observe_mqtt_ack,
         .user_data = observed,
     };
@@ -444,26 +458,38 @@ static int enqueue_observed_publish(mqtt_client *client, mqtt_ack_observation_t 
     return result;
 }
 
-static int check_blocked_publish_completion(bool peer_closes)
+static mqtt_client *connect_observed_client(pal_t *pal)
 {
-    pal_t pal = *get_default_pal();
-    pal.tcp_recv = track_mqtt_receive;
-    pal.time_ms = mqtt_test_time_ms;
+    *pal = *get_default_pal();
+    pal->tcp_recv = track_mqtt_receive;
+    pal->time_ms = mqtt_test_time_ms;
+    mqtt_test_read_mode = MQTT_TEST_READ_SOCKET;
+    mqtt_test_clock_offset_ms = 0;
     mqtt_process_thread = pthread_self();
     mqtt_client_config_t config = {
         .broker_url = MOCK_BROKER_URL,
         .client_id = TEST_CLIENT_ID,
         .password = TEST_PASSWORD,
         .subscribe_topic = TEST_TOPIC_SUB,
-        .pal = &pal,
+        .pal = pal,
     };
     mqtt_client *client = mqtt_client_create_with_config(&config);
+    if (!client || mqtt_client_connect(client) != OPRT_OK ||
+        mqtt_client_subscribe(client) != OPRT_OK) {
+        mqtt_client_destroy(client);
+        return NULL;
+    }
+    return client;
+}
+
+static int check_blocked_publish_completion(bool peer_closes)
+{
+    pal_t pal;
+    mqtt_client *client = connect_observed_client(&pal);
     mqtt_ack_observation_t inflight = {0};
     mqtt_ack_observation_t queued = {0};
     int result = -1;
-    if (!client || mqtt_client_connect(client) != OPRT_OK ||
-        mqtt_client_subscribe(client) != OPRT_OK) goto cleanup;
-    if (enqueue_observed_publish(client, &inflight) != OPRT_OK) goto cleanup;
+    if (!client || enqueue_observed_publish(client, 5000, &inflight) != OPRT_OK) goto cleanup;
     const uint8_t payload = 'b';
     for (unsigned i = 0; i < 3; i++) {
         if (mqtt_client_publish(client, TEST_TOPIC_PUB, &payload, 1) != OPRT_OK) goto cleanup;
@@ -472,7 +498,7 @@ static int check_blocked_publish_completion(bool peer_closes)
     /* Prevent all PUBACKs from reaching coreMQTT and fill its four QoS slots. */
     mqtt_test_read_mode = MQTT_TEST_READ_AGAIN;
     if (mqtt_client_process(client, 0) != OPRT_OK || inflight.calls ||
-        enqueue_observed_publish(client, &queued) != OPRT_OK) goto cleanup;
+        enqueue_observed_publish(client, 5000, &queued) != OPRT_OK) goto cleanup;
 
     mqtt_test_clock_offset_ms = 6000;
     if (peer_closes) {
@@ -507,6 +533,178 @@ static int test_missing_pubacks_close_connection(void)
 static int test_peer_eof_completes_queued_publishes(void)
 {
     return check_blocked_publish_completion(true);
+}
+
+/* ---------- Test: a PUBACK racing the deadline reports RECEIVED ---------- */
+
+/* The deadline is the expiry pass's business alone: a confirmation the broker
+ * did send must not be reclassified by process-loop timing, or an app retrying
+ * on TIMEOUT would re-send a message the broker already accepted. Hold the
+ * PUBACK past the 5 s deadline, then let it through. */
+static int test_late_puback_reports_received(void)
+{
+    pal_t pal;
+    mqtt_client *client = connect_observed_client(&pal);
+    mqtt_ack_observation_t observed = {0};
+    int result = -1;
+    if (!client || enqueue_observed_publish(client, 5000, &observed) != OPRT_OK) goto cleanup;
+
+    mqtt_test_read_mode = MQTT_TEST_READ_AGAIN;   /* hold the PUBACK back */
+    if (mqtt_client_process(client, 0) != OPRT_OK || observed.calls) goto cleanup;
+
+    mqtt_test_clock_offset_ms = 6000;             /* past the 5 s deadline... */
+    mqtt_test_read_mode = MQTT_TEST_READ_SOCKET;  /* ...but the PUBACK is in hand */
+    if (mqtt_client_process(client, 0) != OPRT_OK) goto cleanup;
+    if (observed.calls != 1 || observed.packet_id == 0 ||
+        observed.result != IOT_PUBLISH_ACK_RECEIVED) {
+        printf("  a matched PUBACK past the deadline must report RECEIVED\n");
+        goto cleanup;
+    }
+    result = 0;
+
+cleanup:
+    mqtt_client_destroy(client);
+    mqtt_test_read_mode = MQTT_TEST_READ_SOCKET;
+    mqtt_test_clock_offset_ms = 0;
+    return result;
+}
+
+static int test_buffered_pubacks_complete_before_expiry(void)
+{
+    pal_t pal;
+    mqtt_client *client = connect_observed_client(&pal);
+    mqtt_ack_observation_t first = {0};
+    mqtt_ack_observation_t second = {0};
+    int result = -1;
+    if (!client || enqueue_observed_publish(client, 5000, &first) != OPRT_OK ||
+        enqueue_observed_publish(client, 5000, &second) != OPRT_OK) goto cleanup;
+
+    mqtt_test_read_mode = MQTT_TEST_READ_AGAIN;
+    if (mqtt_client_process(client, 0) != OPRT_OK || first.calls || second.calls) goto cleanup;
+    mqtt_test_clock_offset_ms = 6000;
+    mqtt_test_read_mode = MQTT_TEST_READ_ACK_BATCH;
+    unsigned reads = mqtt_test_reads;
+    if (mqtt_client_process(client, 0) != OPRT_OK || mqtt_test_reads != reads + 1 ||
+        first.calls != 1 || first.packet_id != 2 || first.result != IOT_PUBLISH_ACK_RECEIVED ||
+        second.calls != 1 || second.packet_id != 3 || second.result != IOT_PUBLISH_ACK_RECEIVED) {
+        printf("  both buffered PUBACKs must complete before expiry without a second read\n");
+        goto cleanup;
+    }
+    result = 0;
+
+cleanup:
+    mqtt_client_destroy(client);
+    mqtt_test_read_mode = MQTT_TEST_READ_SOCKET;
+    mqtt_test_clock_offset_ms = 0;
+    return result;
+}
+
+static int test_liveness_precedes_long_ack_deadline(void)
+{
+    pal_t pal;
+    mqtt_client *client = connect_observed_client(&pal);
+    mqtt_ack_observation_t observed = {0};
+    mqtt_ack_observation_t later_publish = {0};
+    int result = -1;
+    const uint32_t liveness_ms = AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS;
+    if (!client || enqueue_observed_publish(client, liveness_ms + 1000U, &observed) != OPRT_OK) goto cleanup;
+    mqtt_test_read_mode = MQTT_TEST_READ_AGAIN;
+    if (mqtt_client_process(client, 0) != OPRT_OK || observed.calls) goto cleanup;
+
+    /* A newer publish can also expire after the first connection deadline. */
+    mqtt_test_clock_offset_ms = liveness_ms / 2U;
+    if (enqueue_observed_publish(client, liveness_ms - liveness_ms / 2U + 1000U,
+                                 &later_publish) != OPRT_OK ||
+        mqtt_client_process(client, 0) != OPRT_OK || observed.calls || later_publish.calls) goto cleanup;
+
+    mqtt_test_clock_offset_ms = (uint64_t)liveness_ms + 2000U;
+    if (mqtt_client_process(client, 0) != OPRT_COMMUNICATION_ERROR ||
+        mqtt_client_is_connected(client) || observed.calls != 1 ||
+        !observed.packet_id || observed.result != IOT_PUBLISH_ACK_DISCONNECTED ||
+        later_publish.calls != 1 || !later_publish.packet_id ||
+        later_publish.result != IOT_PUBLISH_ACK_DISCONNECTED) {
+        printf("  connection liveness must precede a longer publish deadline\n");
+        goto cleanup;
+    }
+    result = 0;
+
+cleanup:
+    mqtt_client_destroy(client);
+    mqtt_test_read_mode = MQTT_TEST_READ_SOCKET;
+    mqtt_test_clock_offset_ms = 0;
+    return result;
+}
+
+/* ---------- Test: a completion callback may enqueue another publish ---------- */
+
+/* "Callbacks may enqueue more messages" (AGENTS.md). The ack callback fires
+ * inside MQTT_ProcessLoop on the processing thread; the queue mutex covers
+ * queue operations only, so the re-enqueue must neither deadlock nor corrupt
+ * the ring, and the chained message must still send and confirm. */
+typedef struct {
+    mqtt_client *client;
+    mqtt_ack_observation_t first;
+    mqtt_ack_observation_t chained;
+    bool chained_enqueued;
+} mqtt_requeue_test_t;
+
+static void requeue_on_ack(uint16_t packet_id, iot_publish_ack_result_t result,
+                           void *user_data)
+{
+    mqtt_requeue_test_t *test = user_data;
+    test->first.calls++;
+    test->first.packet_id = packet_id;
+    test->first.result = result;
+    if (!test->chained_enqueued) {
+        test->chained_enqueued = enqueue_observed_publish(test->client, 5000, &test->chained) == OPRT_OK;
+    }
+}
+
+static int test_callback_may_enqueue_publish(void)
+{
+    pal_t pal = *get_default_pal();
+    mqtt_client_config_t config = {
+        .broker_url = MOCK_BROKER_URL,
+        .client_id = TEST_CLIENT_ID,
+        .password = TEST_PASSWORD,
+        .subscribe_topic = TEST_TOPIC_SUB,
+        .pal = &pal,
+    };
+    mqtt_client *client = mqtt_client_create_with_config(&config);
+    mqtt_requeue_test_t test = { .client = client };
+    int result = -1;
+    if (!client || mqtt_client_connect(client) != OPRT_OK ||
+        mqtt_client_subscribe(client) != OPRT_OK) goto cleanup;
+
+    const pal_t *default_pal = get_default_pal();
+    uint8_t *payload = default_pal->malloc(1);
+    if (!payload) goto cleanup;
+    *payload = 'a';
+    const mqtt_publish_completion_t completion = {
+        .ack_timeout_ms = 5000,
+        .ack_callback = requeue_on_ack,
+        .user_data = &test,
+    };
+    if (mqtt_client_enqueue_publish(client, TEST_TOPIC_PUB, payload, 1,
+                                    &completion) != OPRT_OK) {
+        default_pal->free(payload);
+        goto cleanup;
+    }
+
+    for (unsigned attempt = 0; attempt < 20 &&
+         (test.first.calls == 0 || test.chained.calls == 0); attempt++) {
+        if (mqtt_client_process(client, 0) != OPRT_OK) goto cleanup;
+    }
+    if (test.first.calls != 1 || test.first.result != IOT_PUBLISH_ACK_RECEIVED ||
+        test.chained.calls != 1 || test.chained.result != IOT_PUBLISH_ACK_RECEIVED) {
+        printf("  a publish enqueued from a completion callback did not complete\n");
+        goto cleanup;
+    }
+    result = 0;
+
+cleanup:
+    mqtt_client_destroy(client);
+    return result;
 }
 
 static int test_publish_receive(void)
@@ -1046,6 +1244,10 @@ int main(void)
     RUN_TEST(test_process_thread_sends_queued_messages);
     RUN_TEST(test_missing_pubacks_close_connection);
     RUN_TEST(test_peer_eof_completes_queued_publishes);
+    RUN_TEST(test_late_puback_reports_received);
+    RUN_TEST(test_buffered_pubacks_complete_before_expiry);
+    RUN_TEST(test_liveness_precedes_long_ack_deadline);
+    RUN_TEST(test_callback_may_enqueue_publish);
     RUN_TEST(test_connect_auth_fail);
     RUN_TEST(test_connack_reason_is_logged);
     RUN_TEST(test_closed_peer_is_reported);

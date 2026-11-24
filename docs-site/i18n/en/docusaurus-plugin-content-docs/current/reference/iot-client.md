@@ -421,7 +421,7 @@ Sends queued messages, receives MQTT messages, and maintains keepalive. One appl
 
 **Return values:** `OPRT_OK` when the processing call succeeds, `OPRT_INVALID_PARAMETER` if `client` is NULL, `OPRT_UNINITIALIZED` when disconnected, or `OPRT_COMMUNICATION_ERROR` on send or receive failure.
 
-If processing detects transport loss or a publish has waited 30 seconds for its `PUBACK`, this call closes the connection and completes outstanding callbacks before returning `OPRT_COMMUNICATION_ERROR`. Call `iot_client_connect()` on the connection owner thread to reconnect.
+If processing detects transport loss or a publish has waited past the connection's PUBACK liveness window (`AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS`, 30 seconds by default) for its `PUBACK`, this call closes the connection and completes outstanding callbacks before returning `OPRT_COMMUNICATION_ERROR`. Call `iot_client_connect()` on the connection owner thread to reconnect.
 
 ---
 
@@ -438,7 +438,7 @@ Queues an encrypted message for `iot_client_process()` to send at QoS 1 to `smar
 - `data` - Plaintext data (encrypted internally)
 - `data_len` - Data length
 
-**Return values:** `OPRT_OK` when queued. Each connection can queue four messages waiting to send. A full queue returns `OPRT_MQTT_QUEUE_FULL`. Other errors include `OPRT_INVALID_PARAMETER` for invalid arguments, `OPRT_UNINITIALIZED` when disconnected, `OPRT_MALLOC_FAILED` for allocation failure, and `OPRT_COMMUNICATION_ERROR` for encryption failure.
+**Return values:** `OPRT_OK` when queued. Each connection queues up to four messages waiting to send by default (`AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY`). A full queue returns `OPRT_MQTT_QUEUE_FULL`. Ciphertext includes 40 bytes of P2.3 overhead. Ciphertext larger than `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` returns `OPRT_MQTT_PAYLOAD_TOO_LARGE`. Other errors include `OPRT_INVALID_PARAMETER` for invalid arguments, `OPRT_UNINITIALIZED` when disconnected, `OPRT_MALLOC_FAILED` for allocation failure, and `OPRT_COMMUNICATION_ERROR` for encryption failure.
 
 ---
 
@@ -454,10 +454,10 @@ int iot_client_publish_with_ack(iot_client_t *client,
 
 Queues a QoS 1 message for `iot_client_process()` to send and track the broker's `PUBACK` by Packet ID. The function returns the enqueue result. `OPRT_OK` schedules one callback. Initialize `user_data` before publishing and keep it valid through the callback. The timeout must be positive and the callback must be non-NULL.
 
-- `IOT_PUBLISH_ACK_RECEIVED` means the matching `PUBACK` was processed before the deadline. This confirms receipt by the broker.
+- `IOT_PUBLISH_ACK_RECEIVED` means a matching `PUBACK` was processed. This confirms receipt by the broker; a `PUBACK` racing the deadline still reports RECEIVED.
 - `IOT_PUBLISH_ACK_TIMEOUT` means the deadline expired before the matching `PUBACK` was processed. The deadline starts after the local send succeeds and is checked while the application processes MQTT.
 - `IOT_PUBLISH_ACK_SEND_FAILED` means the local send failed. The processing call also returns an error.
-- `IOT_PUBLISH_ACK_DISCONNECTED` means the connection closed. The processing thread or an explicit close completes the remaining callbacks synchronously. A message still waiting to send has Packet ID `0`.
+- `IOT_PUBLISH_ACK_DISCONNECTED` means the connection closed. The processing thread or an explicit close completes the remaining callbacks synchronously. A message still waiting to send has Packet ID `0`. A confirmation deadline longer than the PUBACK liveness window (30 seconds by default) is cut short: the connection closes and the callback reports `IOT_PUBLISH_ACK_DISCONNECTED`.
 
 For a message already sent, timeout and disconnect leave broker receipt unknown. After a callback times out, coreMQTT keeps the outgoing record until it processes the `PUBACK` or the connection closes. Keep the callback brief and defer MQTT processing and client lifecycle operations until it returns.
 
