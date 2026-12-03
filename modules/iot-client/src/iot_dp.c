@@ -7,11 +7,12 @@
  * All dynamic memory goes through client->pal->malloc/free (or pal_strdup);
  * all DP state is serialized by a single recursive PAL mutex held in the
  * per-client iot_dp_context. cJSON allocations use the global pal hooks set in
- * iot_init(). Uplink reuses iot_client_publish(); no new crypto path.
+ * iot_init(). Uplink uses the IoT client's encrypted MQTT publish queue.
  */
 
 #include "iot_dp.h"
 #include "iot_dp_internal.h"
+#include "iot_client_message.h"
 #include "iot_internal.h"  /* pal_strdup, log_*, IOT_DEFAULT_PORT, DP publish gate */
 #include "atop.h"                  /* atop_schema_newest_get */
 #include "iot_dns.h"               /* iot_region_to_host (via resolve helper) */
@@ -684,20 +685,63 @@ int iot_dp_get(iot_client_t *client, uint8_t dp_id, iot_dp_value_t *out)
  * Public: reporting (uplink)
  * ============================================================================ */
 
-/* Publish a pre-built report JSON with the MQTT packet-size guard. */
-static int dp_publish_report(iot_client_t *client, char *json)
+typedef struct {
+    iot_client_t *client;
+    size_t count;
+    uint8_t ids[];
+} dp_pending_report_t;
+
+static void dp_restore_report_dirty(iot_client_t *client, const uint8_t *ids, size_t count)
 {
     const pal_t *pal = client->pal;
+    struct iot_dp_context *ctx = client->dp;
+    if (!ctx) return;
+    pal->mutex_lock(ctx->mutex);
+    for (size_t i = 0; i < count; i++) {
+        iot_dp_entry_t *entry = dp_find(ctx, ids[i]);
+        if (entry) entry->dirty = true;
+    }
+    pal->mutex_unlock(ctx->mutex);
+}
+
+static void dp_report_sent(bool sent, void *user_data)
+{
+    dp_pending_report_t *report = user_data;
+    if (!sent) dp_restore_report_dirty(report->client, report->ids, report->count);
+    report->client->pal->free(report);
+}
+
+/* Queue a pre-built report, retaining its dirty bits for send failure or teardown. */
+static int dp_publish_report(iot_client_t *client, char *json, const uint8_t *ids, size_t count)
+{
+    const pal_t *pal = client->pal;
+    dp_pending_report_t *report = NULL;
     size_t jl = strlen(json);
+    int result;
     if (jl + DP_PV23_OVERHEAD > DP_MQTT_MAX_PAYLOAD) {
         IOT_LOGE("dp: report payload too large (%zu bytes, max %d) — split via iot_dp_report",
                   jl, DP_MQTT_MAX_PAYLOAD - DP_PV23_OVERHEAD);
-        pal->free(json);
-        return OPRT_DP_PAYLOAD_TOO_LARGE;
+        result = OPRT_DP_PAYLOAD_TOO_LARGE;
+    } else if (count == 0) {
+        result = iot_client_publish(client, (const uint8_t *)json, jl);
+    } else {
+        report = pal->malloc(sizeof(*report) + count * sizeof(report->ids[0]));
+        if (report) {
+            report->client = client;
+            report->count = count;
+            memcpy(report->ids, ids, count);
+            result = iot_client_message_publish_with_sent_callback(client, (const uint8_t *)json, jl,
+                                                                   dp_report_sent, report);
+        } else {
+            result = OPRT_MALLOC_FAILED;
+        }
     }
-    int rt = iot_client_publish(client, (const uint8_t *)json, jl);
     pal->free(json);
-    return rt;
+    if (result != OPRT_OK && count) {
+        pal->free(report);
+        dp_restore_report_dirty(client, ids, count);
+    }
+    return result;
 }
 
 int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *value)
@@ -708,15 +752,14 @@ int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *val
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
-    /* Mark dirty up front: if the publish below fails, the value stays pending and
-     * is retried by the next iot_dp_report_all_dirty(). The dirty bit is cleared
-     * only on a successful publish. */
+    /* Keep the value dirty if building the report fails. */
     int rt = dp_apply_value(ctx, pal, dp_id, value, /*dirty*/true);
     char *json = NULL;
     size_t cnt = 0;
     if (rt == OPRT_OK) {
         json = dp_build_report_json(client, DP_SEL_ONE, dp_id, &cnt);
         if (!json) rt = OPRT_MALLOC_FAILED;
+        else dp_find(ctx, dp_id)->dirty = false;
     }
     pal->mutex_unlock(ctx->mutex);
 
@@ -728,14 +771,7 @@ int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *val
     /* Value changed in the cache regardless of publish outcome -> notify save. */
     dp_fire_save(client);
 
-    rt = dp_publish_report(client, json);
-    if (rt == OPRT_OK) {
-        pal->mutex_lock(ctx->mutex);
-        iot_dp_entry_t *e = dp_find(ctx, dp_id);
-        if (e) e->dirty = false;
-        pal->mutex_unlock(ctx->mutex);
-    }
-    return rt;
+    return dp_publish_report(client, json, &dp_id, 1);
 }
 
 static int dp_report_impl(iot_client_t *client, dp_sel_t sel)
@@ -769,18 +805,7 @@ static int dp_report_impl(iot_client_t *client, dp_sel_t sel)
     if (!json) return OPRT_MALLOC_FAILED;            /* build alloc failure (was masked as OK) */
     if (cnt == 0) { pal->free(json); return OPRT_OK; } /* nothing dirty / nothing known: no-op */
 
-    int rt = dp_publish_report(client, json);
-    if (rt != OPRT_OK) {
-        /* Publish failed: roll back the dirty bits we cleared so they are retried.
-         * Any entry re-dirtied concurrently stays dirty regardless. */
-        pal->mutex_lock(ctx->mutex);
-        for (size_t i = 0; i < ncleared; i++) {
-            iot_dp_entry_t *e = dp_find(ctx, cleared[i]);
-            if (e) e->dirty = true;
-        }
-        pal->mutex_unlock(ctx->mutex);
-    }
-    return rt;
+    return dp_publish_report(client, json, cleared, ncleared);
 }
 
 int iot_dp_report_all_dirty(iot_client_t *client)

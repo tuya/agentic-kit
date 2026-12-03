@@ -16,7 +16,7 @@ toc_labels:
 
 # 编译期配置
 
-SDK 提供 **22 个编译期配置项**，用于调整缓冲大小、超时、任务调度与日志级别。本页介绍如何按产品覆盖默认值，并提供设计说明和配置项速查表。
+SDK 提供 **24 个编译期配置项**，用于调整缓冲大小、超时、任务调度与日志级别。本页介绍如何按产品覆盖默认值，并提供设计说明和配置项速查表。
 
 **推荐方式：** 将需要修改的配置项统一写入 `agentic_kit_config.h`，无需修改 SDK 源文件，也无需按模块拆分覆盖文件。
 
@@ -196,10 +196,14 @@ void my_sink(log_level_t level, const char *fmt, ...)
 
 | 配置宏 | 默认 | 何时调整 |
 |------|------|---------|
-| `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` | 4096 | 单个 CONNECT/SUBSCRIBE/PUBLISH 包超限时。**联动**：`iot_dp.c` 的 DP 上报门槛 `DP_MQTT_MAX_PAYLOAD` 直接由它派生，自动跟随 |
+| `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` | 4096 | MQTT 接收缓冲大小，也是单条出站密文和 DP 上报密文的字节上限 |
 | `AGENTIC_KIT_MQTT_SEND_TIMEOUT_MS` | 2000U | 网络差、大包发送超时 |
 | `AGENTIC_KIT_MQTT_RECV_TIMEOUT_MS` | 1000U | 调小让处理循环更勤，调大省唤醒 |
 | `AGENTIC_KIT_MQTT_CONNECT_TIMEOUT_MS` | 10000U | 弱网环境连接握手预算 |
+| `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` | 4 | 每条连接可排队的待发消息数，满时返回 `OPRT_MQTT_QUEUE_FULL` |
+| `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` | 30000U | 单条已发送的 QoS 1 消息等待 PUBACK 的连接级期限。到期后处理线程关闭连接 |
+
+每条连接的队列密文预算可按队列深度乘以单条密文上限计算。队列元数据、当前正在发送的消息和并发加密分配需要额外预算。
 
 ### iot-client：ATOP over HTTP {#iot-client-atop-over-http}
 

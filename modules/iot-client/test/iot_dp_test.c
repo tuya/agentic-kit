@@ -620,6 +620,12 @@ static int test_report_roundtrip(void)
     if (!strstr(msg_cb_data, "\"protocol\":4") || !strstr(msg_cb_data, "\"1\":true")) {
         printf("  report payload mismatch\n"); goto out;
     }
+    v.value.boolean = false;
+    if (iot_dp_report(client, 1, &v) != OPRT_OK) goto out;
+    iot_client_disconnect(client);
+    if (iot_dp_report_all_dirty(client) != OPRT_UNINITIALIZED) {
+        printf("  closing the connection lost a queued DP report\n"); goto out;
+    }
     rc = 0;
 out:
     iot_client_message_disconnect(client);
@@ -681,6 +687,183 @@ out:
     client->mqtt_url[0] = '\0';
     client->cacert = NULL;
     pal->free(client);
+    return rc;
+}
+
+static int connect_report_mock(iot_client_t *client)
+{
+    if (iot_client_connect(client) != OPRT_OK) return -1;
+
+    /* Drain the mock's welcome message before counting report echoes. */
+    msg_cb_count = 0;
+    for (int i = 0; i < 20 && msg_cb_count == 0; i++) {
+        if (iot_client_process(client, 0) != OPRT_OK) return -1;
+    }
+    if (msg_cb_count == 0) return -1;
+    msg_cb_count = 0;
+    msg_cb_data[0] = '\0';
+    return 0;
+}
+
+static iot_client_t *make_connected_report_client(void)
+{
+    iot_client_t *client = make_client(get_default_pal(), TEST_SCHEMA);
+    if (!client) return NULL;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+    if (connect_report_mock(client) != 0) {
+        iot_client_deinit(client);
+        return NULL;
+    }
+    return client;
+}
+
+/* PAL whose transport writes can be armed to fail, to force an MQTT_Publish
+ * transmission failure on the processing thread. */
+static bool dp_fail_publish_send;
+
+static int dp_fail_send_when_armed(void *handle, const uint8_t *data, size_t len,
+                                   uint32_t timeout_ms)
+{
+    if (dp_fail_publish_send) return PAL_ERR_NET;
+    return get_default_pal()->tcp_send(handle, data, len, timeout_ms);
+}
+
+/* [10e] transmission failure restores the DP dirty bit. This is the restore
+ * arm [10c]/[10d] cannot reach: a report whose MQTT_Publish fails has already
+ * left the queue, so only the send-failure branch in mqtt_send_queued_publishes
+ * (sent=false -> dp_report_sent) can bring its dirty bit back. With that
+ * wiring broken the report is lost silently and this test fails. */
+static int test_report_send_failure_restores_dirty(void)
+{
+    pal_t pal = *get_default_pal();
+    pal.tcp_send = dp_fail_send_when_armed;
+    iot_client_t *client = make_client(&pal, TEST_SCHEMA);
+    if (!client) return -1;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+
+    int rc = -1;
+    if (connect_report_mock(client) != 0) { printf("  connect failed\n"); goto out; }
+
+    iot_dp_value_t v = { .type = IOT_DP_TYPE_VALUE, .value.integer = 11 };
+    if (iot_dp_report(client, 2, &v) != OPRT_OK) { printf("  iot_dp_report failed\n"); goto out; }
+
+    /* The write fails on the processing thread; the report never leaves. */
+    dp_fail_publish_send = true;
+    int process_rc = iot_client_process(client, 0);
+    dp_fail_publish_send = false;
+    if (process_rc != OPRT_COMMUNICATION_ERROR) {
+        printf("  expected the failed transmission to error the process loop\n");
+        goto out;
+    }
+
+    /* The loop closed the link; reconnect and require the report back. */
+    if (connect_report_mock(client) != 0) { printf("  reconnect failed\n"); goto out; }
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bit was not restored after the failed transmission\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"2\":11")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    dp_fail_publish_send = false;
+    iot_client_deinit(client);
+    return rc;
+}
+
+/* [10c] enqueue failure restores the DP dirty bit: a report refused with
+ * OPRT_MQTT_QUEUE_FULL never left the device, so it must resurface via
+ * iot_dp_report_all_dirty() once the queue drains. */
+static int test_report_queue_full_restores_dirty(void)
+{
+    iot_client_t *client = make_connected_report_client();
+    if (!client) return -1;
+
+    int rc = -1;
+
+    /* Fill the publish queue (capacity 4) without processing it... */
+    iot_dp_value_t v1 = { .type = IOT_DP_TYPE_BOOL,   .value.boolean = true };
+    iot_dp_value_t v2 = { .type = IOT_DP_TYPE_VALUE,  .value.integer = 5 };
+    iot_dp_value_t v3 = { .type = IOT_DP_TYPE_ENUM,   .value.enum_index = 1 };
+    iot_dp_value_t v4 = { .type = IOT_DP_TYPE_STRING, .value.string = "full" };
+    if (iot_dp_report(client, 1, &v1) != OPRT_OK) { printf("  report 1 failed\n"); goto out; }
+    if (iot_dp_report(client, 2, &v2) != OPRT_OK) { printf("  report 2 failed\n"); goto out; }
+    if (iot_dp_report(client, 3, &v3) != OPRT_OK) { printf("  report 3 failed\n"); goto out; }
+    if (iot_dp_report(client, 4, &v4) != OPRT_OK) { printf("  report 4 failed\n"); goto out; }
+
+    /* ...so the fifth enqueue is refused and DP 2 must come back dirty. */
+    iot_dp_value_t v2b = { .type = IOT_DP_TYPE_VALUE, .value.integer = 7 };
+    if (iot_dp_report(client, 2, &v2b) != OPRT_MQTT_QUEUE_FULL) {
+        printf("  expected OPRT_MQTT_QUEUE_FULL from a full publish queue\n");
+        goto out;
+    }
+
+    /* flush the four queued reports and wait for all echoes */
+    for (int i = 0; i < 60 && msg_cb_count < 4; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count < 4) { printf("  mock did not echo the flushed reports\n"); goto out; }
+    msg_cb_count = 0;
+    msg_cb_data[0] = '\0';
+
+    /* the refused report resurfaces only if its dirty bit was restored */
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bit was not restored after OPRT_MQTT_QUEUE_FULL\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"2\":7")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    iot_client_deinit(client);
+    return rc;
+}
+
+/* [10d] teardown discard restores the DP dirty bits: reports still queued at
+ * disconnect are dropped with sent=false, so they must resurface on the next
+ * connect via iot_dp_report_all_dirty(). */
+static int test_report_disconnect_restores_dirty(void)
+{
+    iot_client_t *client = make_connected_report_client();
+    if (!client) return -1;
+
+    int rc = -1;
+
+    /* two reports stay queued: never call process before disconnecting */
+    iot_dp_value_t v1 = { .type = IOT_DP_TYPE_BOOL,  .value.boolean = true };
+    iot_dp_value_t v2 = { .type = IOT_DP_TYPE_VALUE, .value.integer = 9 };
+    if (iot_dp_report(client, 1, &v1) != OPRT_OK) { printf("  report 1 failed\n"); goto out; }
+    if (iot_dp_report(client, 2, &v2) != OPRT_OK) { printf("  report 2 failed\n"); goto out; }
+
+    iot_client_disconnect(client);
+    if (connect_report_mock(client) != 0) { printf("  reconnect failed\n"); goto out; }
+
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bits were not restored on disconnect discard\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"1\":true") || !strstr(msg_cb_data, "\"2\":9")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    iot_client_deinit(client);
     return rc;
 }
 
@@ -826,6 +1009,9 @@ int main(void)
     /* mock-backed */
     RUN_TEST(test_report_roundtrip);
     RUN_TEST(test_report_warns_when_utc_unavailable);
+    RUN_TEST(test_report_queue_full_restores_dirty);
+    RUN_TEST(test_report_disconnect_restores_dirty);
+    RUN_TEST(test_report_send_failure_restores_dirty);
     RUN_TEST(test_schema_check_update);
     RUN_TEST(test_schema_newest_no_update);
 

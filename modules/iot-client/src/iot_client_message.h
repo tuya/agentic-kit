@@ -2,6 +2,7 @@
 #define __IOT_CLIENT_MESSAGE_H__
 
 #include "iot_client.h"
+#include "mqtt.h"
 
 /* ---- Tuya MQTT protocol numbers (cloud → device) ----
  * Src-private on purpose, like DP_PROTO_* in iot_dp.c: the wire number is an
@@ -44,19 +45,30 @@ void iot_client_message_disconnect(iot_client_t *client);
 int iot_client_message_process(iot_client_t *client, uint32_t timeout_ms);
 
 /**
- * @brief Encrypt and publish a message to the device's outbound MQTT topic.
+ * @brief Encrypt and queue a message for the device's outbound MQTT topic.
  *
  * Encrypts @p data with AES-128-GCM (P2.3) using the client's local_key,
- * then publishes to smart/device/out/{devid}.
+ * then queues it for smart/device/out/{devid}.
  *
  * @param client   IoT client instance
  * @param data     Plaintext payload to encrypt and publish
  * @param data_len Length of @p data in bytes
- * @return OPRT_OK on success, OPRT_UNINITIALIZED if MQTT not connected,
- *         OPRT_INVALID_PARAMETER if data is NULL or empty
+ * @return OPRT_OK if queued, OPRT_MQTT_QUEUE_FULL if the queue is full, or
+ *         another error on failure to enqueue.
  */
 int iot_client_message_publish(iot_client_t *client,
                                const uint8_t *data, size_t data_len);
+
+int iot_client_message_publish_with_ack(iot_client_t *client,
+                                       const uint8_t *data, size_t data_len,
+                                       uint32_t ack_timeout_ms,
+                                       iot_publish_ack_callback_t callback,
+                                       void *user_data);
+
+int iot_client_message_publish_with_sent_callback(iot_client_t *client,
+                                                 const uint8_t *data, size_t data_len,
+                                                 mqtt_publish_sent_callback_t callback,
+                                                 void *user_data);
 
 /**
  * @brief Check if a decrypted MQTT payload is a cloud device-remove notice

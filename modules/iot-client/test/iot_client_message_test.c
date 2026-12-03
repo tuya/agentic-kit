@@ -860,6 +860,133 @@ static iot_client_t *make_bare_client(const pal_t *pal, const char *devid)
     return client;
 }
 
+typedef struct {
+    unsigned calls;
+    uint16_t packet_id;
+    iot_publish_ack_result_t result;
+} publish_ack_observation_t;
+
+static void record_publish_ack(uint16_t packet_id, iot_publish_ack_result_t result,
+                               void *user_data)
+{
+    publish_ack_observation_t *observation = user_data;
+    observation->calls++;
+    observation->packet_id = packet_id;
+    observation->result = result;
+}
+
+static uint64_t publish_clock_offset_ms;
+
+static uint64_t publish_test_time_ms(void)
+{
+    return get_default_pal()->time_ms() + publish_clock_offset_ms;
+}
+
+/* Holds inbound bytes back (PAL_ERR_AGAIN) so a PUBACK the mock already sent
+ * stays unread past a deadline -- only the expiry pass may then classify it. */
+static bool publish_hold_reads;
+
+static int publish_test_receive(void *handle, uint8_t *data, size_t len,
+                                uint32_t timeout_ms)
+{
+    if (publish_hold_reads) return PAL_ERR_AGAIN;
+    return get_default_pal()->tcp_recv(handle, data, len, timeout_ms);
+}
+
+static int test_publish_ack_results(void)
+{
+    static const uint8_t payload[] = "{\"cmd\":\"publish_ack_test\"}";
+    static const uint8_t oversized[AGENTIC_KIT_MQTT_MAX_PACKET_SIZE] = {0};
+    const size_t payload_len = sizeof(payload) - 1;
+    pal_t pal = *get_default_pal();
+    pal.time_ms = publish_test_time_ms;
+    pal.tcp_recv = publish_test_receive;
+    publish_clock_offset_ms = 0;
+    iot_client_t *client = make_bare_client(&pal, TEST_DEVID);
+    if (!client) return -1;
+    strncpy(client->secret_key, TEST_SECRET_KEY, sizeof(client->secret_key) - 1);
+    strncpy(client->local_key, TEST_LOCAL_KEY, sizeof(client->local_key) - 1);
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", TEST_MQTT_URL);
+    client->cacert = g_cacert;
+
+    publish_ack_observation_t expired = {0};
+    publish_ack_observation_t received = {0};
+    publish_ack_observation_t disconnected = {0};
+    int result = -1;
+
+    if (iot_client_connect(client) != OPRT_OK) goto cleanup;
+    if (iot_client_publish(client, oversized, sizeof(oversized)) != OPRT_MQTT_PAYLOAD_TOO_LARGE ||
+        iot_client_publish_with_ack(client, oversized, sizeof(oversized), 500,
+                                    record_publish_ack, &expired) != OPRT_MQTT_PAYLOAD_TOO_LARGE) {
+        printf("  the queue slot limit must include encryption overhead\n");
+        goto cleanup;
+    }
+    if (iot_client_publish_with_ack(client, payload, payload_len, 500,
+                                    record_publish_ack, &expired) != OPRT_OK ||
+        iot_client_publish_with_ack(client, payload, payload_len, 5000,
+                                    record_publish_ack, &received) != OPRT_OK) {
+        printf("  could not queue both QoS 1 publishes\n");
+        goto cleanup;
+    }
+    if (expired.calls || received.calls) {
+        printf("  publish completed before MQTT processing\n");
+        goto cleanup;
+    }
+
+    /* Hold every PUBACK back past the 500 ms deadline, so the expiry pass --
+     * not receipt timing -- classifies the first publish. A PUBACK racing the
+     * deadline is RECEIVED's business (pinned in the mqtt suite); TIMEOUT here
+     * must come from the expiry pass alone. */
+    publish_hold_reads = true;
+    if (iot_client_process(client, 100) != OPRT_OK) goto cleanup;
+    publish_clock_offset_ms += 600;
+    if (iot_client_process(client, 100) != OPRT_OK) goto cleanup;
+    if (expired.calls != 1 || expired.result != IOT_PUBLISH_ACK_TIMEOUT ||
+        !expired.packet_id) {
+        printf("  the expired publish did not report TIMEOUT from the expiry pass\n");
+        goto cleanup;
+    }
+
+    /* Let the held PUBACKs through: the late one retires its record silently
+     * (no second report), the in-deadline one reports RECEIVED. */
+    publish_hold_reads = false;
+    for (unsigned attempt = 0; attempt < 8 && !received.calls; attempt++) {
+        if (iot_client_process(client, 100) != OPRT_OK) {
+            printf("  MQTT processing failed while waiting for PUBACK\n");
+            goto cleanup;
+        }
+    }
+    if (expired.calls != 1 || received.calls != 1 ||
+        received.result != IOT_PUBLISH_ACK_RECEIVED ||
+        !received.packet_id || expired.packet_id == received.packet_id) {
+        printf("  incorrect completion for outstanding publishes\n");
+        goto cleanup;
+    }
+
+    if (iot_client_publish_with_ack(client, payload, payload_len, 5000,
+                                    record_publish_ack, &disconnected) != OPRT_OK) {
+        printf("  could not queue publish before disconnect\n");
+        goto cleanup;
+    }
+    iot_client_disconnect(client);
+    if (expired.calls != 1 || received.calls != 1 ||
+        disconnected.calls != 1 || disconnected.result != IOT_PUBLISH_ACK_DISCONNECTED ||
+        disconnected.packet_id != 0 ||
+        iot_client_publish_with_ack(client, payload, payload_len, 5000,
+                                    record_publish_ack, &disconnected) != OPRT_UNINITIALIZED ||
+        disconnected.calls != 1) {
+        printf("  incorrect completion after disconnect or failed publish\n");
+        goto cleanup;
+    }
+    result = 0;
+
+cleanup:
+    publish_hold_reads = false;
+    publish_clock_offset_ms = 0;
+    iot_client_deinit(client);
+    return result;
+}
+
 /* [7] protocol 11 without "type" → UNBIND, consumed */
 static int test_reset_unbind(void)
 {
@@ -1181,6 +1308,7 @@ int main(void)
     /* Success tests */
     RUN_TEST(test_raw_message);
     RUN_TEST(test_encrypted_message);
+    RUN_TEST(test_publish_ack_results);
     RUN_TEST(test_encrypted_ai_control_message);
 
     /* Failure tests */
