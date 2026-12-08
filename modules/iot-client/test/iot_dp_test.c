@@ -57,6 +57,33 @@ static int tests_run = 0;
 static int tests_passed = 0;
 static char *g_cacert = NULL;
 
+/* One process-wide cJSON binding, with allocation failures normally disabled.
+ * Every wrapper delegates to the default PAL's heap; legacy cases may continue
+ * using the default PAL directly without introducing a second heap. */
+static const pal_t *local_test_base_pal;
+static pal_t local_test_pal;
+static long local_alloc_fail_after = -1;
+static int local_lock_depth;
+
+static void *local_test_malloc(size_t len)
+{
+    if (local_alloc_fail_after == 0) return NULL;
+    if (local_alloc_fail_after > 0) --local_alloc_fail_after;
+    return local_test_base_pal->malloc(len);
+}
+
+static void local_test_lock(void *mutex)
+{
+    local_test_base_pal->mutex_lock(mutex);
+    ++local_lock_depth;
+}
+
+static void local_test_unlock(void *mutex)
+{
+    --local_lock_depth;
+    local_test_base_pal->mutex_unlock(mutex);
+}
+
 #define RUN_TEST(fn)                                       \
     do {                                                   \
         tests_run++;                                       \
@@ -581,6 +608,248 @@ out:
     return rc;
 }
 
+/* A local DP set updates the shared cache without needing an MQTT connection. */
+static int test_local_dps_apply(void)
+{
+    const pal_t *pal = get_default_pal();
+    iot_client_t *c = make_client(pal, TEST_SCHEMA);
+    int rc = -1;
+    if (!c) return -1;
+    reset_dp_cb();
+    save_cb_count = 0;
+    iot_dp_set_callback(c, dp_callback, NULL);
+    iot_dp_set_save_callback(c, save_callback, NULL);
+    /* The final 'X' proves the slice need not have a terminating NUL. */
+    const char request[] = " \n{\"1\":true,\"2\":250,\"3\":\"cold\"}\tX";
+    if (iot_client_apply_local_dps(c, request, sizeof(request) - 2) != OPRT_OK ||
+        dp_cb_count != 3 || save_cb_count != 1 ||
+        dp_cb_ids[0] != 1 || dp_cb_ids[1] != 2 || dp_cb_ids[2] != 3 ||
+        !dp_cb_vals[0].value.boolean || dp_cb_vals[1].value.integer != 250 ||
+        dp_cb_vals[2].value.enum_index != 2 ||
+        !strstr(save_cb_last, "\"2\":250") || !strstr(save_cb_last, "\"3\":\"cold\"")) {
+        printf("  local batch, notifications, or bounded input failed\n"); goto out;
+    }
+    /* An explicit report now attempts MQTT: local changes remained dirty. */
+    if (iot_dp_report_all_dirty(c) == OPRT_OK) {
+        printf("  local batch was not marked dirty\n"); goto out;
+    }
+    rc = 0;
+out:
+    destroy_client(c);
+    return rc;
+}
+
+static int test_local_dps_reject_atomically(void)
+{
+    const pal_t *pal = get_default_pal();
+    iot_client_t *c = make_client(pal, TEST_SCHEMA);
+    int rc = -1;
+    if (!c) return -1;
+    iot_dp_restore_json(c, "{\"dps\":{\"1\":false,\"2\":100,\"4\":\"old\"}}");
+    reset_dp_cb();
+    save_cb_count = 0;
+    iot_dp_set_callback(c, dp_callback, NULL);
+    iot_dp_set_save_callback(c, save_callback, NULL);
+    const struct { const char *json; int error; } cases[] = {
+        {"{\"1\":true,\"2\":1001}", OPRT_DP_VALUE_OUT_OF_RANGE},
+        {"{\"1\":true,\"99\":1}", OPRT_DP_INVALID_ID},
+        {"{\"1\":true,\"2\":false}", OPRT_DP_TYPE_MISMATCH},
+        {"{\"4\":\"new\",\"5\":\"!bad!\"}", OPRT_DP_TYPE_MISMATCH},
+        {"{\"4\":\"longer than sixteen bytes\"}", OPRT_DP_VALUE_OUT_OF_RANGE},
+        {"{\"2\":1.5}", OPRT_DP_VALUE_OUT_OF_RANGE},
+        {"{\"3\":1.5}", OPRT_DP_VALUE_OUT_OF_RANGE},
+        {"{\"2\":1e400}", OPRT_DP_VALUE_OUT_OF_RANGE},
+        {"{\"1\":null}", OPRT_DP_TYPE_MISMATCH},
+        {"{}", OPRT_INVALID_PARAMETER},
+        {"[]", OPRT_INVALID_PARAMETER},
+        {"{\"01\":true}", OPRT_INVALID_PARAMETER},
+        {"{\"0\":true}", OPRT_INVALID_PARAMETER},
+        {"{\"256\":true}", OPRT_DP_INVALID_ID},
+        {"{\"1x\":true}", OPRT_INVALID_PARAMETER},
+        {"{\"\\u0031\":true}", OPRT_INVALID_PARAMETER},
+        {"{\"1\":true,\"1\":false}", OPRT_INVALID_PARAMETER},
+        {"{\"1\":true}garbage", OPRT_INVALID_PARAMETER},
+        {"{\"1\":true},{}", OPRT_INVALID_PARAMETER},
+        {"{\"1\":true,}", OPRT_INVALID_PARAMETER},
+        {"{\"2\":01}", OPRT_INVALID_PARAMETER},
+        {"{\"2\":1.}", OPRT_INVALID_PARAMETER},
+        {"{\"2\":1e-}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"a\\u0000b\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\\ud800\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xc0\x80\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xe0\x9f\xbf\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xf0\x8f\xbf\xbf\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xed\xa0\x80\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xf4\x90\x80\x80\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\xe1\x80x\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\\udc00\"}", OPRT_INVALID_PARAMETER},
+        {"{\"4\":\"\\ud800\\u0041\"}", OPRT_INVALID_PARAMETER},
+        {"{\"1\":true}\v", OPRT_INVALID_PARAMETER},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int rt = iot_client_apply_local_dps(c, cases[i].json, strlen(cases[i].json));
+        if (rt != cases[i].error) {
+            printf("  reject case %zu returned %d, expected %d\n", i, rt, cases[i].error); goto out;
+        }
+    }
+    const char embedded_nul[] = "{\"1\":true}\0{\"1\":false}";
+    if (iot_client_apply_local_dps(c, embedded_nul, sizeof(embedded_nul) - 1) != OPRT_INVALID_PARAMETER ||
+        iot_client_apply_local_dps(c, "{\"1\":true}", 9) != OPRT_INVALID_PARAMETER ||
+        iot_client_apply_local_dps(c, NULL, 1) != OPRT_INVALID_PARAMETER ||
+        iot_client_apply_local_dps(c, "", 0) != OPRT_INVALID_PARAMETER ||
+        iot_client_apply_local_dps(NULL, "{\"1\":true}", 10) != OPRT_INVALID_PARAMETER) {
+        printf("  invalid slice accepted\n"); goto out;
+    }
+    iot_dp_value_t got;
+    if (iot_dp_get(c, 1, &got) != OPRT_OK || got.value.boolean ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.value.integer != 100 ||
+        iot_dp_get(c, 4, &got) != OPRT_OK || strcmp(got.value.string, "old") != 0 ||
+        dp_cb_count != 0 || save_cb_count != 0 || iot_dp_report_all_dirty(c) != OPRT_OK) {
+        printf("  rejected batch changed state, dirty flags, or notifications\n"); goto out;
+    }
+    rc = 0;
+out:
+    destroy_client(c);
+    return rc;
+}
+
+/* Shared lexical checks must retain every valid Unicode scalar, not only reject
+ * invalid UTF-8. Both literal UTF-8 and escaped surrogate pairs reach DP state. */
+static int test_local_dps_unicode_strings(void)
+{
+    const struct { const char *json; const char *decoded; } inputs[] = {
+        {"{\"4\":\"\xc2\xa2\"}", "\xc2\xa2"},
+        {"{\"4\":\"\xe4\xb8\xad\"}", "\xe4\xb8\xad"},
+        {"{\"4\":\"\xf0\x9f\x98\x80\"}", "\xf0\x9f\x98\x80"},
+        {"{\"4\":\"\xed\x9f\xbf\"}", "\xed\x9f\xbf"},
+        {"{\"4\":\"\xf4\x8f\xbf\xbf\"}", "\xf4\x8f\xbf\xbf"},
+        {"{\"4\":\"\\uD83D\\uDE00\"}", "\xf0\x9f\x98\x80"},
+        {"{\"4\":\"\\\\u0000\"}", "\\u0000"},
+    };
+    iot_client_t *c = make_client(get_default_pal(), TEST_SCHEMA);
+    int rc = -1;
+    if (!c) return -1;
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); ++i) {
+        iot_dp_value_t value;
+        if (iot_client_apply_local_dps(c, inputs[i].json, strlen(inputs[i].json)) != OPRT_OK ||
+            iot_dp_get(c, 4, &value) != OPRT_OK || value.type != IOT_DP_TYPE_STRING ||
+            strcmp(value.value.string, inputs[i].decoded) != 0) {
+            printf("  valid Unicode case %zu was lost or changed\n", i);
+            goto out;
+        }
+    }
+    rc = 0;
+out:
+    destroy_client(c);
+    return rc;
+}
+
+static int test_local_dps_requires_schema(void)
+{
+    const pal_t *pal = get_default_pal();
+    iot_client_t *c = make_client(pal, NULL);
+    int rc = -1;
+    if (!c) return -1;
+    const char request[] = "{\"1\":true}";
+    if (iot_client_apply_local_dps(c, request, sizeof(request) - 1) != OPRT_DP_INVALID_ID) goto out;
+    iot_dp_deinit(c);
+    if (iot_client_apply_local_dps(c, request, sizeof(request) - 1) != OPRT_UNINITIALIZED) goto out;
+    rc = 0;
+out:
+    destroy_client(c);
+    return rc;
+}
+
+typedef struct {
+    iot_client_t *client;
+    int callbacks;
+    bool failed;
+} local_callback_state_t;
+
+static void local_ownership_save(const char *json, void *user)
+{
+    local_callback_state_t *state = user;
+    if (local_lock_depth != 0) state->failed = true;
+    save_callback(json, NULL);
+}
+
+static void local_ownership_callback(uint8_t id, const iot_dp_value_t *value, void *user)
+{
+    local_callback_state_t *state = user;
+    if (local_lock_depth != 0) state->failed = true;
+    ++state->callbacks;
+    if (id == 4) {
+        /* Replacing both live buffers must not invalidate this callback or the
+         * raw callback that the original batch will invoke next. */
+        iot_dp_value_t s = { .type = IOT_DP_TYPE_STRING, .value.string = "replacement" };
+        const uint8_t bytes[] = {9};
+        iot_dp_value_t r = { .type = IOT_DP_TYPE_RAW, .value.raw = {bytes, sizeof(bytes)} };
+        if (save_cb_count != 1 || iot_dp_set(state->client, 4, &s) != OPRT_OK ||
+            iot_dp_set(state->client, 5, &r) != OPRT_OK ||
+            strcmp(value->value.string, "original") != 0) state->failed = true;
+    } else if (id == 5) {
+        const uint8_t expected[] = {0, 1, 255};
+        if (value->value.raw.len != sizeof(expected) ||
+            memcmp(value->value.raw.data, expected, sizeof(expected)) != 0) state->failed = true;
+    } else state->failed = true;
+}
+
+static int test_local_dps_callback_ownership(void)
+{
+    iot_client_t *c = make_client(&local_test_pal, TEST_SCHEMA);
+    if (!c) return -1;
+    local_callback_state_t state = {.client = c};
+    save_cb_count = 0;
+    iot_dp_set_callback(c, local_ownership_callback, &state);
+    iot_dp_set_save_callback(c, local_ownership_save, &state);
+    char request[] = "{\"4\":\"original\",\"5\":\"AAH/\"}";
+    int rt = iot_client_apply_local_dps(c, request, sizeof(request) - 1);
+    memset(request, 'x', sizeof(request));
+    iot_dp_value_t got;
+    int ok = rt == OPRT_OK && state.callbacks == 2 && !state.failed && local_lock_depth == 0 &&
+             iot_dp_get(c, 4, &got) == OPRT_OK && strcmp(got.value.string, "replacement") == 0 &&
+             iot_dp_get(c, 5, &got) == OPRT_OK && got.value.raw.len == 1 && got.value.raw.data[0] == 9 &&
+             !strstr(save_cb_last, "\"5\"");
+    destroy_client(c);
+    return ok ? 0 : -1;
+}
+
+/* Exhaust every allocation prefix, including cJSON parsing and persistence
+ * snapshots. An OOM at any stage must leave the original clean batch intact. */
+static int test_local_dps_allocation_rollback(void)
+{
+    int failures = 0;
+    for (long fail_at = 0; fail_at < 128; ++fail_at) {
+        iot_client_t *c = make_client(&local_test_pal, TEST_SCHEMA);
+        if (!c) return -1;
+        iot_dp_restore_json(c, "{\"dps\":{\"1\":false,\"4\":\"old\"}}");
+        reset_dp_cb();
+        save_cb_count = 0;
+        iot_dp_set_callback(c, dp_callback, NULL);
+        iot_dp_set_save_callback(c, save_callback, NULL);
+        const char request[] = "{\"1\":true,\"4\":\"original\",\"5\":\"AAH/\"}";
+        local_alloc_fail_after = fail_at;
+        int rt = iot_client_apply_local_dps(c, request, sizeof(request) - 1);
+        local_alloc_fail_after = -1;
+        if (rt == OPRT_OK) {
+            int ok = failures > 4 && dp_cb_count == 3 && save_cb_count == 1;
+            destroy_client(c);
+            return ok ? 0 : -1;
+        }
+        ++failures;
+        iot_dp_value_t got;
+        int ok = rt == OPRT_MALLOC_FAILED && dp_cb_count == 0 && save_cb_count == 0 &&
+                 iot_dp_get(c, 1, &got) == OPRT_OK && !got.value.boolean &&
+                 iot_dp_get(c, 4, &got) == OPRT_OK && strcmp(got.value.string, "old") == 0 &&
+                 iot_dp_get(c, 5, &got) == OPRT_INVALID_RESULT &&
+                 iot_dp_report_all_dirty(c) == OPRT_OK && local_lock_depth == 0;
+        destroy_client(c);
+        if (!ok) { printf("  allocation rollback failed at prefix %ld (%d)\n", fail_at, rt); return -1; }
+    }
+    printf("  never reached a successful allocation prefix\n");
+    return -1;
+}
+
 /* ============================================================================
  * Mock-backed tests
  * ============================================================================ */
@@ -619,6 +888,12 @@ static int test_report_roundtrip(void)
     printf("  echoed report: %s\n", msg_cb_data);
     if (!strstr(msg_cb_data, "\"protocol\":4") || !strstr(msg_cb_data, "\"1\":true")) {
         printf("  report payload mismatch\n"); goto out;
+    }
+    v.value.boolean = false;
+    if (iot_dp_report(client, 1, &v) != OPRT_OK) goto out;
+    iot_client_disconnect(client);
+    if (iot_dp_report_all_dirty(client) != OPRT_UNINITIALIZED) {
+        printf("  closing the connection lost a queued DP report\n"); goto out;
     }
     rc = 0;
 out:
@@ -681,6 +956,183 @@ out:
     client->mqtt_url[0] = '\0';
     client->cacert = NULL;
     pal->free(client);
+    return rc;
+}
+
+static int connect_report_mock(iot_client_t *client)
+{
+    if (iot_client_connect(client) != OPRT_OK) return -1;
+
+    /* Drain the mock's welcome message before counting report echoes. */
+    msg_cb_count = 0;
+    for (int i = 0; i < 20 && msg_cb_count == 0; i++) {
+        if (iot_client_process(client, 0) != OPRT_OK) return -1;
+    }
+    if (msg_cb_count == 0) return -1;
+    msg_cb_count = 0;
+    msg_cb_data[0] = '\0';
+    return 0;
+}
+
+static iot_client_t *make_connected_report_client(void)
+{
+    iot_client_t *client = make_client(get_default_pal(), TEST_SCHEMA);
+    if (!client) return NULL;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+    if (connect_report_mock(client) != 0) {
+        iot_client_deinit(client);
+        return NULL;
+    }
+    return client;
+}
+
+/* PAL whose transport writes can be armed to fail, to force an MQTT_Publish
+ * transmission failure on the processing thread. */
+static bool dp_fail_publish_send;
+
+static int dp_fail_send_when_armed(void *handle, const uint8_t *data, size_t len,
+                                   uint32_t timeout_ms)
+{
+    if (dp_fail_publish_send) return PAL_ERR_NET;
+    return get_default_pal()->tcp_send(handle, data, len, timeout_ms);
+}
+
+/* [10e] transmission failure restores the DP dirty bit. This is the restore
+ * arm [10c]/[10d] cannot reach: a report whose MQTT_Publish fails has already
+ * left the queue, so only the send-failure branch in mqtt_send_queued_publishes
+ * (sent=false -> dp_report_sent) can bring its dirty bit back. With that
+ * wiring broken the report is lost silently and this test fails. */
+static int test_report_send_failure_restores_dirty(void)
+{
+    pal_t pal = *get_default_pal();
+    pal.tcp_send = dp_fail_send_when_armed;
+    iot_client_t *client = make_client(&pal, TEST_SCHEMA);
+    if (!client) return -1;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+
+    int rc = -1;
+    if (connect_report_mock(client) != 0) { printf("  connect failed\n"); goto out; }
+
+    iot_dp_value_t v = { .type = IOT_DP_TYPE_VALUE, .value.integer = 11 };
+    if (iot_dp_report(client, 2, &v) != OPRT_OK) { printf("  iot_dp_report failed\n"); goto out; }
+
+    /* The write fails on the processing thread; the report never leaves. */
+    dp_fail_publish_send = true;
+    int process_rc = iot_client_process(client, 0);
+    dp_fail_publish_send = false;
+    if (process_rc != OPRT_COMMUNICATION_ERROR) {
+        printf("  expected the failed transmission to error the process loop\n");
+        goto out;
+    }
+
+    /* The loop closed the link; reconnect and require the report back. */
+    if (connect_report_mock(client) != 0) { printf("  reconnect failed\n"); goto out; }
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bit was not restored after the failed transmission\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"2\":11")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    dp_fail_publish_send = false;
+    iot_client_deinit(client);
+    return rc;
+}
+
+/* [10c] enqueue failure restores the DP dirty bit: a report refused with
+ * OPRT_MQTT_QUEUE_FULL never left the device, so it must resurface via
+ * iot_dp_report_all_dirty() once the queue drains. */
+static int test_report_queue_full_restores_dirty(void)
+{
+    iot_client_t *client = make_connected_report_client();
+    if (!client) return -1;
+
+    int rc = -1;
+
+    /* Fill the publish queue (capacity 4) without processing it... */
+    iot_dp_value_t v1 = { .type = IOT_DP_TYPE_BOOL,   .value.boolean = true };
+    iot_dp_value_t v2 = { .type = IOT_DP_TYPE_VALUE,  .value.integer = 5 };
+    iot_dp_value_t v3 = { .type = IOT_DP_TYPE_ENUM,   .value.enum_index = 1 };
+    iot_dp_value_t v4 = { .type = IOT_DP_TYPE_STRING, .value.string = "full" };
+    if (iot_dp_report(client, 1, &v1) != OPRT_OK) { printf("  report 1 failed\n"); goto out; }
+    if (iot_dp_report(client, 2, &v2) != OPRT_OK) { printf("  report 2 failed\n"); goto out; }
+    if (iot_dp_report(client, 3, &v3) != OPRT_OK) { printf("  report 3 failed\n"); goto out; }
+    if (iot_dp_report(client, 4, &v4) != OPRT_OK) { printf("  report 4 failed\n"); goto out; }
+
+    /* ...so the fifth enqueue is refused and DP 2 must come back dirty. */
+    iot_dp_value_t v2b = { .type = IOT_DP_TYPE_VALUE, .value.integer = 7 };
+    if (iot_dp_report(client, 2, &v2b) != OPRT_MQTT_QUEUE_FULL) {
+        printf("  expected OPRT_MQTT_QUEUE_FULL from a full publish queue\n");
+        goto out;
+    }
+
+    /* flush the four queued reports and wait for all echoes */
+    for (int i = 0; i < 60 && msg_cb_count < 4; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count < 4) { printf("  mock did not echo the flushed reports\n"); goto out; }
+    msg_cb_count = 0;
+    msg_cb_data[0] = '\0';
+
+    /* the refused report resurfaces only if its dirty bit was restored */
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bit was not restored after OPRT_MQTT_QUEUE_FULL\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"2\":7")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    iot_client_deinit(client);
+    return rc;
+}
+
+/* [10d] teardown discard restores the DP dirty bits: reports still queued at
+ * disconnect are dropped with sent=false, so they must resurface on the next
+ * connect via iot_dp_report_all_dirty(). */
+static int test_report_disconnect_restores_dirty(void)
+{
+    iot_client_t *client = make_connected_report_client();
+    if (!client) return -1;
+
+    int rc = -1;
+
+    /* two reports stay queued: never call process before disconnecting */
+    iot_dp_value_t v1 = { .type = IOT_DP_TYPE_BOOL,  .value.boolean = true };
+    iot_dp_value_t v2 = { .type = IOT_DP_TYPE_VALUE, .value.integer = 9 };
+    if (iot_dp_report(client, 1, &v1) != OPRT_OK) { printf("  report 1 failed\n"); goto out; }
+    if (iot_dp_report(client, 2, &v2) != OPRT_OK) { printf("  report 2 failed\n"); goto out; }
+
+    iot_client_disconnect(client);
+    if (connect_report_mock(client) != 0) { printf("  reconnect failed\n"); goto out; }
+
+    if (iot_dp_report_all_dirty(client) != OPRT_OK) { printf("  report_all_dirty failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) {
+        printf("  dirty bits were not restored on disconnect discard\n");
+        goto out;
+    }
+    if (!strstr(msg_cb_data, "\"1\":true") || !strstr(msg_cb_data, "\"2\":9")) {
+        printf("  unexpected re-report payload: %s\n", msg_cb_data);
+        goto out;
+    }
+
+    rc = 0;
+out:
+    iot_client_deinit(client);
     return rc;
 }
 
@@ -799,7 +1251,12 @@ int main(void)
     printf("========== IoT DP Test Suite ==========\n");
 
     const pal_t *pal = get_default_pal();
-    iot_init(pal);
+    local_test_base_pal = pal;
+    local_test_pal = *pal;
+    local_test_pal.malloc = local_test_malloc;
+    local_test_pal.mutex_lock = local_test_lock;
+    local_test_pal.mutex_unlock = local_test_unlock;
+    iot_init(&local_test_pal);
 
     g_cacert = load_file(pal, TEST_CONFIG_DIR "/root_cert.pem");
     if (!g_cacert) fprintf(stderr, "Warning: CA cert not loaded; mock tests may fail\n");
@@ -822,10 +1279,19 @@ int main(void)
     RUN_TEST(test_writability_modes);
     RUN_TEST(test_validate_json);
     RUN_TEST(test_empty_reports_do_not_warn_when_utc_unavailable);
+    RUN_TEST(test_local_dps_apply);
+    RUN_TEST(test_local_dps_reject_atomically);
+    RUN_TEST(test_local_dps_unicode_strings);
+    RUN_TEST(test_local_dps_requires_schema);
+    RUN_TEST(test_local_dps_callback_ownership);
+    RUN_TEST(test_local_dps_allocation_rollback);
 
     /* mock-backed */
     RUN_TEST(test_report_roundtrip);
     RUN_TEST(test_report_warns_when_utc_unavailable);
+    RUN_TEST(test_report_queue_full_restores_dirty);
+    RUN_TEST(test_report_disconnect_restores_dirty);
+    RUN_TEST(test_report_send_failure_restores_dirty);
     RUN_TEST(test_schema_check_update);
     RUN_TEST(test_schema_newest_no_update);
 

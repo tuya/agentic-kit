@@ -29,6 +29,8 @@
 /* -0x0008..-0x000C are used by iot_dp.h (DP error codes) */
 #define OPRT_OTA_VERIFY_FAILED        (-0x000D) //-13, OTA firmware digest mismatch
 #define OPRT_ATOP_BUSINESS_ERROR      (-0x000E) //-14, ATOP call reached the cloud but was rejected (see errorCode)
+#define OPRT_MQTT_QUEUE_FULL          (-0x000F) //-15, MQTT publish queue is full
+#define OPRT_MQTT_PAYLOAD_TOO_LARGE   (-0x0010) //-16, Encrypted MQTT payload exceeds the queue slot limit
 
 /* ---- Logging subsystem ----
  * The IoT SDK shares the process-wide log facade (see log.h).
@@ -110,6 +112,27 @@ IOT_API int iot_init(const pal_t *pal);
  */
 typedef void (*iot_message_callback_t)(const char *topic, size_t topic_len,
                                        const uint8_t *data, size_t data_len);
+
+/** Completion result for a queued MQTT QoS 1 publish. */
+typedef enum {
+    IOT_PUBLISH_ACK_RECEIVED,
+    IOT_PUBLISH_ACK_TIMEOUT,
+    IOT_PUBLISH_ACK_DISCONNECTED,
+    IOT_PUBLISH_ACK_SEND_FAILED,
+} iot_publish_ack_result_t;
+
+/**
+ * @brief Completion callback for iot_client_publish_with_ack().
+ *
+ * Runs on the processing thread or during MQTT teardown. Keep the callback
+ * brief and defer MQTT processing and client lifecycle changes until it returns.
+ * The Packet ID is local to the connection. DISCONNECTED reports ID 0 if the
+ * connection closed before the message was sent. SEND_FAILED reports an error
+ * from the local send. RECEIVED confirms receipt by the broker.
+ */
+typedef void (*iot_publish_ack_callback_t)(uint16_t packet_id,
+                                           iot_publish_ack_result_t result,
+                                           void *user_data);
 
 /**
  * @brief Callback for authenticated AI control messages delivered over MQTT.
@@ -320,6 +343,38 @@ struct iot_dp_context;
 IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config);
 
 /**
+ * @brief Apply an authenticated local DP set from a LAN/BLE transport.
+ *
+ * The application authenticates the request before calling this function. Input
+ * is a non-empty bare DP object, e.g. {"1":true,"2":42}, in exactly @p len bytes
+ * (excluding a terminating NUL). The buffer need not be NUL-terminated. IDs must
+ * be unescaped decimal strings in 1..255, without leading zeros or duplicates.
+ * Values use the schema's wire form: bool, integer, string, enum label/index,
+ * or base64 for raw. Integer values must be integral and fit int32_t. Embedded
+ * NUL, escaped NUL, malformed UTF-8/JSON, and trailing data are rejected.
+ *
+ * The whole batch is validated and its storage/notification snapshots allocated
+ * before committing: any error leaves all DP values and dirty flags unchanged
+ * and fires no callback. Success marks each supplied DP dirty, fires the save
+ * callback once, then the existing DP callback once per supplied DP in request
+ * order, all outside the internal lock. Callback values are borrowed for the
+ * duration of each call and independent of the live cache. Raw DPs are omitted
+ * from the persistence snapshot, as with other DP writes.
+ *
+ * This function never publishes MQTT. The application owns cloud reporting and
+ * must serialize any callback-initiated MQTT operation with its IoT process loop.
+ * The caller keeps @p client alive through all callbacks and until return.
+ * Schema access mode is not enforced, matching the existing DP API.
+ *
+ * @return OPRT_OK; OPRT_INVALID_PARAMETER for malformed/empty input or duplicate
+ *         IDs; OPRT_UNINITIALIZED if the DP context is unavailable;
+ *         OPRT_DP_INVALID_ID for an unknown/out-of-range ID or loose mode;
+ *         OPRT_DP_TYPE_MISMATCH / OPRT_DP_VALUE_OUT_OF_RANGE for schema violations;
+ *         OPRT_MALLOC_FAILED if staging or notification allocation fails.
+ */
+IOT_API int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_t len);
+
+/**
  * @brief Initialize IoT client via QR code on-boarding (first-time activation).
  *
  * Blocks until a user scans the QR code and the device is activated, or
@@ -422,8 +477,13 @@ IOT_API void iot_client_deinit(iot_client_t *client);
  * @brief Connect to the MQTT broker and subscribe to the device's inbound topic.
  *
  * Needed on two paths: after an init/activation that set `mqtt_disable_auto_connect`
- * false, and to re-establish a link that dropped (pair it with
- * iot_client_disconnect() in the app's reconnect loop).
+ * true, and to re-establish a link that dropped. Call it on the MQTT owner
+ * thread (the thread running iot_client_process()): when the process loop has
+ * already closed the connection itself -- detected transport loss, or a publish
+ * awaiting PUBACK past the liveness window -- this call tears the dead client
+ * down and builds a fresh link, and that teardown must not race a concurrent
+ * process call. Pairing with iot_client_disconnect() first is only for closing
+ * a link that is still up.
  *
  * There is no automatic retry and no automatic CA refresh: a TLS failure comes
  * straight back as OPRT_TLS_HANDSHAKE_FAILED. Cert recovery belongs to the app
@@ -450,24 +510,70 @@ IOT_API void iot_client_disconnect(iot_client_t *client);
 
 /**
  * @brief Process MQTT events (call this in a loop to receive messages)
+ *
+ * One application thread owns the connection and drives both queued sends and
+ * incoming MQTT traffic. Other threads may enqueue publishes while connected.
+ * Quiesce producers before changing the connection lifecycle. Callbacks may
+ * enqueue more messages and should defer processing and lifecycle operations
+ * until they return.
+ *
+ * Detected transport loss or a publish awaiting PUBACK for the connection's
+ * liveness window (AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS, 30 s by default)
+ * closes the connection and completes outstanding publish callbacks before
+ * reporting an error. Call iot_client_connect() on the owner thread to reconnect.
+ *
  * @param client Pointer to iot_client_t instance
- * @param timeout_ms Processing timeout in milliseconds
- * @return OPRT_OK on success, error code on failure
+ * @param timeout_ms Reserved. MQTT uses the configured receive timeout.
+ * @return OPRT_OK on success, or an error code for send, receive, or connection failure.
  */
 IOT_API int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
 
 /**
- * @brief Publish an encrypted message via MQTT.
+ * @brief Queue an encrypted MQTT QoS 1 publish.
  *
  * Encrypts @p data with AES-128-GCM (P2.3) using the client's local_key
- * and publishes to the device's outbound topic.
+ * and queues it for the device's outbound topic. The caller can release @p data
+ * after return. iot_client_process() sends queued messages. Use
+ * iot_client_publish_with_ack() to observe the result for an individual message.
+ * The ciphertext including its 40-byte P2.3 overhead must fit within
+ * AGENTIC_KIT_MQTT_MAX_PACKET_SIZE.
  *
  * @param client   Pointer to iot_client_t instance
  * @param data     Plaintext data to encrypt and send
  * @param data_len Length of data in bytes
- * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client is NULL
+ * @return OPRT_OK when queued, OPRT_MQTT_QUEUE_FULL when the queue is full,
+ *         OPRT_MQTT_PAYLOAD_TOO_LARGE if the encrypted payload exceeds the
+ *         queue slot limit, or another error on failure to enqueue.
  */
 IOT_API int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t data_len);
+
+/**
+ * @brief Queue a QoS 1 publish and observe its result.
+ *
+ * Keep calling iot_client_process() to drive sends and confirmations. After
+ * successful enqueue, the callback runs once on acknowledgment, timeout, send
+ * failure, or connection closure. The deadline starts at successful local send;
+ * a PUBACK that races it still reports RECEIVED. A deadline longer than the
+ * connection's liveness window (AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS, 30 s by
+ * default) is cut short: the connection closes and the callback reports
+ * IOT_PUBLISH_ACK_DISCONNECTED.
+ * Initialize @p user_data before calling and keep it valid until completion.
+ * A separate processing thread can invoke the callback before the caller resumes.
+ *
+ * @param client         IoT client instance.
+ * @param data           Plaintext data to encrypt and send.
+ * @param data_len       Length of @p data in bytes.
+ * @param ack_timeout_ms Positive time to wait for broker confirmation.
+ * @param callback       Non-NULL completion callback.
+ * @param user_data      Opaque pointer passed to @p callback.
+ * @return Enqueue result, as for iot_client_publish(). Only OPRT_OK schedules
+ *         a callback.
+ */
+IOT_API int iot_client_publish_with_ack(iot_client_t *client,
+                                       const uint8_t *data, size_t data_len,
+                                       uint32_t ack_timeout_ms,
+                                       iot_publish_ack_callback_t callback,
+                                       void *user_data);
 
 /**
  * @brief Register the MQTT protocol-9000 AI control callback.

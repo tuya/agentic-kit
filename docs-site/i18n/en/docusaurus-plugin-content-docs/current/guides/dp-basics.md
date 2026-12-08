@@ -155,9 +155,9 @@ Constraint mapping: `property.min`/`max` → vmin/vmax (strictly validated); the
 | --- | --- |
 | `iot_dp_set()` | Write a value locally and mark it dirty; does not report |
 | `iot_dp_get()` | Read the current cached value |
-| `iot_dp_report()` | Validate and immediately report a single DP |
-| `iot_dp_report_all()` | Report every known DP; **the application must call it once after every connect/reconnect** |
-| `iot_dp_report_all_dirty()` | Report every currently dirty DP — those set locally and those left dirty by a failed report — in one batched message |
+| `iot_dp_report()` | Validate a single DP and queue its report |
+| `iot_dp_report_all()` | Queue a report of every known DP. **Call once after each connect or reconnect** |
+| `iot_dp_report_all_dirty()` | Queue one report of all dirty DPs |
 | `iot_dp_set_callback()` | Register the cloud downlink callback, dispatched per DP |
 | `iot_dp_validate_json()` | Validate a `{"dps":{...}}` payload against the schema |
 | `iot_dp_dump_json()` / `iot_dp_restore_json()` | Export/restore the DP state snapshot (RAW excluded) |
@@ -166,6 +166,8 @@ Constraint mapping: `property.min`/`max` → vmin/vmax (strictly validated); the
 | `iot_dp_set_schema_update_callback()` | Register the schema-upgrade notification callback |
 
 All signatures are authoritative in `modules/iot-client/include/iot_dp.h`.
+
+After a report call returns `OPRT_OK`, the MQTT owner sends queued reports in `iot_client_process()`. An empty report also returns `OPRT_OK`. The SDK restores dirty bits when an enqueue or send fails or closure discards a queued report.
 
 ### A Typical Code Flow {#典型代码流}
 

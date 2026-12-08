@@ -217,12 +217,13 @@ int iot_client_message_connect(iot_client_t *client)
      * iot_client_connect() is public and documented as *the* way to bring the
      * link up: an app that also left mqtt_auto_connect true calls it on an
      * already-connected client. To force a fresh link, disconnect first. */
-    if (client->mqtt) {
+    if (client->mqtt && mqtt_client_is_connected(client->mqtt)) {
         IOT_LOGW("iot_client_message_connect: already connected, ignoring "
                  "(call iot_client_disconnect() first to reconnect)");
         return OPRT_OK;
     }
 
+    iot_client_message_disconnect(client);
     return iot_client_message_try_connect(client);
 }
 
@@ -244,14 +245,19 @@ int iot_client_message_process(iot_client_t *client, uint32_t timeout_ms)
 
 #define PV23_OVERHEAD 40 /* AAD(12) + IV(12) + TAG(16) */
 
-int iot_client_message_publish(iot_client_t *client,
-                               const uint8_t *data, size_t data_len)
+static int iot_client_message_enqueue(iot_client_t *client,
+                                      const uint8_t *data, size_t data_len,
+                                      const mqtt_publish_completion_t *completion)
 {
     if (!client || !client->mqtt) {
         return OPRT_UNINITIALIZED;
     }
     if (!data || data_len == 0) {
         return OPRT_INVALID_PARAMETER;
+    }
+    if (data_len > SIZE_MAX - PV23_OVERHEAD ||
+        data_len + PV23_OVERHEAD > AGENTIC_KIT_MQTT_MAX_PACKET_SIZE) {
+        return OPRT_MQTT_PAYLOAD_TOO_LARGE;
     }
 
     size_t enc_buf_len = data_len + PV23_OVERHEAD;
@@ -284,14 +290,45 @@ int iot_client_message_publish(iot_client_t *client,
         return OPRT_COMMUNICATION_ERROR;
     }
 
-    ret = mqtt_client_publish(client->mqtt, pub_topic, encrypted, encrypted_len);
-    client->pal->free(encrypted);
-    if (ret != 0) {
-        IOT_LOGE("Failed to publish to %s", pub_topic);
-        return OPRT_COMMUNICATION_ERROR;
+    ret = mqtt_client_enqueue_publish(client->mqtt, pub_topic, encrypted, encrypted_len, completion);
+    if (ret != OPRT_OK) {
+        client->pal->free(encrypted);
+        return ret;
     }
 
-    IOT_LOGD("Published encrypted message to %s (%u bytes)",
+    IOT_LOGD("Queued encrypted message to %s (%u bytes)",
               pub_topic, (unsigned)encrypted_len);
     return OPRT_OK;
+}
+
+int iot_client_message_publish(iot_client_t *client,
+                               const uint8_t *data, size_t data_len)
+{
+    return iot_client_message_enqueue(client, data, data_len, NULL);
+}
+
+int iot_client_message_publish_with_ack(iot_client_t *client,
+                                       const uint8_t *data, size_t data_len,
+                                       uint32_t ack_timeout_ms,
+                                       iot_publish_ack_callback_t callback,
+                                       void *user_data)
+{
+    const mqtt_publish_completion_t completion = {
+        .ack_timeout_ms = ack_timeout_ms,
+        .ack_callback = callback,
+        .user_data = user_data,
+    };
+    return iot_client_message_enqueue(client, data, data_len, &completion);
+}
+
+int iot_client_message_publish_with_sent_callback(iot_client_t *client,
+                                                 const uint8_t *data, size_t data_len,
+                                                 mqtt_publish_sent_callback_t callback,
+                                                 void *user_data)
+{
+    const mqtt_publish_completion_t completion = {
+        .sent_callback = callback,
+        .user_data = user_data,
+    };
+    return iot_client_message_enqueue(client, data, data_len, &completion);
 }

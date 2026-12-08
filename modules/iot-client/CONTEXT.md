@@ -56,6 +56,13 @@ _Avoid_: snapshot (reserve that for the serialised form), payload.
 A device→cloud push of current DP values.
 _Avoid_: publish (that is the transport verb), sync, send.
 
+**Publish confirmation**:
+The broker's MQTT QoS 1 PUBACK, matched to the Packet ID on the same connection.
+Publish calls enqueue the message. The application's MQTT processing thread
+owns the connection and sends queued messages in order. Confirmation arrives on
+that thread, and the deadline starts when local sending succeeds.
+_Avoid_: delivery confirmation (the broker does not confirm subscriber processing).
+
 **Downlink** (DP set):
 A cloud→device message that sets DP values.
 _Avoid_: command, control, write.
@@ -66,6 +73,18 @@ An authenticated MQTT protocol-9000 business message delivered through
 validates and exposes the notice; the application owns playback interruption,
 Event correlation, and any TAI action.
 _Avoid_: DP set, TAI Event, injected callback.
+
+**Local DP control**:
+An application-authenticated LAN/BLE request applied through
+`iot_client_apply_local_dps()`. It shares the schema, DP state and application
+DP callback with cloud downlink, but marks its writes dirty for a later cloud
+report. The complete batch and notification snapshots are prepared before
+commit; failures leave state unchanged. Persistence fires before DP callbacks,
+outside the lock. The application owns authentication and channel reporting.
+String and number lexical checks are shared with LAN in `common/json_lexical.h`;
+canonical DP IDs, duplicate-ID rejection and the flat DP-object grammar remain
+IoT Client responsibilities.
+_Avoid_: cloud downlink (its writes remain clean), Report (an outbound action).
 
 **Activation** (on-boarding):
 First-time provisioning that authenticates the device and returns its credentials

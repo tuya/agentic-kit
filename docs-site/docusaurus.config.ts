@@ -14,6 +14,7 @@ const config: Config = {
 
   future: {
     v4: true,
+    experimental_vcs: 'git-ad-hoc',
   },
 
   url: 'https://agentic-kit.tuya.com',
@@ -78,6 +79,7 @@ const config: Config = {
           routeBasePath: 'docs',
         },
         blog: false,
+        sitemap: {lastmod: 'datetime'},
         theme: {
           customCss: './src/css/custom.css',
         },
