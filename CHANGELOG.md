@@ -18,6 +18,8 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 - Examples — `tokenless_activate_demo` runs OpenSDK Activation on macOS and other POSIX hosts (GitLab MR !15).
   - Pass `pre` after the region to use pre-production.
   - Pass an IANA time zone ID after the environment to include it in Activation.
+- iot-client — `iot_atop_call_json()` takes a cJSON request object, sets the body `t` timestamp, and returns a parsed result (GitLab MR pending).
+    - Both the body `t` and the signed URL timestamp come from one PAL UTC read, as the cloud requires them to match.
 - iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
   - Complete `PUBACK` packets in the current receive batch are handled before pending publishes expire.
 - iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR pending).

@@ -140,8 +140,9 @@ set(COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/common")
 
 add_library(agentic_kit_common STATIC
     "${COMMON_DIR}/log.c"
-    "${COMMON_DIR}/tls.c"
     "${COMMON_DIR}/rng.c"
+    "${COMMON_DIR}/string_utils.c"
+    "${COMMON_DIR}/tls.c"
 )
 target_include_directories(agentic_kit_common PUBLIC
     "${COMMON_DIR}"
@@ -289,6 +290,12 @@ target_link_libraries(tuya_ble PUBLIC
 # Tests
 # -----------------------------------------------------------------------------
 if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
+    add_executable(string_utils_test
+        "${COMMON_DIR}/string_utils.c" "${COMMON_DIR}/test_string_utils.c")
+    target_include_directories(string_utils_test PRIVATE "${COMMON_DIR}")
+    target_compile_options(string_utils_test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME string_utils_test COMMAND string_utils_test)
+
     # Fake only the public ATOP boundary, so service parsing/ownership can be
     # checked without network credentials or a subprocess. Register in ctest.
     add_executable(biz_ai_role_test ${BIZ_CLIENT_SOURCES}

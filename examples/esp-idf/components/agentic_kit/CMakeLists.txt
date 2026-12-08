@@ -40,6 +40,7 @@ set(AK_SRCS
     ${AK_DIR}/common/tls.c
     ${AK_DIR}/common/log.c
     ${AK_DIR}/common/rng.c
+    ${AK_DIR}/common/string_utils.c
 
     # vendored coreHTTP
     ${AK_DIR}/third_party/coreHTTP/source/core_http_client.c

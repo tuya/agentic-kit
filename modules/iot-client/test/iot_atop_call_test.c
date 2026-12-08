@@ -813,6 +813,68 @@ static int test_peer_rejects_invalid_signature(void)
     return 0;
 }
 
+static int test_call_json_returns_parsed_result(void)
+{
+    cJSON *body = cJSON_CreateObject();
+    cJSON *result = NULL;
+    iot_atop_rejection_t rejection;
+    if (body == NULL ||
+        !cJSON_AddItemToObject(body, "metas", cJSON_CreateObject()) ||
+        !cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(body, "metas"),
+                                 "smain_network_sdk_full_version", "test 0.1") ||
+        !cJSON_AddNumberToObject(body, "t", (double)time(NULL))) {
+        cJSON_Delete(body);
+        return -1;
+    }
+    int rc = iot_atop_call_json(&g_client, "tuya.device.meta.save", "1.0", body,
+                                &result, &rejection);
+    int ok = rc == OPRT_OK && cJSON_IsTrue(result) && rejection.code[0] == '\0';
+    cJSON_Delete(result);
+    return ok ? 0 : -1;
+}
+
+static uint64_t valid_wall_ms(void)
+{
+    return 1700000001000ULL;
+}
+
+static int test_call_json_injects_body_timestamp(void)
+{
+    pal_t pal = *g_client.pal;
+    pal.wal_clock_time = valid_wall_ms;
+    iot_client_t client = g_client;
+    client.pal = &pal;
+    cJSON *body = cJSON_CreateObject();
+    cJSON *result = NULL;
+    iot_atop_rejection_t rejection;
+    if (!body || !cJSON_AddStringToObject(body, "t", "stale") ||
+        !cJSON_AddItemToObject(body, "metas", cJSON_CreateObject()) ||
+        !cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(body, "metas"),
+                                 "smain_network_sdk_full_version", "test 0.1")) {
+        cJSON_Delete(body);
+        return -1;
+    }
+    int rc = iot_atop_call_json(&client, "tuya.device.meta.save", "1.0", body,
+                                &result, &rejection);
+    int ok = rc == OPRT_OK && cJSON_IsTrue(result) && rejection.code[0] == '\0';
+    cJSON_Delete(result);
+    return ok ? 0 : -1;
+}
+
+static int test_call_json_rejects_unavailable_utc(void)
+{
+    pal_t pal = *g_client.pal;
+    pal.wal_clock_time = unavailable_wall_ms;
+    iot_client_t client = g_client;
+    client.pal = &pal;
+    cJSON *body = cJSON_CreateObject();
+    cJSON *result = (cJSON *)1;
+    if (!body) return -1;
+    int rc = iot_atop_call_json(&client, "tuya.device.meta.save", "1.0", body,
+                                &result, NULL);
+    return rc == OPRT_UNINITIALIZED && result == NULL ? 0 : -1;
+}
+
 int main(void)
 {
     printf("========== ATOP Generic Call Test Suite ==========\n");
@@ -866,6 +928,9 @@ int main(void)
     RUN_TEST(test_signing_warns_when_utc_unavailable);
     RUN_TEST(test_peer_rejects_invalid_signature);
     RUN_TEST(test_call_returns_result_json);
+    RUN_TEST(test_call_json_returns_parsed_result);
+    RUN_TEST(test_call_json_injects_body_timestamp);
+    RUN_TEST(test_call_json_rejects_unavailable_utc);
     RUN_TEST(test_call_returns_json_array);
     RUN_TEST(test_null_body_defaults_to_empty_object);
     RUN_TEST(test_business_error_carries_error_code);

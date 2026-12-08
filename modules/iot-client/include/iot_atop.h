@@ -3,9 +3,10 @@
  * @brief Generic ATOP call — reach a cloud interface the SDK does not wrap by name.
  *
  * The SDK wraps a handful of ATOP interfaces by name (activation, OTA, schema
- * upgrade, AI session token …). Everything else is reachable through this one
- * entry point: you supply the `api` name, its `version`, and the request body as
- * a JSON string; you get the `result` field back as a JSON string.
+ * upgrade, AI session token …). Everything else is reachable through these
+ * entry points. Prefer iot_atop_call_json() for new code: it accepts a cJSON
+ * object and returns a parsed result. iot_atop_call() remains available for
+ * callers that need to send or receive JSON text directly.
  *
  * Signing, AES-GCM body encryption, TLS, host resolution and envelope parsing
  * are all handled here — the device's secret key never leaves the SDK.
@@ -64,6 +65,7 @@
 
 #include <stdint.h>
 
+#include "cJSON.h"
 #include "iot_client.h"
 
 #ifdef __cplusplus
@@ -101,10 +103,12 @@ typedef struct {
 } iot_atop_response_t;
 
 /**
- * @brief Call an ATOP interface by name.
+ * @brief Call an ATOP interface with JSON text.
+ *
+ * This compatibility entry point accepts and returns JSON text. Prefer
+ * iot_atop_call_json() for new code that can use cJSON directly.
  *
  * The return code separates transport from business outcome:
- * - `OPRT_OK` — the cloud accepted the call. `response->result` holds the
  *   result JSON, or is NULL when the cloud returned no result.
  * - `OPRT_ATOP_BUSINESS_ERROR` — the call reached the cloud and was rejected.
  *   `response->error_code` / `error_msg` say why.
@@ -123,6 +127,32 @@ typedef struct {
 IOT_API int iot_atop_call(iot_client_t *client,
                           const iot_atop_request_t *request,
                           iot_atop_response_t *response);
+
+/**
+ * @brief Call an ATOP interface with a JSON object.
+ *
+ * Takes ownership of body on every path. `result` must not be NULL and is
+ * cleared on entry. On OPRT_OK, it receives a caller-owned cJSON value when
+ * the cloud returned a non-null result; otherwise it remains NULL. Release a
+ * non-NULL result with cJSON_Delete().
+ *
+ * `rejection` is optional and cleared on entry. When the cloud rejects the
+ * call, OPRT_ATOP_BUSINESS_ERROR is returned and rejection receives its code
+ * and message. Named service wrappers validate their own result contract.
+ *
+ * @param[in]  client    Activated IoT client.
+ * @param[in]  api       ATOP interface name.
+ * @param[in]  version   ATOP interface version.
+ * @param[in]  body      Request JSON object; consumed by this function.
+ * @param[out] result    Caller-owned parsed result on OPRT_OK.
+ * @param[out] rejection Optional cloud rejection details.
+ * @return see iot_atop_call() for the common ATOP return-code meanings; this
+ *         entry also returns OPRT_UNINITIALIZED when the PAL UTC clock is
+ *         unavailable.
+ */
+IOT_API int iot_atop_call_json(iot_client_t *client, const char *api,
+                               const char *version, cJSON *body,
+                               cJSON **result, iot_atop_rejection_t *rejection);
 
 /**
  * @brief Release an iot_atop_response_t and zero it.
