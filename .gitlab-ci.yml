@@ -431,10 +431,13 @@ test:memory-leak:
 
 pages:
   stage: pages
-  image: node:22-alpine
+  image: node:22-bookworm
   interruptible: true
   # Docs deploy is independent of the C build/test — run it without waiting.
   needs: []
+  variables:
+    # Sitemap lastmod reads the latest commit for each document.
+    GIT_DEPTH: "0"
   script:
     - cd docs-site
     - npm ci
