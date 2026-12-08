@@ -8,6 +8,16 @@
 [extend]
 useDefault = true
 
+# The BLE Activation persistence tests use these two synthetic secret keys
+# for record compatibility and mismatched Pairing checks.
+[[allowlists]]
+description = "Synthetic BLE Activation persistence keys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^modules/tuya-ble/test/test_activation_persistence\.c$''']
+regexes = ['''^(secret_key_12345|secret_key_54321)$''']
+
 # Whole files that exist only as fixtures: the self-signed PKI the TLS mock
 # servers present to the SDK under test, and the mock ATOP config with its
 # placeholder keys.

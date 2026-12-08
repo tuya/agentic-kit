@@ -56,6 +56,13 @@ _Avoid_: snapshot (reserve that for the serialised form), payload.
 A device→cloud push of current DP values.
 _Avoid_: publish (that is the transport verb), sync, send.
 
+**Publish confirmation**:
+The broker's MQTT QoS 1 PUBACK, matched to the Packet ID on the same connection.
+Publish calls enqueue the message. The application's MQTT processing thread
+owns the connection and sends queued messages in order. Confirmation arrives on
+that thread, and the deadline starts when local sending succeeds.
+_Avoid_: delivery confirmation (the broker does not confirm subscriber processing).
+
 **Downlink** (DP set):
 A cloud→device message that sets DP values.
 _Avoid_: command, control, write.
@@ -67,10 +74,35 @@ validates and exposes the notice; the application owns playback interruption,
 Event correlation, and any TAI action.
 _Avoid_: DP set, TAI Event, injected callback.
 
+**Local DP control**:
+An application-authenticated LAN/BLE request applied through
+`iot_client_apply_local_dps()`. It shares the schema, DP state and application
+DP callback with cloud downlink, but marks its writes dirty for a later cloud
+report. The complete batch and notification snapshots are prepared before
+commit; failures leave state unchanged. Persistence fires before DP callbacks,
+outside the lock. The application owns authentication and channel reporting.
+JSON decoding uses cJSON. The IoT Client validates a single flat DP object and
+requires canonical, unique DP IDs after decoding.
+Transport adapters can read a registered DP's type and read-only metadata with
+`iot_dp_get_schema_info()` before normalizing their input.
+_Avoid_: cloud downlink (its writes remain clean), Report (an outbound action).
+
 **Activation** (on-boarding):
 First-time provisioning that authenticates the device and returns its credentials
 (devid / secret_key / local_key) together with its schema and schema id.
+Token and QR code Activation retain these credentials even if the first device
+MQTT connection fails. The application can persist them and retry the connection.
 _Avoid_: pairing, registration, binding (those are app/cloud-side terms).
+
+**Local Activation**:
+Installation of an existing Activation artefact through `iot_client_init_local()`.
+It restores DP state against the supplied schema and fills in schema defaults.
+The device does not need network access for installation or local DP control.
+See [ADR 0004](docs/adr/0004-activation-installation-is-shared.md).
+
+**Activation artefact**:
+The device ID, secret key, and local key with the corresponding schema and schema ID
+when available. The application associates any persisted DP snapshot with that schema.
 
 **Device binding status**:
 The cloud's current verdict for an activated device: `enable` (still bound),
@@ -84,6 +116,9 @@ _Avoid_: device state, sync state.
 **Schema upgrade**:
 Replacing the device's schema with a newer version for the same Schema ID, fetched by
 the application polling the cloud (there is no MQTT schema-change notification).
+The IoT Client commits the new schema and DP state together, preserving compatible
+values and pending reports. A rejected candidate leaves the active schema and DP state intact.
+See [ADR 0005](docs/adr/0005-schema-upgrade-is-atomic.md).
 _Avoid_: migration, update (too generic).
 
 **ATOP interface**:

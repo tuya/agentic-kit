@@ -31,6 +31,7 @@ extern "C" {
 #define TUYA_BLE_PAIR_RAND_LEN      6
 #define TUYA_BLE_RX_BUF_SIZE        512
 #define TUYA_BLE_TX_BUF_SIZE        1024
+#define TUYA_BLE_PASSTHROUGH_MAX_LEN 258
 
 /* send_fn copies bytes before returning: 0 accepted, 1 busy (retry unchanged),
  * any other result is a permanent failure. Call all APIs on one BLE owner context;
@@ -43,12 +44,30 @@ extern "C" {
 #define TUYA_BLE_ENCRYPTION_MODE_NONE   0x00
 #define TUYA_BLE_ENCRYPTION_MODE_KEY_11 0x0B
 #define TUYA_BLE_ENCRYPTION_MODE_KEY_12 0x0C
+#define TUYA_BLE_ENCRYPTION_MODE_KEY_14 0x0E
+#define TUYA_BLE_ENCRYPTION_MODE_KEY_15 0x0F
 
 /* Radio capability advertised in the scan response and device-info response.
  * Advertise only bands the port can actually scan and join: claiming 5 GHz on
- * a 2.4-GHz-only radio makes the app offer networks the device cannot use. */
+ * a 2.4-GHz-only radio makes the app offer networks the device cannot use.
+ * TUYA_BLE_COMM_ABILITY_BLE alone (no band bits) makes the app classify the
+ * device as single-mode BLE (ThingSmartBLETypeBLESecurity): pairing binds over
+ * BLE and the app never sends WiFi credentials. */
+#define TUYA_BLE_COMM_ABILITY_BLE     0x0001
 #define TUYA_BLE_COMM_ABILITY_2_4_GHZ 0x0004
 #define TUYA_BLE_COMM_ABILITY_5_GHZ   0x0008
+
+/* Device-capability bits carried in the 0x0000 response (3-byte big-endian
+ * field, App-side ThingSmartBLECapability numbering). Advertise a bit only
+ * when the port implements the behaviour: TUYA_BLE_DEV_CAP_TRANSPORT_DP
+ * (bit 19) makes the App claim the transparent DP channel via AppFlag bit 0
+ * of the pair request and route DP through 0x801E/0x801F instead of
+ * 0x0003/0x0027; TUYA_BLE_DEV_CAP_BLE_MESH_CTRL (bit 21) makes it append
+ * node_id and ble_net_key to the pair request. Bit 8 is the legacy default
+ * that a zero dev_capability falls back to. */
+#define TUYA_BLE_DEV_CAP_TRANSPORT_DP  (1UL << 19)
+#define TUYA_BLE_DEV_CAP_BLE_MESH_CTRL (1UL << 21)
+#define TUYA_BLE_DEV_CAP_LEGACY        (1UL << 8)
 
 /* Optional checked CSPRNG: return the number of bytes filled, or negative on failure. */
 typedef int (*tuya_ble_random_t)(uint8_t *buf, size_t len, void *ctx);
@@ -91,6 +110,45 @@ typedef struct {
 
 typedef void (*tuya_ble_prov_cb_t)(const tuya_ble_wifi_creds_t *creds);
 
+/* Hey Tuya voice-mode opcodes for cmd 0x0094 (App source names them
+ * ThingSmartAssistantVoiceOpcode; values verified against TuyaSmartBLEKit,
+ * HEARTBEAT against the protocol doc's 0x0094 opcode table). */
+#define TUYA_BLE_VOICE_OP_REQUEST_START 0x01 /* device -> App */
+#define TUYA_BLE_VOICE_OP_REQUEST_STOP  0x02 /* device -> App */
+#define TUYA_BLE_VOICE_OP_START_RECORD  0x03 /* App -> device */
+#define TUYA_BLE_VOICE_OP_STOP_RECORD   0x04 /* App -> device */
+#define TUYA_BLE_VOICE_OP_HEARTBEAT     0x05 /* App -> device */
+#define TUYA_BLE_VOICE_OP_ERROR_NOTIFY  0xE0 /* App -> device */
+#define TUYA_BLE_VOICE_TYPE_CONTROL   0x00
+#define TUYA_BLE_VOICE_TYPE_ERROR     0x01
+
+#define TUYA_BLE_BT_NAME_MAX_LEN 32
+
+/* Classic Bluetooth state for the 0x0060 response, supplied by the port. */
+typedef struct {
+    uint8_t mac[6];
+    bool ctkd;
+    bool paired;
+    uint8_t connection_state; /* 0 disconnected, 1 connecting, 2 connected */
+    uint8_t name_len;
+    char name[TUYA_BLE_BT_NAME_MAX_LEN]; /* UTF-8 bytes, no terminator required */
+} tuya_ble_bt_info_t;
+
+/* App audio format codes (ThingAudioAudioFormat). These are different from
+ * the record_control DP's 0-based Opus profile codes. */
+#define TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS 1
+#define TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS 2
+#define TUYA_BLE_VOICE_FORMAT_OPUS TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS
+
+/* Activation credentials and synthesized JSON from an extended single-mode
+ * Pairing request (0x0001). All pointers are borrowed during the callback. */
+typedef struct {
+    const char *dev_id;     /* "devID", borrowed */
+    const char *local_key;  /* "localKey", borrowed; 16 characters */
+    const char *secret_key; /* "secKey", borrowed; 16 characters */
+    const char *json;       /* synthesized Pairing JSON, borrowed */
+} tuya_ble_activation_info_t;
+
 typedef struct {
     const char *device_name;
     const char *product_key;
@@ -118,11 +176,97 @@ typedef struct {
      * CombosFlag bit 0), which makes the App issue 0x801E/subcommand 0x0003. */
     tuya_ble_wifi_scan_request_fn wifi_scan_request;
     void *wifi_scan_ctx;
+    /* REQUIRED for single-mode binding: the product's pre-provisioned schema
+     * (borrowed, NUL-terminated, nonempty JSON array of objects). The Pairing
+     * request has no schema field. An unusable schema fails Pairing.
+     * Optional for dual-mode products, whose WiFi self-activation fetches the
+     * schema from the cloud. */
+    const char *schema;
+    /* Device-capability bits for the 0x0000 response's 3-byte field
+     * (TUYA_BLE_DEV_CAP_*). Zero keeps the legacy fixed byte (bit 8), which
+     * is what a plain 4.4-era product advertised. Set explicit bits only for
+     * behaviour the port really implements: bit 19 makes the App negotiate
+     * the transparent DP channel (AppFlag bit 0 in the pair request), bit 21
+     * makes it append node_id / ble_net_key there. */
+    uint32_t dev_capability;
+    /* Optional activated-device control. Supply BOTH borrowed, NUL-terminated
+     * 16-byte credentials to advertise a bound device and use KEY_14/KEY_15.
+     * NULL for both preserves provisioning. Stop the port before reinitializing
+     * with changed Activation credentials; do not mutate borrowed strings live. */
+    const char *local_key;
+    const char *secret_key;
+    /* Called on the BLE owner context with a validated, borrowed TLV batch
+     * (tuya_ble_dp.h) or queried DPID list (empty means all). Return 0 after
+     * copying/accepting work, otherwise the phone receives a failure ACK.
+     * Callbacks must not reenter this state or call MQTT. Queue work to the IoT
+     * owner and explicitly queue any reports back to the BLE owner. */
+    int (*dp_write)(const uint8_t *tlv, size_t len, void *ctx);
+    int (*dp_query)(const uint8_t *ids, size_t count, void *ctx);
+    void *dp_ctx;
+    /* Optional single-mode (BLE-only) binding persistence callback. Extended
+     * v4.4 pair requests (0x0001, 82 bytes without a beacon key or 98 with one)
+     * carry the virtual device ID and credential pair. The SDK verifies the
+     * first four bytes of MD5(login_key || secret_key || auth_key), then calls
+     * this hook on the BLE owner with parsed fields and synthesized JSON.
+     * Copy any data needed after the callback. Return 0 to install the
+     * credentials after the KEY_12 Pairing ACK is queued. Any other return
+     * value produces a failure ACK and leaves the device unbound. */
+    int (*activation_info)(const tuya_ble_activation_info_t *info, void *ctx);
+    void *activation_ctx;
+    /* Hey Tuya voice-mode control (cmd 0x0094, PV >= 4.8). The 3-byte payload
+     * [Version][Type][Opcode] flows both directions in the established
+     * session: the device requests a voice turn with
+     * tuya_ble_send_voice_control() (REQUEST_START / REQUEST_STOP), and the
+     * App answers with START_RECORD / STOP_RECORD, notifies failures with
+     * Type=1 with error reasons 0..6 (legacy Type=0/ERROR_NOTIFY is also
+     * accepted) and keeps the session warm with HEARTBEAT. Check type before
+     * interpreting opcode. Called on the
+     * BLE owner context for App-to-device opcodes; a device-originated
+     * opcode arriving inbound is logged and
+     * ignored. NULL keeps 0x0094 unanswered (dropped without an ACK, like
+     * other unhooked optional commands). */
+    void (*voice_control)(uint8_t opcode, uint8_t version, uint8_t type, void *ctx);
+    void *voice_ctx;
+    /* Supplying this callback enables App Unbind (0x0005) and Device reset
+     * (0x0006) requests for a bound device. The callback runs on the BLE owner
+     * after the ACK has drained and the unbound advertisement is restored.
+     * Clear persisted Activation credentials before reinitializing the port. */
+    void (*unbound)(void *ctx);
+    void *unbound_ctx;
+    /* Optional Tuya data passthrough (cmd 0x001D). Receives 1..258 opaque
+     * bytes after cryptographic Pairing in either session form. The buffer
+     * is borrowed only during this call and is not NUL-terminated. Copy any
+     * retained data. Called on the BLE owner context; must not block,
+     * reenter this state or call MQTT. The SDK sends no automatic response;
+     * queue application replies back to the BLE owner for explicit sending.
+     * NULL drops incoming passthrough data. */
+    void (*passthrough)(const uint8_t *data, size_t len, void *ctx);
+    void *passthrough_ctx;
+    /* Fill real Classic Bluetooth information on the BLE owner context and
+     * return 0 on success. NULL or a nonzero return sends a failure status. */
+    int (*bt_info)(tuya_ble_bt_info_t *info, void *ctx);
+    void *bt_info_ctx;
+    /* Optional durable preparation for App unbind/reset. Called with
+     * unbound_ctx before the ACK, while the old session keys are valid.
+     * Return 0 once recovery will finish removing the binding across a
+     * restart. Any other return yields a failure ACK and keeps the session.
+     * Once prepared, unbound runs after TX drains or the link is lost. */
+    int (*prepare_unbind)(void *ctx);
 } tuya_ble_prov_cfg_ext_t;
 
 typedef struct {
     tuya_ble_prov_cfg_ext_t cfg;
     tuya_ble_wifi_creds_t creds;
+
+    /* Activation credentials installed in-session: the module copies them here and points
+     * cfg.local_key/secret_key at them, so they survive close()'s re-init.
+     * Config-injected credentials never use them. */
+    char bound_local_key[17];
+    char bound_secret_key[17];
+
+    /* NUL-terminated copy of the product identifier. Unbound advertising
+     * uses its actual length. close() carries the copy across re-init. */
+    char product_key_pad[17];
 
     uint8_t ble_id[TUYA_BLE_ID_LEN + 1];
     bool is_id_comp;
@@ -138,6 +282,10 @@ typedef struct {
     uint8_t key_11[16];
     bool paired;
     bool handshake_ready;
+    /* The device-info handshake completed in the BOUND form: only then may
+     * KEY_15 Frames flow and DP callbacks fire. An in-session
+     * tuya_ble_prov_bind() clears it until the app re-handshakes. */
+    bool handshake_bound;
     bool authenticated;
     bool credentials_pending;
     uint32_t connection_generation;
@@ -155,6 +303,11 @@ typedef struct {
 
     uint8_t trsmitr_seq;
     uint16_t peer_pkt_len;
+    /* The pairing App claimed the transparent DP channel (v4.8 pair-request
+     * AppFlag bit 0). Descriptive until the port routes DP accordingly; the
+     * original channel (0x0003/0x0027) keeps working either way. Reset on
+     * close/re-init with the rest of the session state. */
+    bool app_dp_transport;
     uint8_t rx_buf[TUYA_BLE_RX_BUF_SIZE];
     uint16_t rx_len;
     uint32_t rx_total_len;
@@ -165,10 +318,14 @@ typedef struct {
     uint32_t wifi_scan_token;
     uint16_t wifi_scan_count;
     bool wifi_scan_pending;
+    uint32_t dp_report_sn;
+    bool unbind_pending;
 } tuya_ble_prov_state_t;
 
-/* Config strings are borrowed and must outlive state: NUL-terminated product_key
- * (16 bytes), auth_key (32 bytes), uuid (16 bytes or 20 alphanumeric bytes).
+/* product_key (8..16 bytes, NUL-terminated) is copied and advertised at its
+ * actual length in the unbound form. Other config strings are borrowed
+ * and must outlive the state, including auth_key (32 bytes) and
+ * uuid (16 bytes or 20 alphanumeric bytes).
  * Initialize the process PAL/cJSON hooks via iot_init() before delivering JSON.
  * State layout is not ABI-stable: recompile callers after upgrading this header. */
 int tuya_ble_prov_init(tuya_ble_prov_state_t *state, const tuya_ble_prov_cfg_ext_t *cfg);
@@ -190,10 +347,63 @@ void tuya_ble_prov_get_read_payload(const tuya_ble_prov_state_t *state,
 /* Compatibility status setter; true never grants cryptographic authorization. */
 void tuya_ble_prov_set_paired(tuya_ble_prov_state_t *state, bool paired);
 
+/* Single-mode binding: copy the NUL-terminated 16-byte Activation
+ * credentials into the state and switch it to the bound form in-session --
+ * the advertisement becomes the bound form and only KEY_14/KEY_15 Frames
+ * are admitted from now on. The copy is internal, so the arguments may be
+ * transient slices; persisting them is the app's job, because a fresh
+ * tuya_ble_prov_init() from your config knows nothing of them. The unbound
+ * session's key material stays valid for its own ACK, but nothing
+ * bound-form may flow until the app reconnects and re-handshakes (bound
+ * device-info plus pair). Returns 0 after the switch, -1 for invalid
+ * credentials or an already-bound state. */
+int tuya_ble_prov_bind(tuya_ble_prov_state_t *state,
+                       const char *local_key, const char *secret_key);
+
+/* Drop the in-session Activation credentials and return to the unbound form
+ * (unbound advertisement, KEY_11/KEY_12). Fires the unbound callback after
+ * the advertisement is rebuilt. Send any protocol ACK before calling this:
+ * the session mode changes underneath. Returns 0 after the switch, -1 for a
+ * NULL state. */
+int tuya_ble_prov_unbind(tuya_ble_prov_state_t *state);
+
 /* Shared encrypted Frame sender for sibling BLE protocol modules. */
 int tuya_ble_prov_send_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                              const uint8_t *data, uint16_t data_len,
                              uint8_t encrypt_mode);
+
+/* Send 1..TUYA_BLE_PASSTHROUGH_MAX_LEN opaque bytes on cmd 0x001D.
+ * Requires cryptographic Pairing in the current form: KEY_12 while unbound,
+ * KEY_15 after a bound-form handshake. Call on the BLE owner context.
+ * The SDK copies the payload into its bounded TX queue before returning;
+ * the caller may reuse the buffer. Frame ACK_SN is zero. Returns 0 queued,
+ * TUYA_BLE_SEND_BUSY when the queue is full (retry unchanged), or negative
+ * for invalid input, an unauthorized session or a send failure. Queued does
+ * not mean delivered. A receive callback is not required for sending. */
+int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
+                              const uint8_t *data, uint16_t len);
+
+/* Send a Hey Tuya voice-mode request (cmd 0x0094) from the device to the
+ * App — REQUEST_START to ask for a recording turn, REQUEST_STOP to end one.
+ * The App answers with a fresh 0x0094 frame (START_RECORD / STOP_RECORD),
+ * which arrives on the voice_control callback; there is no same-frame ACK.
+ * Version/Type stay at their protocol defaults (0). Returns 0 once the
+ * frame is queued, negative on failure. */
+int tuya_ble_send_voice_control(tuya_ble_prov_state_t *state, uint8_t opcode);
+
+/* Send one AI voice data frame (cmd 0x0091) after the App's START_RECORD:
+ * [Version=0][Sn:2 BE][Type][Flag][Length:2 BE][audio]. @p sn is the
+ * caller-owned sequence; @p format is a TUYA_BLE_VOICE_FORMAT_* code carried
+ * in Flag bits 3-0; need_response=false sets Type bit7 so the App skips the
+ * per-frame status reply. Requires the bound KEY_15 session; rides the same
+ * bounded TX queue and backpressure as reports. The frame has ACK_SN=0:
+ * audio is an independent uplink, not a reply to the most recent command.
+ * Returns 0 queued,
+ * TUYA_BLE_SEND_BUSY when the queue is full (retry unchanged), negative on
+ * invalid input or no bound session. */
+int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
+                              uint8_t format, const uint8_t *audio,
+                              uint16_t len, bool need_response);
 
 #ifdef __cplusplus
 }

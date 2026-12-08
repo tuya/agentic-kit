@@ -48,6 +48,7 @@ static const ble_uuid128_t s_read_chr_uuid = BLE_UUID128_INIT(
 static const ble_uuid16_t s_svc_uuid = BLE_UUID16_INIT(0xFD50);
 
 static tuya_ble_prov_state_t s_prov;
+static tuya_ble_nimble_poll_fn s_poll;
 static bool s_prov_done;
 static uint8_t s_own_addr_type;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
@@ -258,6 +259,7 @@ static int prov_gatt_write_access(uint16_t conn_handle, uint16_t attr_handle,
     if (tuya_ble_prov_on_data(&s_prov, raw, len) != 0) {
         ESP_LOGW(TAG, "[GATT] on_data rejected %d bytes", len);
     }
+    if (s_poll) s_poll(&s_prov);
     return 0;
 }
 
@@ -332,6 +334,7 @@ static int prov_gap_event(struct ble_gap_event *event, void *arg)
             tuya_ble_prov_close(&s_prov);
             s_notify_enabled = false;
             tuya_ble_prov_tick(&s_prov, (uint64_t)esp_timer_get_time() / 1000);
+            if (s_poll) s_poll(&s_prov);
             ble_gap_conn_find(s_conn_handle, &desc);
             ESP_LOGI(TAG, "[GAP] CONNECT, handle=%d, peer=%02x:%02x:%02x:%02x:%02x:%02x",
                      s_conn_handle,
@@ -397,21 +400,20 @@ static int prov_gap_event(struct ble_gap_event *event, void *arg)
 
 static void ble_on_sync(void)
 {
-    ble_addr_t rnd_addr;
-    int rc = ble_hs_id_gen_rnd(0, &rnd_addr);
+    int rc;
+    if (s_prov.cfg.comm_ability == TUYA_BLE_COMM_ABILITY_BLE) {
+        /* Keep the controller's address stable across a bound device reboot. */
+        rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
+    } else {
+        ble_addr_t rnd_addr;
+        rc = ble_hs_id_gen_rnd(0, &rnd_addr);
+        if (rc == 0) rc = ble_hs_id_set_rnd(rnd_addr.val);
+        s_own_addr_type = BLE_OWN_ADDR_RANDOM;
+    }
     if (rc != 0) {
-        ESP_LOGE(TAG, "ble_hs_id_gen_rnd failed, rc=%d", rc);
+        ESP_LOGE(TAG, "BLE address setup failed, rc=%d", rc);
         return;
     }
-    rc = ble_hs_id_set_rnd(rnd_addr.val);
-    if (rc != 0) {
-        ESP_LOGE(TAG, "ble_hs_id_set_rnd failed, rc=%d", rc);
-        return;
-    }
-    s_own_addr_type = BLE_OWN_ADDR_RANDOM;
-    ESP_LOGI(TAG, "Using random static addr: %02x:%02x:%02x:%02x:%02x:%02x",
-             rnd_addr.val[5], rnd_addr.val[4], rnd_addr.val[3],
-             rnd_addr.val[2], rnd_addr.val[1], rnd_addr.val[0]);
 
     ble_gatts_show_local();
     ESP_LOGI(TAG, "BLE host synced, starting advertising");
@@ -440,12 +442,15 @@ static void transport_tick(struct ble_npl_event *event)
         }
         return;
     }
-    wifi_scan_poll();
+    if (s_scan_results) wifi_scan_poll();
     if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE &&
         tuya_ble_prov_tick(&s_prov, (uint64_t)esp_timer_get_time() / 1000) < 0) {
         ble_gap_terminate(s_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }
-    if (!s_prov_done) ble_npl_callout_reset(&s_transport_timer, ble_npl_time_ms_to_ticks32(100));
+    if (!s_prov_done) {
+        if (s_poll) s_poll(&s_prov);
+        ble_npl_callout_reset(&s_transport_timer, ble_npl_time_ms_to_ticks32(100));
+    }
 }
 
 static void nimble_host_task(void *param)
@@ -458,7 +463,7 @@ static void nimble_host_task(void *param)
     vTaskSuspend(NULL);
 }
 
-static void wifi_scan_resources_free(void)
+static void transport_resources_free(void)
 {
     if (s_scan_requests) vQueueDelete(s_scan_requests);
     if (s_scan_results) vQueueDelete(s_scan_results);
@@ -474,45 +479,51 @@ static void wifi_scan_resources_free(void)
 
 int tuya_ble_nimble_start(const tuya_ble_prov_cfg_t *cfg)
 {
-    if (s_running || cfg == NULL || cfg->device_name == NULL || cfg->product_key == NULL ||
-        cfg->uuid == NULL || cfg->auth_key == NULL || cfg->cb == NULL) {
-        return -1;
-    }
+    if (cfg == NULL || cfg->cb == NULL) return -1;
+    const tuya_ble_prov_cfg_ext_t prov_cfg = {
+        .device_name = cfg->device_name,
+        .product_key = cfg->product_key,
+        .uuid = cfg->uuid,
+        .auth_key = cfg->auth_key,
+        .cb = cfg->cb,
+        .comm_ability = TUYA_BLE_COMM_ABILITY_2_4_GHZ,
+    };
+    return tuya_ble_nimble_start_ext(&prov_cfg, NULL);
+}
+
+int tuya_ble_nimble_start_ext(const tuya_ble_prov_cfg_ext_t *cfg,
+                             tuya_ble_nimble_poll_fn poll)
+{
+    if (s_running || cfg == NULL) return -1;
+    const bool enable_wifi_scan = cfg->comm_ability != TUYA_BLE_COMM_ABILITY_BLE;
 
     esp_log_level_set("NimBLE", ESP_LOG_DEBUG);
     esp_log_level_set("tuya_ble", ESP_LOG_DEBUG);
 
-    esp_err_t err = esp_netif_init();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return -1;
-    err = esp_event_loop_create_default();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return -1;
-    if (esp_netif_get_handle_from_ifkey("WIFI_STA_DEF") == NULL) {
-        esp_netif_create_default_wifi_sta();
+    tuya_ble_prov_cfg_ext_t prov_cfg = *cfg;
+    prov_cfg.send_fn = nimble_send;
+    prov_cfg.send_ctx = NULL;
+    prov_cfg.wifi_scan_request = enable_wifi_scan ? wifi_scan_request : NULL;
+    prov_cfg.wifi_scan_ctx = NULL;
+    if (tuya_ble_prov_init(&s_prov, &prov_cfg) != 0) return -1;
+
+    if (enable_wifi_scan) {
+        esp_err_t err = esp_netif_init();
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return -1;
+        err = esp_event_loop_create_default();
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return -1;
+        if (esp_netif_get_handle_from_ifkey("WIFI_STA_DEF") == NULL) {
+            esp_netif_create_default_wifi_sta();
+        }
     }
 
+    s_poll = poll;
     s_prov_done = false;
     s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     s_notify_enabled = false;
     s_wifi_scan_pending = false;
     s_wifi_scan_cancelled = false;
     atomic_store(&s_stop_requested, false);
-
-    tuya_ble_prov_cfg_ext_t prov_cfg = {
-        .device_name = cfg->device_name,
-        .product_key = cfg->product_key,
-        .uuid = cfg->uuid,
-        .auth_key = cfg->auth_key,
-        .cb = cfg->cb,
-        .send_fn = nimble_send,
-        .send_ctx = NULL,
-        .comm_ability = TUYA_BLE_COMM_ABILITY_2_4_GHZ,
-        .wifi_scan_request = wifi_scan_request,
-        .wifi_scan_ctx = NULL,
-    };
-
-    if (tuya_ble_prov_init(&s_prov, &prov_cfg) != 0) {
-        return -1;
-    }
 
     int rc = nimble_port_init();
     if (rc != 0) {
@@ -544,17 +555,23 @@ int tuya_ble_nimble_start(const tuya_ble_prov_cfg_t *cfg)
         return -1;
     }
 
-    s_scan_requests = xQueueCreate(1, sizeof(wifi_scan_request_t));
-    s_scan_results = xQueueCreate(1, sizeof(wifi_scan_result_t));
     s_owner_stopped = xSemaphoreCreateBinary();
-    s_worker_stopped = xSemaphoreCreateBinary();
     s_host_stopped = xSemaphoreCreateBinary();
-    if (!s_scan_requests || !s_scan_results || !s_owner_stopped ||
-        !s_worker_stopped || !s_host_stopped ||
-        xTaskCreate(wifi_scan_worker, "prov_scan", 8192, NULL, 5, NULL) != pdPASS) {
-        wifi_scan_resources_free();
+    if (!s_owner_stopped || !s_host_stopped) {
+        transport_resources_free();
         nimble_port_deinit();
         return -1;
+    }
+    if (enable_wifi_scan) {
+        s_scan_requests = xQueueCreate(1, sizeof(wifi_scan_request_t));
+        s_scan_results = xQueueCreate(1, sizeof(wifi_scan_result_t));
+        s_worker_stopped = xSemaphoreCreateBinary();
+        if (!s_scan_requests || !s_scan_results || !s_worker_stopped ||
+            xTaskCreate(wifi_scan_worker, "prov_scan", 8192, NULL, 5, NULL) != pdPASS) {
+            transport_resources_free();
+            nimble_port_deinit();
+            return -1;
+        }
     }
 
     ble_npl_callout_init(&s_transport_timer, nimble_port_get_dflt_eventq(), transport_tick, NULL);
@@ -585,10 +602,12 @@ int tuya_ble_nimble_stop(void)
 
     /* The owner can no longer submit work. Finish any admitted scan before
      * releasing its queues or handing the WiFi radio to the application. */
-    wifi_scan_request_t stop = {0};
-    xQueueSend(s_scan_requests, &stop, portMAX_DELAY);
-    xSemaphoreTake(s_worker_stopped, portMAX_DELAY);
-    wifi_scan_resources_free();
+    if (s_scan_requests) {
+        wifi_scan_request_t stop = {0};
+        xQueueSend(s_scan_requests, &stop, portMAX_DELAY);
+        xSemaphoreTake(s_worker_stopped, portMAX_DELAY);
+    }
+    transport_resources_free();
 
     /* The one-shot timer delivered the owner-stop acknowledgement without
      * rearming, so there is no timer producer or queued tick left to drain. */

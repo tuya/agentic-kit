@@ -16,10 +16,17 @@
  * @brief (Re)build the DP registry from client->schema. Idempotent.
  *
  * NULL/empty/"[]" schema or a parse failure degrades to loose mode (empty
- * registry, passthrough dispatch) — it never fails client init. Safe to call
- * multiple times; each call fully replaces the prior registry.
+ * registry, passthrough dispatch). Returns true when a schema was installed.
+ * Safe to call multiple times; each call fully replaces the prior registry.
  */
-void iot_dp_rebuild(iot_client_t *client);
+bool iot_dp_rebuild(iot_client_t *client);
+
+/* Commit a fetched schema and its DP state together. Takes ownership of the
+ * separately PAL-allocated schema on success only. Call on the IoT owner. */
+int iot_dp_install_schema_upgrade(iot_client_t *client, char *schema);
+
+/* For a client still being constructed and discarded if restore fails. */
+int iot_dp_restore_json_strict(iot_client_t *client, const char *dp_state_json);
 
 /**
  * @brief Try to consume a decrypted downlink payload as a DP envelope.
@@ -34,10 +41,9 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
 /**
  * @brief Seed every value-less DP with a schema-derived default (bool=false,
  *        value=clamp(0,min,max), enum=index 0, string="", raw=empty), marking
- *        each dirty. Used only on first activation so the device has a complete
- *        initial DP state to report. NULL/loose-safe.
+ *        each dirty. Existing DP values are preserved. NULL/loose-safe.
  */
-void iot_dp_init_defaults(iot_client_t *client);
+int iot_dp_init_defaults(iot_client_t *client);
 
 /**
  * @brief Release the DP context and all registry storage. NULL-safe; idempotent.

@@ -67,6 +67,28 @@
 #define AGENTIC_KIT_MQTT_CONNECT_TIMEOUT_MS 10000U
 #endif
 
+/* Bounded depth of the per-connection publish FIFO drained by
+ * iot_client_process(). Each queued ciphertext is limited to
+ * AGENTIC_KIT_MQTT_MAX_PACKET_SIZE bytes. Budget separately for queue metadata,
+ * the item being sent, and producer allocations made during encryption.
+ * Enqueue past the depth returns OPRT_MQTT_QUEUE_FULL to the publisher.
+ * Sends are additionally gated by four in-flight QoS 1 records:
+ * once all four await PUBACKs, queued sends park until an ACK arrives or the
+ * liveness knob below closes the connection. */
+#ifndef AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY
+#define AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY 4
+#endif
+
+/* A QoS 1 publish unacknowledged for this long closes the connection: after
+ * the per-publish ack timeout deliberately keeps the packet ID reserved for a
+ * late PUBACK, this is the only way to unwedge the in-flight records and the
+ * queue behind them. It also bounds ack_timeout_ms values larger than it --
+ * the connection closes first and the publish completes
+ * IOT_PUBLISH_ACK_DISCONNECTED. */
+#ifndef AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS
+#define AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS 30000U
+#endif
+
 /* =========================================================================
  * iot-client: ATOP-over-HTTP transport (http_client_interface.c)
  * ========================================================================= */

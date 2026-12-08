@@ -237,7 +237,9 @@ iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config
 
 Blocks while waiting for App QR-code Activation. Internally, it listens for the Activation event over MQTT and, after successful Activation, returns a client instance containing `devid`, `secret_key`, and `local_key`.
 
-**Return value:** An `iot_client_t *` on success; `NULL` on timeout or failure.
+If cloud Activation succeeds and the first device MQTT connection fails, the function returns the activated client. Save its credentials and schema, then retry with `iot_client_connect()` on the same client. To persist the Activation artefact before the first device MQTT attempt, set `mqtt_disable_auto_connect = true`, save the artefact, and connect explicitly.
+
+**Return value:** An activated `iot_client_t *`, or `NULL` on timeout, Activation failure, or client initialization failure.
 
 ---
 
@@ -255,7 +257,7 @@ Starts Activation directly with a known Activation Token, skipping the MQTT wait
 - `config` - Provisioning configuration
 - `token` - Activation Token (format: `{region}{token}{secret}`, for example `AYH73H8u7Ap4pX`)
 
-**Return value:** An `iot_client_t *` on success; `NULL` on failure.
+**Return value:** An activated `iot_client_t *` that retains the credentials and schema if the first device MQTT connection fails, with the same retry behavior as QR code Activation. Returns `NULL` on Activation or client initialization failure.
 
 ---
 
@@ -360,10 +362,11 @@ Deinitializes the IoT Client, disconnects MQTT, and releases all resources.
 int iot_client_connect(iot_client_t *client);
 ```
 
-Connects to the MQTT broker and subscribes to the device's inbound topic. Call it in either of these cases:
+Connects to the MQTT broker and subscribes to the device's inbound topic. Returns `OPRT_OK` immediately if already connected. Call it in these cases:
 
 1. `mqtt_disable_auto_connect = true` was set during initialization/Activation, so the application must establish the connection;
-2. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
+2. Retrying the first device MQTT connection after successful cloud Activation;
+3. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
 
 **It does not retry automatically or refresh the CA certificate automatically**: a TLS handshake failure returns `OPRT_TLS_HANDSHAKE_FAILED` immediately. Certificate recovery is the application's responsibility. After receiving this error, first use `iot_get_ca_certificate()` to retrieve the certificate again and reassign `client->cacert`, then reconnect. Otherwise, after a broker certificate rotation, the reconnection loop retries the same handshake that is guaranteed to fail forever. See `examples/posix/dp-management/` for an example.
 
@@ -413,13 +416,15 @@ Obtains an AI session token (session_token) from the Tuya cloud for creating an 
 int iot_client_process(iot_client_t *client, uint32_t timeout_ms);
 ```
 
-Processes MQTT events (receiving messages and maintaining keepalive). Call this function in a loop when MQTT messages need to be received.
+Sends queued messages, receives MQTT messages, and maintains keepalive. One application thread owns the connection and runs this loop. Other threads and callbacks can enqueue publishes. Quiesce producers and wait for callbacks to return before connecting, disconnecting, or destroying the client.
 
 **Parameters:**
 - `client` - IoT Client instance
-- `timeout_ms` - Processing timeout in milliseconds
+- `timeout_ms` - Reserved. MQTT uses the configured receive timeout
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if `client` is NULL; `OPRT_UNINITIALIZED` when there is no MQTT connection.
+**Return values:** `OPRT_OK` when the processing call succeeds, `OPRT_INVALID_PARAMETER` if `client` is NULL, `OPRT_UNINITIALIZED` when disconnected, or `OPRT_COMMUNICATION_ERROR` on send or receive failure.
+
+If processing detects transport loss or a publish has waited past the connection's PUBACK liveness window (`AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS`, 30 seconds by default) for its `PUBACK`, this call closes the connection and completes outstanding callbacks before returning `OPRT_COMMUNICATION_ERROR`. Call `iot_client_connect()` on the connection owner thread to reconnect.
 
 ---
 
@@ -429,14 +434,35 @@ Processes MQTT events (receiving messages and maintaining keepalive). Call this 
 int iot_client_publish(iot_client_t *client, const uint8_t *data, size_t data_len);
 ```
 
-Publishes an encrypted message to `smart/device/out/{deviceid}`.
+Queues an encrypted message for `iot_client_process()` to send at QoS 1 to `smart/device/out/{deviceid}`. The caller can release the plaintext after the call returns. Use [`iot_client_publish_with_ack()`](#iot_client_publish_with_ack) for the outcome of an individual publish.
 
 **Parameters:**
 - `client` - IoT Client instance
 - `data` - Plaintext data (encrypted internally)
 - `data_len` - Data length
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if `client` is NULL, `data` is NULL, or `data_len` is 0; `OPRT_UNINITIALIZED` when there is no MQTT connection; `OPRT_MALLOC_FAILED` if allocation of the encryption buffer fails; `OPRT_COMMUNICATION_ERROR` if encryption or publishing fails.
+**Return values:** `OPRT_OK` when queued. Each connection queues up to four messages waiting to send by default (`AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY`). A full queue returns `OPRT_MQTT_QUEUE_FULL`. Ciphertext includes 40 bytes of P2.3 overhead. Ciphertext larger than `AGENTIC_KIT_MQTT_MAX_PACKET_SIZE` returns `OPRT_MQTT_PAYLOAD_TOO_LARGE`. Other errors include `OPRT_INVALID_PARAMETER` for invalid arguments, `OPRT_UNINITIALIZED` when disconnected, `OPRT_MALLOC_FAILED` for allocation failure, and `OPRT_COMMUNICATION_ERROR` for encryption failure.
+
+---
+
+### `iot_client_publish_with_ack` {#iot_client_publish_with_ack}
+
+```c
+int iot_client_publish_with_ack(iot_client_t *client,
+                               const uint8_t *data, size_t data_len,
+                               uint32_t ack_timeout_ms,
+                               iot_publish_ack_callback_t callback,
+                               void *user_data);
+```
+
+Queues a QoS 1 message for `iot_client_process()` to send and track the broker's `PUBACK` by Packet ID. The function returns the enqueue result. `OPRT_OK` schedules one callback. Initialize `user_data` before publishing and keep it valid through the callback. The timeout must be positive and the callback must be non-NULL.
+
+- `IOT_PUBLISH_ACK_RECEIVED` means a matching `PUBACK` was processed. This confirms receipt by the broker; a `PUBACK` racing the deadline still reports RECEIVED.
+- `IOT_PUBLISH_ACK_TIMEOUT` means the deadline expired before the matching `PUBACK` was processed. The deadline starts after the local send succeeds and is checked while the application processes MQTT.
+- `IOT_PUBLISH_ACK_SEND_FAILED` means the local send failed. The processing call also returns an error.
+- `IOT_PUBLISH_ACK_DISCONNECTED` means the connection closed. The processing thread or an explicit close completes the remaining callbacks synchronously. A message still waiting to send has Packet ID `0`. A confirmation deadline longer than the PUBACK liveness window (30 seconds by default) is cut short: the connection closes and the callback reports `IOT_PUBLISH_ACK_DISCONNECTED`.
+
+For a message already sent, timeout and disconnect leave broker receipt unknown. After a callback times out, coreMQTT keeps the outgoing record until it processes the `PUBACK` or the connection closes. Keep the callback brief and defer MQTT processing and client lifecycle operations until it returns.
 
 ---
 

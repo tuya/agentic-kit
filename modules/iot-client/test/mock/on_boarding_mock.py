@@ -29,6 +29,9 @@ HOST = "127.0.0.1"
 PORT = int(os.getenv("ONBOARDING_MQTT_MOCK_PORT", "11884"))
 
 EXPECTED_AUTHKEY = "ci_authkey_1234567890abcdef"
+# Activated identity returned by the ATOP mock's atop.conf fixture.
+EXPECTED_DEVICE_ID = "ci_device_test_001"
+EXPECTED_SECRET_KEY = "1234567890abcdef"
 
 ACTIVATION_JSON = '{"data":{"httpsUrl":"https://127.0.0.1:%s","region":"AY","token":"mock_activation_token_12345"}}' % os.getenv("ATOP_MOCK_PORT", "8443")
 
@@ -125,6 +128,7 @@ def build_publish_packet(topic, payload):
 
 
 def handle_client(client_sock, addr):
+    activated = False
     try:
         while True:
             hdr = client_sock.recv(1)
@@ -143,7 +147,8 @@ def handle_client(client_sock, addr):
 
             if pkt_type == MQTT_CONNECT:
                 client_id, username, password = parse_connect_payload(payload)
-                expected_pw = compute_mqtt_password(EXPECTED_AUTHKEY)
+                activated = client_id == EXPECTED_DEVICE_ID and username == EXPECTED_DEVICE_ID
+                expected_pw = compute_mqtt_password(EXPECTED_SECRET_KEY if activated else EXPECTED_AUTHKEY)
                 if password != expected_pw:
                     print(f"  AUTH FAIL: client={client_id} password={password!r} expected={expected_pw}", flush=True)
                     connack = bytes([MQTT_CONNACK, 2, 0, 4])  # 4 = bad credentials
@@ -162,10 +167,11 @@ def handle_client(client_sock, addr):
                 # MQTT 3.1.1 SUBACK: pkt_id(2) + return_code(1)
                 suback = bytes([MQTT_SUBACK, 3]) + struct.pack(">H", pkt_id) + bytes([0])
 
-                activation_pkt = build_publish_packet(subscribe_topic, ACTIVATION_JSON)
-
-                # Send SUBACK + activation message together
-                client_sock.sendall(suback + activation_pkt)
+                if activated:
+                    client_sock.sendall(suback)
+                else:
+                    activation_pkt = build_publish_packet(subscribe_topic, ACTIVATION_JSON)
+                    client_sock.sendall(suback + activation_pkt)
 
             elif pkt_type == MQTT_PUBLISH:
                 qos = (header_byte & 0x06) >> 1
