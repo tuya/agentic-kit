@@ -12,6 +12,11 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Added
 
+- biz-client — weather service: `tuya_weather_get_current()` and `tuya_weather_get_forecast()` wrap `thing.weather.get` v2.0 (GitLab MR pending).
+    - One ATOP request per call: current mode answers unsuffixed codes plus air quality, forecast mode answers a `.0..N-1` series where index 0 is today.
+    - Location is an optional out-parameter on both calls; passing NULL leaves the `c.*` codes out of the request entirely.
+    - `TUYA_WEATHER_MAX_FORECAST_DAYS` (7) sizes the forecast snapshot at build time.
+    - An empty `result.data` — which the cloud also returns for a code it does not recognise — is reported as `OPRT_INVALID_RESULT`.
 - iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
 - Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
   - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.

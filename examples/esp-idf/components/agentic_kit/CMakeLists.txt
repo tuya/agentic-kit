@@ -4,6 +4,7 @@ set(AK_SRCS
     # biz-client: typed cloud business services, platform-independent
     ${AK_DIR}/modules/biz-client/src/biz_client.c
     ${AK_DIR}/modules/biz-client/src/ai_role.c
+    ${AK_DIR}/modules/biz-client/src/weather.c
 
     # rtc-tcp-client (TAI 2.1)
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_attrs.c
