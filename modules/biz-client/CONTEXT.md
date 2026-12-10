@@ -19,6 +19,11 @@ storage, background tasks, MQTT loop, or RTC Session ownership.
   dialect suffix. It is distinct from `requestLang`, the label language.
 - **Timbre**: a selectable TTS voice (`voiceId` from the market list,
   `useTimbreId` when editing a role).
+- **Time reference**: the server UTC reference and timezone/DST rule fetched to
+  discipline a local clock, not a live "what time is it" query. The module
+  returns the reference; the app owns UTC and the device clock.
+- **Timezone rule**: the standard UTC offset plus daylight-saving windows. Sent
+  incrementally, so an absent rule means "unchanged", not "no timezone".
 - **Named wrapper** and **Generic call** retain the IoT Client's meanings.
 
 ## Contracts

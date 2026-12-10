@@ -5,6 +5,7 @@ set(AK_SRCS
     ${AK_DIR}/modules/biz-client/src/biz_client.c
     ${AK_DIR}/modules/biz-client/src/ai_role.c
     ${AK_DIR}/modules/biz-client/src/weather.c
+    ${AK_DIR}/modules/biz-client/src/tuya_time.c
 
     # rtc-tcp-client (TAI 2.1)
     ${AK_DIR}/modules/rtc-tcp-client/src/tai_attrs.c
