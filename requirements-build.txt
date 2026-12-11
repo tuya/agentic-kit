@@ -1,0 +1,13 @@
+# Python packages the SDK build itself needs.
+#
+# The embedded mbedTLS generates its PSA crypto driver wrappers at build time
+# with scripts/generate_driver_wrappers.py, which imports both of these. Without
+# them the build stops deep inside mbedTLS with ModuleNotFoundError, which reads
+# like a problem with whatever target was being built. The root CMakeLists.txt
+# checks for them at configure time, so this file is the remedy it points to.
+#
+# This is the build half of the CI split (.gitlab-ci.yml: PIP_BUILD_DEPS). The
+# mock half -- pycryptodome, cryptography -- is only needed by the iot-client
+# test servers, not by building the SDK or its examples.
+jsonschema
+jinja2

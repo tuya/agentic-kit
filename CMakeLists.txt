@@ -17,6 +17,55 @@ include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+# The vendored mbedTLS generates its PSA driver wrappers with Python, and those
+# scripts import jsonschema and jinja2. Without them the build dies deep inside
+# mbedTLS with a ModuleNotFoundError that names neither the package nor the
+# interpreter -- which reads as a bug in whatever is being built. Check here so
+# the failure names both, and names the file that lists them.
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -c "import jsonschema, jinja2"
+    RESULT_VARIABLE _ak_mbedtls_deps_missing
+    ERROR_VARIABLE  _ak_mbedtls_deps_error
+    OUTPUT_QUIET
+)
+if(NOT _ak_mbedtls_deps_missing EQUAL 0)
+    string(STRIP "${_ak_mbedtls_deps_error}" _ak_mbedtls_deps_error)
+    # The traceback's last non-empty line is the ModuleNotFoundError itself;
+    # the frames above it only say the check ran "-c".
+    string(REGEX MATCH "[^\n]+\n*$" _ak_mbedtls_deps_error "${_ak_mbedtls_deps_error}")
+    string(STRIP "${_ak_mbedtls_deps_error}" _ak_mbedtls_deps_error)
+    # message() re-wraps long text, which would break the two commands below
+    # into unreadable fragments, so print the hint as separate lines first.
+    set(_ak_deps_hint_lines
+        "The build-time Python dependencies are missing."
+        ""
+        "Interpreter: ${Python3_EXECUTABLE}"
+        "Import failed with: ${_ak_mbedtls_deps_error}"
+        ""
+        "mbedTLS needs jsonschema and jinja2 to generate its PSA driver wrappers."
+        "Install them into that interpreter, or point the build at one that has them:"
+        ""
+        "  ${Python3_EXECUTABLE} -m pip install -r ${CMAKE_CURRENT_SOURCE_DIR}/requirements-build.txt"
+        ""
+        "Or create a throwaway environment. It must be activated: VIRTUAL_ENV is"
+        "what FindPython3 honours, a PATH entry alone is not enough."
+        ""
+        "  python3 -m venv .venv"
+        "  ./.venv/bin/pip install -r ${CMAKE_CURRENT_SOURCE_DIR}/requirements-build.txt"
+        "  source .venv/bin/activate"
+        ""
+        "Python3_EXECUTABLE is cached, so after changing the environment delete"
+        "this build directory (or pass -DPython3_EXECUTABLE=<path>) and configure"
+        "again: ${CMAKE_BINARY_DIR}"
+    )
+    message(NOTICE "")
+    foreach(_ak_deps_hint_line IN LISTS _ak_deps_hint_lines)
+        message(NOTICE "  ${_ak_deps_hint_line}")
+    endforeach()
+    message(NOTICE "")
+    message(FATAL_ERROR "Set up the build-time Python dependencies, then re-configure.")
+endif()
+
 set(AGENTIC_KIT_ENABLE_PROJECT_TESTS ${AGENTIC_KIT_BUILD_TESTS})
 set(BUILD_TESTING OFF CACHE BOOL "Disable third-party tests" FORCE)
 # include(CTest) only calls enable_testing() while BUILD_TESTING is ON, and the cache
