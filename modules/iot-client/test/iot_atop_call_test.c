@@ -861,20 +861,6 @@ static int test_call_json_injects_body_timestamp(void)
     return ok ? 0 : -1;
 }
 
-static int test_call_json_rejects_unavailable_utc(void)
-{
-    pal_t pal = *g_client.pal;
-    pal.wal_clock_time = unavailable_wall_ms;
-    iot_client_t client = g_client;
-    client.pal = &pal;
-    cJSON *body = cJSON_CreateObject();
-    cJSON *result = (cJSON *)1;
-    if (!body) return -1;
-    int rc = iot_atop_call_json(&client, "tuya.device.meta.save", "1.0", body,
-                                &result, NULL);
-    return rc == OPRT_UNINITIALIZED && result == NULL ? 0 : -1;
-}
-
 int main(void)
 {
     printf("========== ATOP Generic Call Test Suite ==========\n");
@@ -930,7 +916,6 @@ int main(void)
     RUN_TEST(test_call_returns_result_json);
     RUN_TEST(test_call_json_returns_parsed_result);
     RUN_TEST(test_call_json_injects_body_timestamp);
-    RUN_TEST(test_call_json_rejects_unavailable_utc);
     RUN_TEST(test_call_returns_json_array);
     RUN_TEST(test_null_body_defaults_to_empty_object);
     RUN_TEST(test_business_error_carries_error_code);

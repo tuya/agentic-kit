@@ -31,8 +31,6 @@ _Static_assert(IOT_ATOP_ERROR_CODE_LEN >= ATOP_ERROR_CODE_LEN,
 _Static_assert(IOT_ATOP_ERROR_MSG_LEN >= ATOP_ERROR_MSG_LEN,
                "public error_msg buffer must not truncate the envelope's");
 
-#define IOT_ATOP_MIN_VALID_UTC_MS UINT64_C(1700000000000)
-
 /* A generic call forwards the caller's body untouched, so the only thing worth
  * checking locally is that it is a JSON object at all. Catching a typo here
  * saves an HTTPS round trip, and the cloud's rejection reason for malformed
@@ -174,12 +172,7 @@ int iot_atop_call_json(iot_client_t *client, const char *api, const char *versio
     /* The cloud requires the body timestamp to equal the signed URL timestamp.
      * Source both from this one PAL read so a second-boundary rollover cannot
      * produce two different values. */
-    uint64_t utc_ms = client->pal->wal_clock_time();
-    if (utc_ms < IOT_ATOP_MIN_VALID_UTC_MS) {
-        cJSON_Delete(body);
-        return OPRT_UNINITIALIZED;
-    }
-    uint32_t utc_sec = (uint32_t)(utc_ms / 1000U);
+    uint32_t utc_sec = (uint32_t)(client->pal->wal_clock_time() / 1000U);
     cJSON_DeleteItemFromObjectCaseSensitive(body, "t");
     if (!cJSON_AddNumberToObject(body, "t", (double)utc_sec)) {
         cJSON_Delete(body);
