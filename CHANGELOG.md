@@ -37,6 +37,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
   - `iot_client_get_binding_status()` reuses an existing client's endpoint and TLS settings.
 - Examples — `unbind_demo` checks cloud binding status before client initialization/reconnect and after a removal notice (#44).
 - Examples — `activate_demo --release` prints cloud binding status before and after reset (#44).
+- Examples — `biz-services/weather_demo` and `time_demo` exercise the biz-client weather and time services over plain HTTPS, with credentials from the environment and no device activation (GitLab MR pending).
 
 ### Changed
 

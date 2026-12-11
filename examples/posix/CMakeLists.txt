@@ -54,6 +54,9 @@ target_include_directories(quirc PUBLIC "${quirc_SOURCE_DIR}/lib")
 # -- ai / role-management --------------------------------------------------
 add_subdirectory(ai/role-management)
 
+# -- biz-services (weather + time reference) ---------------------------------
+add_subdirectory(biz-services)
+
 # -- pair / api-activate -----------------------------------------------------
 add_executable(activate_demo
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate/activate_demo.c"
