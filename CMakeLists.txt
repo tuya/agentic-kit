@@ -342,7 +342,7 @@ target_link_libraries(tuya_ble PUBLIC
 # -----------------------------------------------------------------------------
 if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     add_executable(string_utils_test
-        "${COMMON_DIR}/string_utils.c" "${COMMON_DIR}/test_string_utils.c")
+        "${COMMON_DIR}/string_utils.c" "${COMMON_DIR}/test/string_utils_test.c")
     target_include_directories(string_utils_test PRIVATE "${COMMON_DIR}")
     target_compile_options(string_utils_test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME string_utils_test COMMAND string_utils_test)
