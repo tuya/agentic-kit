@@ -2,8 +2,9 @@
 
 Typed device-side cloud services over the IoT Client's public ATOP generic call.
 The CMake target is `tuya_biz_client`; the public headers are
-`tuya_biz_client.h` and `tuya_ai_role.h`. This module has no platform UI,
-storage, background tasks, MQTT loop, or RTC Session ownership.
+`tuya_biz_client.h`, `tuya_ai_role.h`, `tuya_weather.h` and
+`tuya_dynamic_config.h`. This module has no platform UI, storage, background
+tasks, MQTT loop, or RTC Session ownership.
 
 ## Language
 
@@ -24,6 +25,10 @@ storage, background tasks, MQTT loop, or RTC Session ownership.
   returns the reference; the app owns UTC and the device clock.
 - **Timezone rule**: the standard UTC offset plus daylight-saving windows. Sent
   incrementally, so an absent rule means "unchanged", not "no timezone".
+- **Acknowledge**: the `ack_id` sent back once the rule is stored. Until it
+  arrives the cloud re-sends the rule; afterwards an unchanged rule is
+  suppressed for a while. Sent only after persistence — the mechanism exists to
+  spare the device's flash, so acking first defeats it.
 - **Named wrapper** and **Generic call** retain the IoT Client's meanings.
 
 ## Contracts

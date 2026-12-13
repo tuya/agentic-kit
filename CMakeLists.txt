@@ -281,7 +281,7 @@ set(BIZ_CLIENT_SOURCES
     "${BIZ_CLIENT_DIR}/src/biz_client.c"
     "${BIZ_CLIENT_DIR}/src/ai_role.c"
     "${BIZ_CLIENT_DIR}/src/weather.c"
-    "${BIZ_CLIENT_DIR}/src/tuya_time.c"
+    "${BIZ_CLIENT_DIR}/src/tuya_dynamic_config.c"
 )
 add_library(tuya_biz_client STATIC ${BIZ_CLIENT_SOURCES})
 target_include_directories(tuya_biz_client
@@ -377,20 +377,20 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     endif()
     add_test(NAME biz_weather_test COMMAND biz_weather_test)
 
-    # Device time is built on the public IoT client, not the biz-client context.
-    add_executable(biz_time_test
-        "${BIZ_CLIENT_DIR}/src/tuya_time.c"
-        "${BIZ_CLIENT_DIR}/test/tuya_time_test.c")
-    target_include_directories(biz_time_test PRIVATE
+    # Dynamic configuration is built on the public IoT client, not the biz-client context.
+    add_executable(biz_dynamic_config_test
+        "${BIZ_CLIENT_DIR}/src/tuya_dynamic_config.c"
+        "${BIZ_CLIENT_DIR}/test/tuya_dynamic_config_test.c")
+    target_include_directories(biz_dynamic_config_test PRIVATE
         "${BIZ_CLIENT_DIR}/include" "${IOT_CLIENT_DIR}/include"
         "${PAL_DIR}" "${COMMON_DIR}" "${cjson_source_dir}")
-    target_compile_options(biz_time_test PRIVATE -Wall -Wextra -Werror)
-    target_link_libraries(biz_time_test PRIVATE
+    target_compile_options(biz_dynamic_config_test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(biz_dynamic_config_test PRIVATE
         ${AGENTIC_KIT_CJSON_TARGET} agentic_kit_common)
     if(UNIX)
-        target_link_libraries(biz_time_test PRIVATE m)
+        target_link_libraries(biz_dynamic_config_test PRIVATE m)
     endif()
-    add_test(NAME biz_time_test COMMAND biz_time_test)
+    add_test(NAME biz_dynamic_config_test COMMAND biz_dynamic_config_test)
 
     set(AI_TCP_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/rtc-tcp-client/test")
     set(IOT_CLIENT_TESTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/iot-client/test")

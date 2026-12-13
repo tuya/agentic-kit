@@ -24,9 +24,9 @@
  *
  * ## Reference
  *
- * Code names, units, value types and the condition table follow the published
- * interface documentation:
- * https://developer.tuya.com/en/docs/iot/weather-function-description?id=Ka6dcs2cw4avp
+ * Code names, units, value types and the condition table follow the appendix
+ * of the published interface documentation:
+ * https://developer.tuya.com/en/docs/iot/weather-function-description?id=Ka6dcs2cw4avp#title-15-Appendix%201%3A%20Weather%20data%20in%20ASCII
  */
 #ifndef __TUYA_WEATHER_H__
 #define __TUYA_WEATHER_H__

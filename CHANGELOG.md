@@ -17,6 +17,11 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
     - Location is an optional out-parameter on both calls; passing NULL leaves the `c.*` codes out of the request entirely.
     - `TUYA_WEATHER_MAX_FORECAST_DAYS` (7) sizes the forecast snapshot at build time.
     - An empty `result.data` — which the cloud also returns for a code it does not recognise — is reported as `OPRT_INVALID_RESULT`.
+- biz-client — dynamic configuration: `tuya_dynamic_config_time_get()` and `tuya_dynamic_config_time_ack()` wrap `tuya.device.dynamic.config.get` / `.ack` v2.0 for the `timezone` type (GitLab MR pending).
+    - The get returns the server UTC reference, the timezone/DST rule and an `ack_id`; the ack tells the cloud the rule is stored, so it stops re-sending an unchanged rule for up to a month.
+    - The cloud sends the rule incrementally, so `timezone_present` can be false on success — keep the last stored rule rather than treating it as an error, and there is nothing to acknowledge.
+    - Acknowledge only after persisting: the module keeps no state and the PAL has no storage, so persistence belongs to the application. A failed ack is not fatal; the cloud offers the rule again until its pending window closes.
+    - `TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS` (4) sizes the DST-window array at build time; extra windows are clamped to the nearest with a warning.
 - iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
 - Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
   - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.

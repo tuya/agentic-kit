@@ -96,8 +96,11 @@ while the forecast asks for LOCAL.
 
 This service returns a **time reference**, not a live clock query: the cloud
 gives the UTC instant of its answer plus the timezone/DST rule, and the device
-derives the current instant from a monotonic clock. The program calls it twice
-on purpose, to demonstrate the incremental contract.
+derives the current instant from a monotonic clock. When the response carries a
+rule it also carries an `ack_id`; the program acknowledges it right after
+"persisting" the rule, which is what tells the cloud it can stop re-sending an
+unchanged rule. The program calls the service twice on purpose, to demonstrate
+the incremental contract.
 
 ```
 -- sync pass 1—388 ms --
@@ -111,6 +114,11 @@ on purpose, to demonstrate the incremental contract.
 -- applying the reference --
   rule                  accepted from this response
   -> would persist: 2 DST window(s), base offset -18000 s
+  reference             anchored to the monotonic clock
+
+-- acknowledging --
+  rule                  stored (in memory for this demo)
+  ack                   sent for id 0-0; the cloud may now stop re-sending this rule
 
 -- after the first sync --
   derived UTC now       2026-12-11 06:12:40 UTC  (1796971960)
@@ -123,11 +131,14 @@ on purpose, to demonstrate the incremental contract.
 ```
 
 If the rule has not changed, the second call's response omits `config`:
-`timezone in this resp` prints `no`, and the program takes the keep-the-stored-
-rule branch:
+`timezone in this resp` prints `no`, the program takes the keep-the-stored-rule
+branch, and there is nothing to acknowledge:
 
 ```
   rule                  not sent; keeping the stored one
+
+-- acknowledging --
+  ack                   nothing new to acknowledge
 ```
 
 **`timezone_present == false` is not an error.** This is the easiest part of the
@@ -151,12 +162,12 @@ or `CAP_SYS_TIME`.
 
 ### One precondition
 
-ATOP needs the local UTC clock to already be sane (after 2023-11-14) to sign the
-request, otherwise it returns `OPRT_UNINITIALIZED` and even the "fetch the time"
-call cannot leave the device. On a board without an RTC, this service therefore
-cannot be the first source of time: the device needs a starting point from an
-RTC, a build-time fallback or the user. The program prints that hint when it
-hits the error.
+The request is signed with the platform UTC clock, so a device must already have
+*some* starting point before the first sync—an RTC, SNTP, a build-time fallback
+or the user. This service cannot be the first source of time. The SDK no longer
+refuses the call when the clock is unset, so an absent clock shows up as a
+server-side rejection or as a reference that is unusable for TLS, not as a local
+`OPRT_UNINITIALIZED`.
 
 ## Latency
 
@@ -172,6 +183,6 @@ own loop if you need throughput numbers.
 
 ## See also
 
-- API documentation: `modules/biz-client/include/tuya_weather.h`, `tuya_time.h`
+- API documentation: `modules/biz-client/include/tuya_weather.h`, `tuya_dynamic_config.h`
 - Docs site: the Business Client reference and the ATOP generic-call guide
 - Domain vocabulary: `modules/biz-client/CONTEXT.md`

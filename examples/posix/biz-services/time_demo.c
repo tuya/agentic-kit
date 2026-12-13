@@ -8,11 +8,13 @@
  *
  *   1. keep the rule it already holds (the cloud sends `config` incrementally,
  *      so a response may carry none | that is "unchanged", not "no timezone");
- *   2. derive the current UTC instant from the reference plus monotonic elapsed
+ *   2. acknowledge the rule once it is stored, so the cloud stops re-sending it
+ *      (this is what protects the device's flash from repeated writes);
+ *   3. derive the current UTC instant from the reference plus monotonic elapsed
  *      time, never by calling the reference a clock;
- *   3. decide whether that instant is in daylight saving, using the windows;
- *   4. compute local time;
- *   5. compare with the device clock and report the offset it would correct.
+ *   4. decide whether that instant is in daylight saving, using the windows;
+ *   5. compute local time;
+ *   6. compare with the device clock and report the offset it would correct.
  *
  * The clock state is in memory only: no file, no NVS, no system call. Writing
  * the device clock is the application's job, so the code stays where `--set-clock`
@@ -20,7 +22,7 @@
  */
 
 #include "demo_support.h"
-#include "tuya_time.h"
+#include "tuya_dynamic_config.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -29,7 +31,7 @@
  * it was disciplined to. Kept in static storage because it outlives a call. */
 typedef struct {
     bool                  have_rule;   /* a rule has ever been accepted        */
-    tuya_timezone_t       rule;        /* last accepted timezone/DST rule      */
+    tuya_dynamic_config_timezone_t rule; /* last accepted timezone/DST rule    */
     int64_t               ref_utc;     /* server UTC at ref_ms                 */
     int64_t               ref_ms;      /* monotonic ms when ref_utc was sampled */
     bool                  have_ref;
@@ -67,7 +69,7 @@ static bool clock_in_dst(int64_t utc, int *window_index)
     return false;
 }
 
-static void print_rule(const tuya_timezone_t *rule)
+static void print_rule(const tuya_dynamic_config_timezone_t *rule)
 {
     char offset[8];
     demo_format_offset(offset, sizeof(offset), rule->std_offset_seconds);
@@ -81,9 +83,9 @@ static void print_rule(const tuya_timezone_t *rule)
     }
 }
 
-/* Step 1 and 2: adopt the reference, and adopt or keep the rule. */
+/* Step 1: adopt the reference, and adopt or keep the rule. */
 static void apply_reference(const iot_client_t *client,
-                            const tuya_time_reference_t *ref)
+                            const tuya_dynamic_config_time_t *ref)
 {
     printf("\n-- applying the reference --\n");
 
@@ -113,6 +115,32 @@ static void apply_reference(const iot_client_t *client,
     s_clock.ref_ms = demo_now_ms(client);
     s_clock.have_ref = true;
     printf("  reference             anchored to the monotonic clock\n");
+}
+
+/* Step 2: acknowledge the rule now that it is stored. This runs after
+ * apply_reference() on purpose: the demo's "storage" is the in-memory rule
+ * above, and a real product acks only after writing flash. A failed ack is not
+ * fatal — the cloud offers the rule again on the next get. */
+static void acknowledge(const iot_client_t *client,
+                        const tuya_dynamic_config_time_t *ref)
+{
+    printf("\n-- acknowledging --\n");
+    if (ref->ack_id[0] == '\0') {
+        printf("  ack                   nothing new to acknowledge\n");
+        return;
+    }
+    printf("  rule                  stored (in memory for this demo)\n");
+    iot_atop_rejection_t rej;
+    memset(&rej, 0, sizeof(rej));
+    int rc = tuya_dynamic_config_time_ack((iot_client_t *)client, ref, &rej);
+    if (rc == OPRT_OK) {
+        printf("  ack                   sent for id %s; the cloud may now stop "
+               "re-sending this rule\n", ref->ack_id);
+    } else {
+        printf("  ack                   failed; the cloud will offer the rule "
+               "again\n");
+        demo_print_rejection(rc, &rej);
+    }
 }
 
 static void report_now(const iot_client_t *client, const char *label)
@@ -173,9 +201,9 @@ static void usage(const char *argv0)
            "               make. Not executed: this demo never changes the host clock.\n\n"
            "Credentials come from TUYA_DEVICE_ID, TUYA_SECRET_KEY and TUYA_CA_FILE;\n"
            "TUYA_REGION is optional and defaults to AY. No local_key is needed.\n\n"
-           "Note: the ATOP call itself needs a sane UTC clock (after 2023-11-14), so\n"
-           "a device with no RTC must get one from here, from a build-time fallback,\n"
-           "or from the user; this service cannot be the first source of time.\n",
+           "Note: the request is signed with the platform UTC clock, so a device\n"
+           "must already have some UTC source (RTC, SNTP or a build-time fallback)\n"
+           "before the first sync; this service cannot be the first source of time.\n",
            argv0);
 }
 
@@ -207,16 +235,16 @@ int main(int argc, char **argv)
     /* Two calls on purpose. The second one demonstrates the incremental
      * contract: if the rule is unchanged the cloud omits it, and the demo shows
      * that the stored rule survives. */
-    static tuya_time_reference_t ref;
+    static tuya_dynamic_config_time_t ref;
     iot_atop_rejection_t rej;
 
     for (int pass = 1; pass <= 2; ++pass) {
         memset(&ref, 0, sizeof(ref));
         memset(&rej, 0, sizeof(rej));
         int64_t t0 = demo_now_ms(client);
-        rc = tuya_time_reference_get(client, &ref, &rej);
+        rc = tuya_dynamic_config_time_get(client, &ref, &rej);
         long ms = (long)(demo_now_ms(client) - t0);
-        printf("\n-- sync pass %d: tuya.device.dynamic.config.get v1.0 "
+        printf("\n-- sync pass %d: tuya.device.dynamic.config.get v2.0 "
                "| %ld ms --\n", pass, ms);
         if (rc != OPRT_OK) {
             demo_print_rejection(rc, &rej);
@@ -227,6 +255,7 @@ int main(int argc, char **argv)
         printf("  timezone in this resp %s\n", ref.timezone_present ? "yes" : "no");
         if (ref.timezone_present) print_rule(&ref.timezone);
         apply_reference(client, &ref);
+        acknowledge(client, &ref);
         report_now(client, pass == 1 ? "after the first sync"
                                      : "after the second sync");
     }
