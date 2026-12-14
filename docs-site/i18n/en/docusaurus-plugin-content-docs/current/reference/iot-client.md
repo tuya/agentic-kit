@@ -20,11 +20,14 @@ During device Activation, the underlying implementation calls `atop_activate_req
 - `otaChannel` is always `0`
 - `isFK` switches between `true` and `false` depending on whether `firmware_key` is present
 - When `firmware_key` is provided, `productKeyStr` is also reported
+- OpenSDK Activation uses `thing.device.opensdk.active` 2.0 with the fixed `token` value `open_sdk` and `"opensdk": true` in `options`
+
+Set `iot_on_boarding_config_t.time_zone_id` to an IANA ID such as `Asia/Shanghai`. The SDK sends `timeZoneId` only in the Activation body’s `options` field. A `NULL` or empty value omits it. The returned client keeps a copy for application use.
 
 Example:
 
 ```json
-{"otaChannel":0,"sdkFullVer":"agentic-kit_0.1.0","isFK":false}
+{"otaChannel":0,"sdkFullVer":"agentic-kit_0.1.0","isFK":false,"timeZoneId":"Asia/Shanghai"}
 ```
 
 The default source of `sdkFullVer` is the `SDK_VERSION` macro. The current on-boarding workflow writes it to `activite_request_t.sdk_version`; callers that construct `activite_request_t` themselves can explicitly provide another version value. See `modules/iot-client/src/atop.h` and `modules/iot-client/src/atop.c` for the relevant definitions.
@@ -189,6 +192,8 @@ Configuration for device provisioning and Activation.
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | Callback for App-confirmed OTA upgrade notifications (protocol 15); can be NULL. Once registered, protocol 15 messages are consumed by the SDK and are no longer delivered to `message_callback` |
 | `ota_confirm_user_data` | `void *` | User pointer passed through to `ota_confirm_callback`; can be NULL |
 | `sw_ver` | `const char *` | Application firmware version (such as `"1.2.3"`), automatically reported after Activation for cloud OTA comparison; NULL uses the SDK default `IOT_SDK_SW_VER`. See [OTA Upgrade](../guides/ota-upgrade.md) |
+| `region` | `iot_region_t` | Data centre for OpenSDK Activation without a provisioning token. Defaults to `AY`. |
+| `time_zone_id` | `const char *` | IANA time zone ID for Activation `options`. Maximum 63 bytes. |
 
 ### `iot_client_t` (Returned Instance) {#iot_client_t返回实例}
 
@@ -256,6 +261,17 @@ Starts Activation directly with a known Activation Token, skipping the MQTT wait
 - `token` - Activation Token (format: `{region}{token}{secret}`, for example `AYH73H8u7Ap4pX`)
 
 **Return value:** An `iot_client_t *` on success; `NULL` on failure.
+
+---
+
+### `iot_client_init_on_boarding_without_token` {#iot_client_init_on_boarding_without_token}
+
+```c
+iot_client_t *iot_client_init_on_boarding_without_token(
+    const iot_on_boarding_config_t *config);
+```
+
+Once the device has network access, activate with the factory `uuid`, `authkey`, and `product_key` in `config`. Set `region` and `env` to select the data centre and environment. The returned client retains its credentials and schema if the first MQTT connection fails. The application can persist them and retry with `iot_client_connect()`. Returns `NULL` on Activation or client initialization failure.
 
 ---
 

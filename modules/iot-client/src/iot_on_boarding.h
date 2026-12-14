@@ -24,6 +24,7 @@ typedef struct {
     bool mqtt_disable_tls;
     const char *dns_host;       // DNS host override (NULL = default IoT DNS)
     uint16_t dns_port;          // DNS port override (0 = default)
+    const char *time_zone_id;
 } on_boarding_config_t;
 
 /** @brief On-boarding activation response containing device credentials. */
@@ -72,5 +73,9 @@ int on_boarding_with_qrcode(const pal_t *pal, on_boarding_config_t *on_boarding,
  */
 int on_boarding_with_token(const pal_t *pal, on_boarding_config_t *on_boarding,
                            const char *token, on_boarding_response_t *response);
+
+/* Activate using the OpenSDK ATOP options in the configured data centre. */
+int on_boarding_without_token(const pal_t *pal, on_boarding_config_t *on_boarding,
+                              iot_region_t region, on_boarding_response_t *response);
 
 #endif /* __IOT_ON_BOARDING_H__ */

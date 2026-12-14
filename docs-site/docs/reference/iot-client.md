@@ -20,11 +20,14 @@ IoT Client 模块（CMake 目标 `tuya_iot_client`，产物 `libtuya_iot_client.
 - `otaChannel` 固定为 `0`
 - `isFK` 会根据 `firmware_key` 是否存在在 `true` / `false` 间切换
 - 当传入 `firmware_key` 时，还会额外上送 `productKeyStr`
+- OpenSDK 无配网 Token 激活使用 `thing.device.opensdk.active` 2.0，请求中的 `token` 固定为 `open_sdk`，并在 `options` 中添加 `"opensdk": true`
+
+在 `iot_on_boarding_config_t.time_zone_id` 中传入 IANA 时区 ID，例如 `Asia/Shanghai`。SDK 仅在激活请求体的 `options` 中发送 `timeZoneId`。传入 `NULL` 或空字符串时省略该字段。返回的客户端保存时区副本供应用使用。
 
 示例：
 
 ```json
-{"otaChannel":0,"sdkFullVer":"agentic-kit_0.1.0","isFK":false}
+{"otaChannel":0,"sdkFullVer":"agentic-kit_0.1.0","isFK":false,"timeZoneId":"Asia/Shanghai"}
 ```
 
 `sdkFullVer` 的默认来源是 `SDK_VERSION` 宏，当前在 on-boarding 流程中会写入 `activite_request_t.sdk_version`；如果调用方自行构造 `activite_request_t`，也可以显式传入其他版本值。相关定义可参考源码 `modules/iot-client/src/atop.h` 与 `modules/iot-client/src/atop.c`。
@@ -190,6 +193,8 @@ IoT Client 模块（CMake 目标 `tuya_iot_client`，产物 `libtuya_iot_client.
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | APP 确认 OTA 升级（protocol 15）通知回调，可为 NULL。注册后 protocol 15 消息由 SDK 消费，不再进入 `message_callback` |
 | `ota_confirm_user_data` | `void *` | 透传给 `ota_confirm_callback` 的用户指针，可为 NULL |
 | `sw_ver` | `const char *` | 应用固件版本号（如 `"1.2.3"`），激活后自动上报供云端 OTA 比较；NULL 表示使用 SDK 默认 `IOT_SDK_SW_VER`。详见 [OTA 升级](../guides/ota-upgrade.md) |
+| `region` | `iot_region_t` | OpenSDK 无配网 Token 激活使用的数据中心，默认 `AY` |
+| `time_zone_id` | `const char *` | 激活 `options` 使用的 IANA 时区 ID，最多 63 字节。 |
 
 ### `iot_client_t`（返回实例） {#iot_client_t返回实例}
 
@@ -257,6 +262,17 @@ iot_client_t *iot_client_init_on_boarding_with_token(
 - `token` — 激活 Token（格式：`{region}{token}{secret}`，如 `AYH73H8u7Ap4pX`）
 
 **返回值：** 成功返回 `iot_client_t *`；失败返回 `NULL`。
+
+---
+
+### `iot_client_init_on_boarding_without_token` {#iot_client_init_on_boarding_without_token}
+
+```c
+iot_client_t *iot_client_init_on_boarding_without_token(
+    const iot_on_boarding_config_t *config);
+```
+
+设备联网后，使用 `config` 中的出厂 `uuid`、`authkey` 和 `product_key` 直接激活。设置 `region` 和 `env` 以选择数据中心与环境。设备激活成功后返回包含凭据与 schema 的客户端。若首次 MQTT 连接失败，可保存凭据与 schema，再调用 `iot_client_connect()` 重试。激活或客户端初始化失败时返回 `NULL`。
 
 ---
 

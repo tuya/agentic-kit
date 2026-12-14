@@ -13,6 +13,8 @@
 
 #include "iot_on_boarding.h"
 #include "iot_client.h"
+#include "iot_dns.h"
+#include "iot_dp.h"
 #include "iot_internal.h"
 
 
@@ -34,6 +36,24 @@ static pid_t atop_mock_pid = -1;
 static int tests_run = 0;
 static int tests_passed = 0;
 static char *g_cacert = NULL;
+static const pal_t *base_pal;
+static pal_t public_activation_pal;
+static bool track_public_activation;
+static unsigned mqtt_attempts, atop_attempts, fail_mqtt_attempt;
+
+static void *public_activation_connect(const char *host, uint16_t port, uint32_t timeout_ms)
+{
+    if (track_public_activation) {
+        if (strcmp(host, IOT_DNS_DEFAULT_HOST) == 0) {
+            host = MOCK_DNS_HOST;
+            port = MOCK_DNS_PORT;
+        }
+        if (strcmp(host, MOCK_DNS_HOST) != 0) return NULL;
+        if (port == MOCK_ATOP_PORT) atop_attempts++;
+        if (port == MOCK_MQTT_PORT && ++mqtt_attempts == fail_mqtt_attempt) return NULL;
+    }
+    return base_pal->tcp_connect(host, port, timeout_ms);
+}
 
 #define RUN_TEST(fn)                                       \
     do {                                                   \
@@ -105,11 +125,11 @@ static int start_mqtt_mock(void)
     return OPRT_OK;
 }
 
-static int start_atop_mock(void)
+static int start_atop_mock(bool use_tls)
 {
     atop_mock_pid = fork();
     if (atop_mock_pid == 0) {
-        setenv("ATOP_MOCK_USE_SSL", "1", 1);
+        setenv("ATOP_MOCK_USE_SSL", use_tls ? "1" : "0", 1);
         setenv("ATOP_MOCK_PORT", "8443", 1);
         execlp(PYTHON3_EXEC, PYTHON3_EXEC, ATOP_MOCK_PATH, NULL);
         perror("execlp atop mock failed");
@@ -323,11 +343,119 @@ static int test_on_boarding_with_token_flow(void)
         printf("  response missing devid\n");
         return -1;
     }
+    /* The mock returns "schema" as an empty JSON array (not a string): the
+     * activation must still succeed and the response carries no schema. */
+    if (resp.schema != NULL) {
+        printf("  expected no schema for the array-shaped mock response\n");
+        return -1;
+    }
     printf("  devid      : %s\n", resp.devid);
     printf("  secret_key : %s\n", resp.secret_key);
     printf("  local_key  : %s\n", resp.local_key);
     printf("  region     : %d\n", resp.region);
     return OPRT_OK;
+}
+
+typedef enum {
+    TEST_ACTIVATION_QR_CODE,
+    TEST_ACTIVATION_TOKEN,
+    TEST_ACTIVATION_OPENSDK,
+} test_activation_kind_t;
+
+static int test_public_activation_connect(test_activation_kind_t kind, bool auto_connect,
+                                          const char *time_zone_id)
+{
+    /* Use the loopback DNS mock and plain ATOP fixture for this test. The DNS
+     * mock certificate names the loopback address, while the SDK uses the
+     * production hostname as SNI for this public entry. */
+    iot_on_boarding_config_t config = {
+        .uuid = TEST_UUID, .authkey = TEST_AUTHKEY, .product_key = TEST_PK,
+        .timeout_ms = 10000, .env = TEST, .skip_version_report = true,
+        .mqtt_disable_auto_connect = !auto_connect,
+        .time_zone_id = time_zone_id,
+    };
+    if (kind == TEST_ACTIVATION_OPENSDK) {
+        config.region = EU;
+        strcpy(config.product_key, time_zone_id ? "ci_opensdk_tz" : "ci_opensdk_product_key");
+        strcpy(config.firmware_key, "ci_firmware_key");
+    } else if (time_zone_id) {
+        strcpy(config.product_key, "ci_provisioning_tz");
+    }
+    track_public_activation = true;
+    mqtt_attempts = atop_attempts = 0;
+    /* QR uses a separate MQTT connection to receive the activation message. */
+    unsigned initial_attempts = (kind == TEST_ACTIVATION_QR_CODE ? 1u : 0u)
+                              + (auto_connect ? 1u : 0u);
+    bool expect_connected = auto_connect && kind != TEST_ACTIVATION_OPENSDK;
+    fail_mqtt_attempt = kind == TEST_ACTIVATION_OPENSDK && auto_connect ? initial_attempts : 0u;
+    iot_client_t *client;
+    if (kind == TEST_ACTIVATION_OPENSDK) {
+        client = iot_client_init_on_boarding_without_token(&config);
+    } else if (kind == TEST_ACTIVATION_TOKEN) {
+        client = iot_client_init_on_boarding_with_token(&config, "AYWITHSCHEMA0000");
+    } else {
+        client = iot_client_init_on_boarding(&config);
+    }
+    int result = -1;
+    if (!client || (client->mqtt != NULL) != expect_connected ||
+        mqtt_attempts != initial_attempts || atop_attempts != 1 ||
+        strcmp(client->devid, "ci_device_test_001") != 0 ||
+        strcmp(client->secret_key, "1234567890abcdef") != 0 ||
+        strcmp(client->local_key, "1234567890abcdef") != 0 ||
+        strcmp(client->time_zone_id, time_zone_id ? time_zone_id : "") != 0 ||
+        strcmp(client->schema_id, "mock_schema_id") != 0) {
+        printf("  unexpected Activation artefact or device MQTT state\n");
+        goto done;
+    }
+    if (kind == TEST_ACTIVATION_OPENSDK && (client->region != config.region || client->env != config.env)) {
+        printf("  expected the configured OpenSDK region and environment\n");
+        goto done;
+    }
+    if (kind != TEST_ACTIVATION_QR_CODE) {
+        iot_dp_value_t value;
+        if (!client->schema || iot_dp_get(client, 1, &value) != OPRT_OK ||
+            value.type != IOT_DP_TYPE_BOOL || value.value.boolean) {
+            printf("  expected usable schema and its default DP value\n");
+            goto done;
+        }
+    }
+    if (!expect_connected &&
+        (iot_client_connect(client) != OPRT_OK || !client->mqtt ||
+         mqtt_attempts != initial_attempts + 1 || atop_attempts != 1)) {
+        printf("  expected MQTT reconnect with the same credentials and no new Activation\n");
+        goto done;
+    }
+    result = 0;
+
+done:
+    iot_client_deinit(client);
+    track_public_activation = false;
+    return result;
+}
+
+static int test_public_token_activation_connects(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, true, NULL);
+}
+
+static int test_public_qrcode_activation_connects(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_QR_CODE, true, "Asia/Shanghai");
+}
+
+static int test_public_token_activation_defers_device_mqtt(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, false, "Asia/Shanghai");
+}
+
+static int test_public_opensdk_activation_defers_device_mqtt(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, false, NULL);
+}
+
+static int test_public_opensdk_activation_keeps_credentials(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, true, "Asia/Shanghai");
 }
 
 /* ---------- Test: timeout when no activation message ---------- */
@@ -368,14 +496,17 @@ int main(void)
     printf("========== OnBoarding Test Suite ==========\n");
 
     const pal_t *pal = get_default_pal();
-    iot_init(pal);
+    base_pal = pal;
+    public_activation_pal = *pal;
+    public_activation_pal.tcp_connect = public_activation_connect;
+    iot_init(&public_activation_pal);
 
     g_cacert = load_file(pal, TEST_CONFIG_DIR "/root_cert.pem");
     if (!g_cacert) {
         fprintf(stderr, "Warning: CA cert not loaded, TLS tests may skip verification\n");
     }
 
-    if (start_dns_mock() != 0 || start_mqtt_mock() != 0 || start_atop_mock() != 0) {
+    if (start_dns_mock() != 0 || start_mqtt_mock() != 0 || start_atop_mock(true) != 0) {
         fprintf(stderr, "Failed to start mock servers\n");
         stop_mock(&dns_mock_pid, "DNS mock");
         stop_mock(&mqtt_mock_pid, "MQTT mock");
@@ -402,6 +533,18 @@ int main(void)
     RUN_TEST(test_on_boarding_with_token_flow);
     RUN_TEST(test_on_boarding_qrcode_flow);
 
+    stop_mock(&atop_mock_pid, "ATOP mock");
+    bool public_mock_ready = start_atop_mock(false) == 0 && wait_for_port(MOCK_ATOP_PORT, 5000) == 0;
+    if (public_mock_ready) {
+        RUN_TEST(test_public_token_activation_connects);
+        RUN_TEST(test_public_qrcode_activation_connects);
+        RUN_TEST(test_public_token_activation_defers_device_mqtt);
+        RUN_TEST(test_public_opensdk_activation_defers_device_mqtt);
+        RUN_TEST(test_public_opensdk_activation_keeps_credentials);
+    } else {
+        fprintf(stderr, "Plain ATOP mock did not become ready for public Activation tests\n");
+    }
+
     stop_mock(&dns_mock_pid, "DNS mock");
     stop_mock(&mqtt_mock_pid, "MQTT mock");
     stop_mock(&atop_mock_pid, "ATOP mock");
@@ -410,5 +553,5 @@ int main(void)
 
     printf("\n========== Results: %d/%d passed ==========\n",
            tests_passed, tests_run);
-    return (tests_passed == tests_run) ? 0 : 1;
+    return (public_mock_ready && tests_passed == tests_run) ? 0 : 1;
 }

@@ -79,6 +79,16 @@ First-time provisioning that authenticates the device and returns its credential
 (devid / secret_key / local_key) together with its schema and schema id.
 _Avoid_: pairing, registration, binding (those are app/cloud-side terms).
 
+**OpenSDK Activation**:
+Cloud Activation using the factory uuid and authkey without a provisioning token.
+The application supplies the region. ATOP carries the fixed `open_sdk` token and
+the `opensdk` option. The returned client retains its credentials if the first
+device MQTT connection fails. The application can persist them and retry.
+
+**Activation artefact**:
+The device ID, secret key, and local key with the corresponding schema and schema ID
+when available. The application associates any persisted DP snapshot with that schema.
+
 **Device binding status**:
 The cloud's current verdict for an activated device: `enable` (still bound),
 `reset` (binding removed), or `reset_factory` (factory reset requested). Queried

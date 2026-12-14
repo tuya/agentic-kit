@@ -127,12 +127,9 @@ def md5_sign(params, key):
     
     Format: key1=value1||key2=value2||...||key
     """
-    # Sort parameters by key for consistent signing
-    sorted_params = sorted(params.items())
-    
-    # Build signature string
+    # Sign the parameters in their wire order.
     sign_str = ''
-    for k, v in sorted_params:
+    for k, v in params.items():
         sign_str += f'{k}={v}||'
     sign_str += key
     
@@ -229,7 +226,7 @@ def record_request(api):
         print(f"⚠️  record_request failed: {e}", file=sys.stderr)
 
 
-def handle_activate_request(request_data, config):
+def handle_activate_request(request_data, config, url_params):
     """Handle device activation request"""
     try:
         request_json = json.loads(request_data)
@@ -240,6 +237,30 @@ def handle_activate_request(request_data, config):
         product_key = request_json.get('productKey', '')
         pv = request_json.get('pv', '')
         bv = request_json.get('bv', '')
+        options = json.loads(request_json.get('options', '{}'))
+        expect_time_zone = product_key in ('ci_opensdk_tz', 'ci_provisioning_tz')
+        expect_opensdk = product_key in ('ci_opensdk_product_key', 'ci_opensdk_tz')
+        expected_keys = ['a', 'et', 't', 'uuid', 'v', 'sign']
+        valid_query = (list(url_params) == expected_keys
+                       and verify_signature(url_params.copy(), config['authkey']))
+        if expect_time_zone:
+            valid_time_zone = options.get('timeZoneId') == 'Asia/Shanghai'
+        else:
+            valid_time_zone = 'timeZoneId' not in options
+        if expect_opensdk:
+            valid_options = (token == 'open_sdk' and options.get('opensdk') is True
+                             and options.get('otaChannel') == 0
+                             and options.get('sdkFullVer')
+                             and options.get('isFK') is True
+                             and request_json.get('productKeyStr') == 'ci_firmware_key')
+        else:
+            valid_options = 'opensdk' not in options
+        if url_params.get('v') != '2.0' or not valid_query or not valid_options or not valid_time_zone:
+            return json.dumps({
+                'success': False,
+                'errorCode': 'INVALID_ACTIVATION_REQUEST',
+                'errorMsg': 'Unexpected ATOP Activation query or options',
+            })
         
         # Generate mock response
         # In real scenario, this would validate credentials and generate device ID
@@ -271,7 +292,11 @@ def handle_activate_request(request_data, config):
                 "cadVer": "1.0.3"
             }
         }
-        
+        if 'WITHSCHEMA' in token or expect_opensdk:
+            response['result']['schema'] = json.dumps([
+                {'id': 1, 'type': 'obj', 'mode': 'rw', 'property': {'type': 'bool'}},
+            ])
+
         return json.dumps(response, separators=(',', ':'))
     except Exception as e:
         print(f"❌ Error handling activate request: {e}", file=sys.stderr)
@@ -386,7 +411,6 @@ def handle_device_info_sync(request_data, url_params):
             not isinstance(body.get('t'), int)):
         return json.dumps({"success": False, "t": int(time.time()),
                            "errorCode": "ILLEGAL_PARAM", "errorMsg": "invalid sync request"})
-
     status = 'enable'
     status_file = os.getenv('ATOP_MOCK_SYNC_STATUS_FILE')
     if status_file:
@@ -716,10 +740,12 @@ class ATOPMockHandler(BaseHTTPRequestHandler):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length).decode('utf-8')
 
-            # The clock regression endpoint validates the actual wire signature,
-            # including t, independently of the C SDK. Reject before decrypting
-            # so malformed signatures cannot pass as decryption errors.
-            if api == 'tuya.test.echo.timestamp' and not verify_signature(
+            if 'timeZoneId' in url_params:
+                self.send_error(400, "Unexpected timeZoneId query parameter")
+                return
+
+            # Verify the signature on the clock and version report test requests.
+            if (api == 'tuya.test.echo.timestamp' or devid == 'ci_report_tz') and not verify_signature(
                     url_params.copy(), key.decode('utf-8')):
                 self.send_error(403, "Invalid ATOP signature")
                 return
@@ -741,7 +767,7 @@ class ATOPMockHandler(BaseHTTPRequestHandler):
             
             # Handle different APIs
             if api == 'thing.device.opensdk.active':
-                response_json = handle_activate_request(decrypted_data, self.config)
+                response_json = handle_activate_request(decrypted_data, self.config, url_params)
             elif api == 'thing.ai.agent.token.get':
                 response_json = handle_ai_token_request(decrypted_data, self.config)
             elif api == 'tuya.device.qrcode.info.get':
@@ -762,11 +788,11 @@ class ATOPMockHandler(BaseHTTPRequestHandler):
                 response_json = handle_upgrade_status_update(decrypted_data, self.config)
             elif api == 'tuya.test.echo.timestamp':
                 # Reached only after MD5 signature validation above.
+                result = {"timestamp": url_params.get('t', ''), "signature_verified": True}
                 response_json = json.dumps({
                     "success": True,
                     "t": int(time.time()),
-                    "result": {"timestamp": url_params.get('t', ''),
-                               "signature_verified": True}
+                    "result": result
                 }, separators=(',', ':'))
             elif api == 'tuya.test.huge.result':
                 # Test-only: a response deliberately larger than the default

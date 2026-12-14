@@ -19,6 +19,14 @@
 #define CD_VER        "1.0.0"
 #define ATTRIBUTE_OTA (11)
 
+static bool atop_time_zone_id_is_valid(const char *time_zone_id)
+{
+    if (time_zone_id == NULL) {
+        return true;
+    }
+    size_t len = strspn(time_zone_id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_+.-");
+    return len <= IOT_TIME_ZONE_ID_MAX_LEN && time_zone_id[len] == '\0';
+}
 
 /**
  * @brief Sends an activate request to the ATOP service.
@@ -38,12 +46,17 @@ int atop_activate_request(const pal_t *pal, const activite_request_t *request, a
         return OPRT_INVALID_PARAMETER;
     }
 
+    const char *token = request->opensdk ? "open_sdk" : request->token;
+    if (!token || !token[0]) {
+        IOT_LOGE("atop_activate_request: invalid parameter 'token'");
+        return OPRT_INVALID_PARAMETER;
+    }
+
     #define CHECK_STR_PARAM(field) \
         if (request->field == NULL || request->field[0] == '\0') { \
             IOT_LOGE("atop_activate_request: invalid parameter '%s'", #field); \
             return OPRT_INVALID_PARAMETER; \
         }
-    CHECK_STR_PARAM(token);
     CHECK_STR_PARAM(sw_ver);
     CHECK_STR_PARAM(product_key);
     CHECK_STR_PARAM(pv);
@@ -52,11 +65,22 @@ int atop_activate_request(const pal_t *pal, const activite_request_t *request, a
     CHECK_STR_PARAM(uuid);
     #undef CHECK_STR_PARAM
 
+    const char *time_zone_id = request->time_zone_id;
+    if (!atop_time_zone_id_is_valid(time_zone_id)) {
+        IOT_LOGE("atop_activate_request: invalid time zone ID");
+        return OPRT_INVALID_PARAMETER;
+    }
+
     int rt = OPRT_OK;
 
     /* post data */
     #define ACTIVATE_POST_BUFFER_LEN (255)
-    size_t prealloc_size = ACTIVATE_POST_BUFFER_LEN;
+    const char *opensdk_option = request->opensdk ? ",\\\"opensdk\\\":true" : "";
+    char time_zone_option[sizeof(",\\\"timeZoneId\\\":\\\"\\\"") + IOT_TIME_ZONE_ID_MAX_LEN] = "";
+    if (time_zone_id && time_zone_id[0]) {
+        snprintf(time_zone_option, sizeof(time_zone_option), ",\\\"timeZoneId\\\":\\\"%s\\\"", time_zone_id);
+    }
+    size_t prealloc_size = ACTIVATE_POST_BUFFER_LEN + strlen(opensdk_option) + strlen(time_zone_option);
 
     if (request->devid) {
         prealloc_size += strlen(request->devid) + 10;
@@ -96,7 +120,7 @@ int atop_activate_request(const pal_t *pal, const activite_request_t *request, a
     int write_len = snprintf(buffer + offset, remain,
                              "{\"token\":\"%s\",\"softVer\":\"%s\",\"productKey\":\"%s\",\"protocolVer\":\"%s\","
                              "\"baselineVer\":\"%s\"",
-                             request->token, request->sw_ver, request->product_key, request->pv, request->bv);
+                             token, request->sw_ver, request->product_key, request->pv, request->bv);
     if (write_len < 0 || (size_t)write_len >= remain) {
         pal->free(buffer);
         return OPRT_COMMUNICATION_ERROR;
@@ -131,7 +155,7 @@ int atop_activate_request(const pal_t *pal, const activite_request_t *request, a
     offset += (size_t)write_len;
     remain = prealloc_size - offset;
 
-    write_len = snprintf(buffer + offset, remain, "}\"");
+    write_len = snprintf(buffer + offset, remain, "%s%s}\"", opensdk_option, time_zone_option);
     if (write_len < 0 || (size_t)write_len >= remain) {
         pal->free(buffer);
         return OPRT_COMMUNICATION_ERROR;

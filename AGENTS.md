@@ -218,11 +218,10 @@ ordinary changes.
 
 ### iot-client — credentials, config, transport
 
-- **A new `iot_client_config_t` field must be written in three places.** Both on-boarding entry
-  points build a fresh `iot_client_config_t client_config = {0}` and hand-copy ~14 fields before
-  delegating to `iot_client_init()`. A field wired only in `iot_client_init()` reads 0/NULL/false
-  on every device that *activates*, while the restart path (init with persisted credentials —
-  what every test and manual re-run takes) works perfectly.
+- **Forward on-boarding configuration through `iot_client_on_board()`.** All three Activation
+  entry points build their `iot_client_config_t` there. A field only read by client
+  initialization stays 0/NULL/false on Activation even when it works when restarting with
+  persisted credentials.
 - **`secret_key` authenticates, `local_key` decrypts.** MQTT's password is an MD5 of
   `secret_key`; every payload is AES-GCM'd with the first 16 bytes of `local_key`. A wrong or
   truncated `local_key` leaves a fully connected, completely deaf client: CONNECT, SUBACK and
