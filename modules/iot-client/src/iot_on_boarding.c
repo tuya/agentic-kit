@@ -283,9 +283,7 @@ static int activate_device(const pal_t *pal, on_boarding_config_t *on_boarding, 
     request.cert_bundle_attach = on_boarding->cert_bundle_attach;
 
     IOT_LOGI("Sending activation request with:");
-    IOT_LOGI("  - Token: [%zu chars, prefix=%.4s...]",
-             request.token ? strlen(request.token) : 0,
-             (request.token && strlen(request.token) >= 4) ? request.token : "----");
+    IOT_LOGI("  - Activation mode: %s", request.opensdk ? "OpenSDK without token" : "with token");
     IOT_LOGI("  - Software Version: %s", request.sw_ver);
     IOT_LOGI("  - Product Key: %s", request.product_key);
     IOT_LOGI("  - Protocol Version: %s", request.pv);

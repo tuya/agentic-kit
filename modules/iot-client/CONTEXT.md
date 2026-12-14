@@ -89,6 +89,12 @@ device MQTT connection fails. The application can persist them and retry.
 The device ID, secret key, and local key with the corresponding schema and schema ID
 when available. The application associates any persisted DP snapshot with that schema.
 
+**OpenSDK Cloud Activation**:
+The developer's cloud project activates a factory-authorized device through
+OpenAPI and provisions the returned credentials and schema onto the device.
+In the two-stage flow, the project issues a device Activation token and the
+device completes Activation through ATOP.
+
 **Device binding status**:
 The cloud's current verdict for an activated device: `enable` (still bound),
 `reset` (binding removed), or `reset_factory` (factory reset requested). Queried

@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Historical bare `(#N)` references identify [GitHub PRs](https://github.com/tuya/agentic-kit/pulls).
 New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-18
 
 ### Added
 
@@ -22,6 +22,10 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
     - The cloud sends the rule incrementally, so `timezone_present` can be false on success — keep the last stored rule rather than treating it as an error, and there is nothing to acknowledge.
     - Acknowledge only after persisting: the module keeps no state and the PAL has no storage, so persistence belongs to the application. A failed ack is not fatal; the cloud offers the rule again until its pending window closes.
     - `TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS` (4) sizes the DST-window array at build time; extra windows are clamped to the nearest with a warning.
+- Examples — `cloud_activation_demo` initializes devices from OpenSDK Cloud Activation results and supports two-stage Activation with a cloud-issued token (GitLab MR pending).
+  - Use `tuya_openapi.py cloud-activate --output` to save credentials to a new private JSON file.
+  - The `cloud-activate` and `activation-token` commands prompt for missing credentials in an interactive terminal.
+  - The device demo prompts for the factory Auth Key after receiving a token. OpenSDK errors include the cloud message and request ID when available.
 - iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
 - Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
   - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.
@@ -60,6 +64,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Fixed
 
+- iot-client — omit device Activation tokens from on-boarding and ATOP request logs (GitLab MR pending).
 - iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).
 - iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
   - The stall window is `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 s default); an `ack_timeout_ms` longer than it is cut short with `IOT_PUBLISH_ACK_DISCONNECTED`.
