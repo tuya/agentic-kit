@@ -7,7 +7,8 @@
  * Sits on top of the existing transport layer: uplink reuses iot_client_publish()
  * (P2.3 encryption -> smart/device/out/{devid}); downlink is intercepted on the
  * existing iot_client_process() receive path. Authenticated LAN/BLE DP sets can
- * enter through iot_client_apply_local_dps(). No new threads/timers.
+ * enter through iot_client_apply_local_dp_values().
+ * No new threads/timers.
  *
  * Persistence is NOT performed by the SDK. The SDK only provides the mechanism:
  *   - export current DP state via iot_dp_dump_json() (pull) or the save callback (push);
@@ -80,12 +81,18 @@ typedef struct {
     } value;
 } iot_dp_value_t;
 
+/** An entry in an authenticated local DP set. */
+typedef struct iot_dp_write {
+    uint8_t dp_id;
+    iot_dp_value_t value;
+} iot_dp_write_t;
+
 /**
  * @brief Application DP-set callback for cloud and authenticated local requests.
  *
- * Fired once per supplied DP after a downlink DP-set or successful
- * iot_client_apply_local_dps(), after the internal lock is released. @p value
- * (and any string/raw it points to) is valid only for the duration of the call.
+ * Fired once per supplied DP after a downlink DP-set or successful local DP
+ * set, after the internal lock is released. @p value (and any string/raw it
+ * points to) is valid only for the duration of the call.
  */
 typedef void (*iot_dp_callback_t)(uint8_t dp_id, const iot_dp_value_t *value, void *user_data);
 
@@ -103,8 +110,8 @@ typedef void (*iot_schema_update_callback_t)(const char *schema_id, const char *
  * @brief DP-state-changed (persistence) callback.
  *
  * Fired (batched once per change event, after the internal lock is released)
- * whenever a DP is written — via a downlink DP-set, iot_dp_set(),
- * iot_client_apply_local_dps(), or iot_dp_report(). It fires even when the value
+ * whenever a DP is written — via a downlink DP-set, a local DP set,
+ * iot_dp_set(), or iot_dp_report(). It fires even when the value
  * written equals the current one (there is no value-equality check), so treat
  * it as "a DP was written" rather
  * than strictly "the value differs". @p dp_state_json is the current snapshot
@@ -163,8 +170,8 @@ IOT_API int iot_dp_set(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t
  *
  * RISK — the returned STRING/RAW pointer aliases the live DP cache and has no
  * independent lifetime. The backing buffer is freed by the NEXT write to the same
- * dp_id (iot_dp_set / iot_dp_report / iot_client_apply_local_dps / a downlink
- * DP-set), after which any retained pointer dangles (use-after-free if dereferenced):
+ * dp_id (iot_dp_set, iot_dp_report, a local DP set, or a downlink DP-set).
+ * A retained pointer then dangles (use-after-free if dereferenced):
  *   - Single-threaded: safe only if you consume or copy the value BEFORE the next
  *     write to that dp_id; never stash the pointer across such a call.
  *   - Multi-threaded: a concurrent write to the same dp_id on another thread can
@@ -181,7 +188,7 @@ IOT_API int iot_dp_get(iot_client_t *client, uint8_t dp_id, iot_dp_value_t *out)
  *
  * This also works before the DP has a cached value. A local transport adapter
  * can use it to check the original wire tag and reject writes to read-only DPs
- * before converting a batch to JSON. Serialize this check with schema updates
+ * before applying a local batch. Serialize this check with schema upgrades
  * and the subsequent apply on the application owner context.
  *
  * @return OPRT_OK, OPRT_INVALID_PARAMETER, or OPRT_DP_INVALID_ID.

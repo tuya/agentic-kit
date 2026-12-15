@@ -27,12 +27,13 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 - tuya-ble — BLE-only binding through extended Pairing, authenticated local DP control, Hey Tuya voice and audio, Classic Bluetooth device info, and bidirectional data passthrough (GitLab MR !8, GitHub PR #49).
   - DP reports support panel-only delivery. Register `bt_info` for device info and `unbound` for App unbind and reset.
   - Enable `TUYA_BLE_DEV_CAP_TRANSPORT_DP` only when the port implements transparent DP routing.
-- iot-client — `iot_client_apply_local_dps()` applies authenticated local DP batches atomically and invokes persistence callbacks (GitLab MR !8, GitHub PR #49).
+- iot-client — `iot_client_apply_local_dp_values()` applies authenticated local DP batches atomically and invokes persistence callbacks (GitLab MR !8, GitHub PR #49).
   - Report DP changes to the cloud explicitly when needed.
 - iot-client — `iot_client_init_local()` installs Activation and DP state offline, and `iot_dp_get_schema_info()` exposes DP type and read-only metadata (GitLab MR !8, GitHub PR #49).
 - tuya-ble — `prepare_unbind` supports durable App Unbind and Device reset before the success ACK (GitLab MR !8, GitHub PR #49).
 - Examples — `ble_only_activate` demonstrates BLE-only activation and DP control for `judaytxe` on ESP-IDF and POSIX (GitLab MR !8, GitHub PR #49).
-- Examples — share BLE-only DP queries and panel reporting across ESP-IDF and POSIX, with batched replies and retries scoped to the current BLE session (GitLab MR !8, GitHub PR #49).
+  - Shares schema-backed DP validation, batched panel reports, and session-scoped retries across ESP-IDF and POSIX.
+  - Persists Activation and DP state in NVS on ESP-IDF and retries failed snapshot saves and Unbind cleanup while disconnected.
 - Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
 - biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
 - iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).
@@ -43,7 +44,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 ### Changed
 
 - **BREAKING** common — the default log sink requires POSIX `localtime_r()`, `flockfile()`, and `funlockfile()` (GitLab MR !8, GitHub PR #49).
-- Examples — `ble_only_activate` uses the shared schema and DP registry, with NVS state restore on ESP-IDF (GitLab MR !8, GitHub PR #49).
+  - Ports using the native Win32 runtime must remap `AGENTIC_KIT_LOG` instead of relying on the default sink.
 - tuya-ble — single-mode Pairing requires a nonempty firmware schema, and unbound advertising supports product identifiers from 8 to 16 bytes (GitLab MR !8, GitHub PR #49).
   - Rebuild consumers for the updated BLE config and state layouts.
 - **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
@@ -60,7 +61,6 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 - iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
 - iot-client — retain credentials and schema after successful Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
-- Examples — retry BLE-only DP snapshot saves and Unbind cleanup while disconnected on ESP-IDF (GitLab MR !8, GitHub PR #49).
 - iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).
 - iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
   - The stall window is `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 s default); an `ack_timeout_ms` longer than it is cut short with `IOT_PUBLISH_ACK_DISCONNECTED`.

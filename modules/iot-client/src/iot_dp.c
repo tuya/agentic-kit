@@ -399,10 +399,9 @@ static int dp_store(const pal_t *pal, iot_dp_entry_t *e, const iot_dp_value_t *v
 
 /* Apply a typed value (lock held). Schema "mode" is not enforced: the device may
  * set/report any DP, and downlink may set any DP. */
-static int dp_apply_value(struct iot_dp_context *ctx, const pal_t *pal, uint8_t id,
+static int dp_apply_value(const pal_t *pal, iot_dp_entry_t *e,
                           const iot_dp_value_t *v, bool mark_dirty)
 {
-    iot_dp_entry_t *e = dp_find(ctx, id);
     if (!e) return OPRT_DP_INVALID_ID;
     int rt = dp_validate(e, v);
     if (rt != OPRT_OK) return rt;
@@ -420,67 +419,64 @@ static int dp_enum_index_for_label(const iot_dp_entry_t *entry, const char *labe
     return -1;
 }
 
-/* Coerce a cJSON value into the entry type and apply it (lock held). When
- * check_only is true, the value is coerced and validated against the schema but
- * NOT stored (no cache mutation, no dirty) — used to vet a persisted dp_state. */
-static int dp_apply_json(struct iot_dp_context *ctx, const pal_t *pal, uint8_t id,
-                         const cJSON *jv, bool mark_dirty, bool check_only)
+/* Decode against the current schema (lock held). STRING borrows from jv.
+ * On success the caller frees any decoded RAW buffer with the PAL. */
+static int dp_decode_json_value(const pal_t *pal, const iot_dp_entry_t *e,
+                                const cJSON *jv, iot_dp_value_t *v)
 {
-    iot_dp_entry_t *e = dp_find(ctx, id);
-    if (!e) return OPRT_DP_INVALID_ID;
-
-    iot_dp_value_t v;
-    memset(&v, 0, sizeof(v));
-    v.type = e->type;
-    uint8_t *raw_tmp = NULL;
-    int rt = OPRT_OK;
-
+    v->type = e->type;
     switch (e->type) {
     case IOT_DP_TYPE_BOOL:
         if (!cJSON_IsBool(jv)) return OPRT_DP_TYPE_MISMATCH;
-        v.value.boolean = cJSON_IsTrue(jv);
+        v->value.boolean = cJSON_IsTrue(jv);
         break;
     case IOT_DP_TYPE_VALUE: {
         if (!cJSON_IsNumber(jv)) return OPRT_DP_TYPE_MISMATCH;
-        /* Range-check the full-precision number before narrowing. cJSON's valueint
-         * saturates/truncates, so reading it directly would silently clamp an
-         * out-of-int32 (or fractional) input into the valid band instead of
-         * rejecting it. */
+        /* Check the original number before narrowing, since cJSON's valueint
+         * can clamp or truncate a value outside the schema's bounds. */
         double d = jv->valuedouble;
         if (d < (double)e->vmin || d > (double)e->vmax) return OPRT_DP_VALUE_OUT_OF_RANGE;
-        v.value.integer = (int32_t)d;
+        v->value.integer = (int32_t)d;
         break;
     }
     case IOT_DP_TYPE_STRING:
         if (!cJSON_IsString(jv)) return OPRT_DP_TYPE_MISMATCH;
-        v.value.string = jv->valuestring;
+        v->value.string = jv->valuestring;
         break;
     case IOT_DP_TYPE_ENUM:
         if (cJSON_IsString(jv)) {
             int found = dp_enum_index_for_label(e, jv->valuestring);
             if (found < 0) return OPRT_DP_VALUE_OUT_OF_RANGE;
-            v.value.enum_index = found;
+            v->value.enum_index = found;
         } else if (cJSON_IsNumber(jv)) {
-            v.value.enum_index = jv->valueint;
+            v->value.enum_index = jv->valueint;
         } else {
             return OPRT_DP_TYPE_MISMATCH;
         }
         break;
     case IOT_DP_TYPE_RAW: {
         if (!cJSON_IsString(jv)) return OPRT_DP_TYPE_MISMATCH;
-        size_t rlen = 0;
-        rt = dp_base64_decode(pal, jv->valuestring, &raw_tmp, &rlen);
+        uint8_t *raw;
+        int rt = dp_base64_decode(pal, jv->valuestring, &raw, &v->value.raw.len);
         if (rt != OPRT_OK) return rt;
-        v.value.raw.data = raw_tmp;
-        v.value.raw.len  = rlen;
+        v->value.raw.data = raw;
         break;
     }
     }
+    return OPRT_OK;
+}
 
-    rt = dp_validate(e, &v);
-    if (rt == OPRT_OK && !check_only) rt = dp_store(pal, e, &v);
-    if (rt == OPRT_OK && !check_only && mark_dirty) e->dirty = true;
-    if (raw_tmp) pal->free(raw_tmp);
+/* check_only validates a persisted value without storing it (lock held). */
+static int dp_apply_json(const pal_t *pal, iot_dp_entry_t *e, const cJSON *jv, bool check_only)
+{
+    if (!e) return OPRT_DP_INVALID_ID;
+
+    iot_dp_value_t v = {0};
+    int rt = dp_decode_json_value(pal, e, jv, &v);
+    if (rt != OPRT_OK) return rt;
+
+    rt = check_only ? dp_validate(e, &v) : dp_apply_value(pal, e, &v, /*dirty*/false);
+    if (v.type == IOT_DP_TYPE_RAW && v.value.raw.data) pal->free((void *)v.value.raw.data);
     return rt;
 }
 
@@ -670,7 +666,7 @@ int iot_dp_set(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *value)
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
-    int rt = dp_apply_value(ctx, pal, dp_id, value, /*dirty*/true);
+    int rt = dp_apply_value(pal, dp_find(ctx, dp_id), value, /*dirty*/true);
     pal->mutex_unlock(ctx->mutex);
 
     if (rt == OPRT_OK) dp_fire_save(client);
@@ -786,13 +782,14 @@ int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *val
 
     pal->mutex_lock(ctx->mutex);
     /* Keep the value dirty if building the report fails. */
-    int rt = dp_apply_value(ctx, pal, dp_id, value, /*dirty*/true);
+    iot_dp_entry_t *entry = dp_find(ctx, dp_id);
+    int rt = dp_apply_value(pal, entry, value, /*dirty*/true);
     char *json = NULL;
     size_t cnt = 0;
     if (rt == OPRT_OK) {
         json = dp_build_report_json(client, DP_SEL_ONE, dp_id, &cnt);
         if (!json) rt = OPRT_MALLOC_FAILED;
-        else dp_find(ctx, dp_id)->dirty = false;
+        else entry->dirty = false;
     }
     pal->mutex_unlock(ctx->mutex);
 
@@ -899,7 +896,7 @@ int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
         if (!kv->string) continue;
         int id = atoi(kv->string);
         if (id < 0 || id > 255) { rt = OPRT_DP_INVALID_ID; break; }
-        rt = dp_apply_json(ctx, pal, (uint8_t)id, kv, /*dirty*/false, /*check_only*/true);
+        rt = dp_apply_json(pal, dp_find(ctx, (uint8_t)id), kv, /*check_only*/true);
         if (rt != OPRT_OK) {
             IOT_LOGW("dp: validate dp %d failed (%d)", id, rt);
             break;
@@ -969,7 +966,7 @@ static int dp_restore_json(iot_client_t *client, const char *dp_state_json, bool
             if (parsed < 0 || parsed > UINT8_MAX) continue;
             id = (uint8_t)parsed;
         }
-        int rt = dp_apply_json(ctx, pal, id, kv, /*dirty*/false, /*check_only*/false);
+        int rt = dp_apply_json(pal, dp_find(ctx, id), kv, /*check_only*/false);
         if (rt != OPRT_OK) {
             IOT_LOGW("dp: restore dp %d skipped (%d)", id, rt);
             if (strict) {
@@ -1191,34 +1188,10 @@ static void dp_value_snapshot_free(const pal_t *pal, iot_dp_value_t *v)
         pal->free((void *)v->value.raw.data);
 }
 
-static int dp_local_collect_ids(const cJSON *root, uint8_t *ids, size_t *count)
+int iot_client_apply_local_dp_values(iot_client_t *client, const iot_dp_write_t *writes, size_t count)
 {
-    if (!cJSON_IsObject(root) || !root->child) return OPRT_INVALID_PARAMETER;
-
-    uint8_t seen[32] = {0};
-    *count = 0;
-    const cJSON *kv;
-    cJSON_ArrayForEach(kv, root) {
-        uint8_t id;
-        int rc = dp_parse_canonical_id(kv->string, &id);
-        if (rc != OPRT_OK) {
-            IOT_LOGW("dp: local batch rejected: expected canonical decimal DP id in 1..255 (%d)", rc);
-            return rc;
-        }
-        if (!dp_mark_id_seen(seen, id)) {
-            IOT_LOGW("dp: local batch rejected: duplicate DP id %d", id);
-            return OPRT_INVALID_PARAMETER;
-        }
-        if (cJSON_IsObject(kv) || cJSON_IsArray(kv)) return OPRT_INVALID_PARAMETER;
-        ids[(*count)++] = id;
-    }
-    return OPRT_OK;
-}
-
-int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_t len)
-{
-    if (!client || !dps_json || len == 0) {
-        IOT_LOGW("dp: local batch not committed: invalid arguments (bytes=%zu)", len);
+    if (!client || !writes || count == 0 || count > UINT8_MAX) {
+        IOT_LOGW("dp: local batch not committed: invalid arguments (count=%zu)", count);
         return OPRT_INVALID_PARAMETER;
     }
     struct iot_dp_context *ctx = client->dp;
@@ -1226,31 +1199,21 @@ int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_
         IOT_LOGW("dp: local batch not committed: DP context uninitialized");
         return OPRT_UNINITIALIZED;
     }
-    IOT_LOGD("dp: local batch received (bytes=%zu)", len);
-    if (memchr(dps_json, '\0', len)) {
-        IOT_LOGW("dp: local batch not committed: NUL in input slice (bytes=%zu)", len);
-        return OPRT_INVALID_PARAMETER;
+
+    uint8_t changed[UINT8_MAX];
+    uint8_t seen[32] = {0};
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t id = writes[i].dp_id;
+        if (id == 0) return OPRT_DP_INVALID_ID;
+        if (!dp_mark_id_seen(seen, id)) {
+            IOT_LOGW("dp: local batch rejected: duplicate DP id %u", (unsigned)id);
+            return OPRT_INVALID_PARAMETER;
+        }
+        changed[i] = id;
     }
-    const char *end;
-    cJSON *root = cJSON_ParseWithLengthOpts(dps_json, len, &end, false);
-    if (!root) {
-        IOT_LOGW("dp: local batch not committed: JSON parse failed (bytes=%zu)", len);
-        return OPRT_INVALID_PARAMETER;
-    }
-    /* cJSON accepts a prefix. Require the slice to contain one complete object,
-     * using the same whitespace rule as cJSON. */
-    const char *limit = dps_json + len;
-    while (end < limit && (unsigned char)*end <= ' ') ++end;
-    uint8_t changed[256];
-    size_t count;
-    int rt = end == limit ? dp_local_collect_ids(root, changed, &count) : OPRT_INVALID_PARAMETER;
-    if (rt != OPRT_OK) {
-        IOT_LOGW("dp: local batch not committed: invalid DP document (bytes=%zu, rc=%d)", len, rt);
-        cJSON_Delete(root);
-        return rt;
-    }
-    IOT_LOGD("dp: local batch document validated (bytes=%zu, count=%zu)", len, count);
+
     const pal_t *pal = client->pal;
+    int rt = OPRT_OK;
     size_t nchanged = 0;
     iot_dp_value_t *snap = NULL;
     char *save_json = NULL;
@@ -1276,9 +1239,8 @@ int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_
         goto done;
     }
     memcpy(staged.entries, ctx->entries, sizeof(*staged.entries) * ctx->entry_count);
-    cJSON *kv;
-    cJSON_ArrayForEach(kv, root) {
-        uint8_t id = changed[nchanged];
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t id = changed[i];
         iot_dp_entry_t *e = dp_find(&staged, id);
         if (!e) {
             IOT_LOGW("dp: local batch rejected: DP id %u absent from schema", (unsigned)id);
@@ -1289,23 +1251,12 @@ int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_
         e->raw_buf = NULL;
         e->raw_len = 0;
         ++nchanged;
-        /* Local integer DPs must not silently truncate cJSON doubles, including
-         * range-less ENUMs. Keep the established MQTT coercion unchanged. */
-        if (cJSON_IsNumber(kv) && (e->type == IOT_DP_TYPE_VALUE || e->type == IOT_DP_TYPE_ENUM)) {
-            double d = kv->valuedouble;
-            if (!(d >= INT32_MIN && d <= INT32_MAX) || d != (double)(int32_t)d) {
-                IOT_LOGW("dp: local batch rejected: DP id %u requires an int32 integer (type=%d)",
-                         (unsigned)id, e->type);
-                rt = OPRT_DP_VALUE_OUT_OF_RANGE;
-                goto done;
-            }
-        }
-        rt = dp_apply_json(&staged, pal, id, kv, true, false);
+        rt = dp_apply_value(pal, e, &writes[i].value, true);
         if (rt != OPRT_OK) {
             if (rt == OPRT_MALLOC_FAILED)
                 IOT_LOGE("dp: local batch DP allocation failed (id=%u, type=%d)", (unsigned)id, e->type);
             else if (rt == OPRT_DP_TYPE_MISMATCH)
-                IOT_LOGW("dp: local batch rejected: DP type or encoding mismatch (id=%u, type=%d)",
+                IOT_LOGW("dp: local batch rejected: DP type or value mismatch (id=%u, type=%d)",
                          (unsigned)id, e->type);
             else if (rt == OPRT_DP_VALUE_OUT_OF_RANGE)
                 IOT_LOGW("dp: local batch rejected: DP outside schema range or length (id=%u, type=%d)",
@@ -1366,7 +1317,6 @@ int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_
     }
 done:
     pal->mutex_unlock(ctx->mutex);
-    cJSON_Delete(root);
     if (staged.entries) {
         for (size_t i = 0; i < nchanged; ++i)
             dp_entry_free_buffers(pal, dp_find(&staged, changed[i]));
@@ -1432,7 +1382,7 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
                 if (!kv->string) continue;
                 int id = atoi(kv->string);
                 if (id < 0 || id > 255) continue;
-                int rt = dp_apply_json(ctx, pal, (uint8_t)id, kv, /*dirty*/false, /*check_only*/false);
+                int rt = dp_apply_json(pal, dp_find(ctx, (uint8_t)id), kv, /*check_only*/false);
                 if (rt == OPRT_OK) {
                     if (nchanged < sizeof(changed)) changed[nchanged++] = (uint8_t)id;
                 } else {

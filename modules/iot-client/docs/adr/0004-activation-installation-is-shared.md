@@ -10,7 +10,7 @@ network operations. It requires a usable schema, restores a matching DP snapshot
 and initializes values absent from the snapshot. Cloud Activation remains able to
 initialize in loose mode when the cloud provides no schema. A product with both
 BLE and MQTT control routes both inputs to the same IoT Client and serializes DP
-admission, state access, and schema updates on its application owner context.
+admission, state access, and schema upgrades on its application owner context.
 
 Cloud Activation installs the Activation artefact before trying the device MQTT
 connection. Token and QR code entry points return the activated client even when

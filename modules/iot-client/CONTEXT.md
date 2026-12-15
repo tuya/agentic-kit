@@ -75,14 +75,14 @@ Event correlation, and any TAI action.
 _Avoid_: DP set, TAI Event, injected callback.
 
 **Local DP control**:
-An application-authenticated LAN/BLE request applied through
-`iot_client_apply_local_dps()`. It shares the schema, DP state and application
+An application-authenticated BLE request applied as an array of
+`iot_dp_write_t` entries through `iot_client_apply_local_dp_values()`.
+It shares the schema, DP state and application
 DP callback with cloud downlink, but marks its writes dirty for a later cloud
 report. The complete batch and notification snapshots are prepared before
 commit; failures leave state unchanged. Persistence fires before DP callbacks,
 outside the lock. The application owns authentication and channel reporting.
-JSON decoding uses cJSON. The IoT Client validates a single flat DP object and
-requires canonical, unique DP IDs after decoding.
+Each DP ID must be unique within the batch.
 Transport adapters can read a registered DP's type and read-only metadata with
 `iot_dp_get_schema_info()` before normalizing their input.
 _Avoid_: cloud downlink (its writes remain clean), Report (an outbound action).

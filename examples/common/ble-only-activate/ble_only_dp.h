@@ -19,6 +19,9 @@ static inline int ble_only_apply_dps(iot_client_t *client, const uint8_t *tlv, s
     if (!client || len > TUYA_BLE_RX_BUF_SIZE || tuya_ble_dp_validate(tlv, len)) {
         return OPRT_INVALID_PARAMETER;
     }
+    uint8_t types[TUYA_BLE_RX_BUF_SIZE / 4];
+    size_t count = 0;
+    size_t string_bytes = 0;
     for (size_t pos = 0; pos < len;) {
         iot_dp_type_t schema_type;
         bool read_only;
@@ -26,20 +29,61 @@ static inline int ble_only_apply_dps(iot_client_t *client, const uint8_t *tlv, s
         if (rc != OPRT_OK) return rc;
         if (read_only) return OPRT_NOT_SUPPORTED;
         if (tlv[pos + 1] != BLE_DP_WIRE_TYPE[schema_type]) return OPRT_DP_TYPE_MISMATCH;
-        pos += 4 + ((size_t)tlv[pos + 2] << 8) + tlv[pos + 3];
+        size_t value_len = ((size_t)tlv[pos + 2] << 8) | tlv[pos + 3];
+        types[count++] = (uint8_t)schema_type;
+        if (schema_type == IOT_DP_TYPE_STRING) string_bytes += value_len + 1;
+        pos += 4 + value_len;
     }
 
-    /* A four-byte TLV can require up to seven key characters and each
-     * string byte can require six JSON characters. Include braces and NUL. */
-    size_t cap = 6 * len + 3;
-    char *json = client->pal->malloc(cap);
-    if (!json) return OPRT_MALLOC_FAILED;
-    size_t written;
-    int rc = OPRT_INVALID_PARAMETER;
-    if (tuya_ble_dp_to_json(tlv, len, json, cap, &written) == 0) {
-        rc = iot_client_apply_local_dps(client, json, written);
+    const pal_t *pal = client->pal;
+    iot_dp_write_t *writes = pal->malloc(count * sizeof(*writes) + string_bytes);
+    if (!writes) return OPRT_MALLOC_FAILED;
+    /* Strings need a terminator. RAW values can borrow the TLV until commit. */
+    char *string = (char *)(writes + count);
+    int rc = OPRT_OK;
+    for (size_t i = 0, pos = 0; i < count; ++i) {
+        size_t value_len = ((size_t)tlv[pos + 2] << 8) | tlv[pos + 3];
+        const uint8_t *data = tlv + pos + 4;
+        writes[i].dp_id = tlv[pos];
+        iot_dp_value_t *value = &writes[i].value;
+        value->type = (iot_dp_type_t)types[i];
+        switch (value->type) {
+        case IOT_DP_TYPE_BOOL:
+            value->value.boolean = data[0] != 0;
+            break;
+        case IOT_DP_TYPE_VALUE:
+        case IOT_DP_TYPE_ENUM: {
+            uint32_t scalar = 0;
+            for (size_t byte = 0; byte < value_len; ++byte) scalar = (scalar << 8) | data[byte];
+            if (value->type == IOT_DP_TYPE_VALUE) {
+                int64_t signed_value = scalar;
+                if (scalar > INT32_MAX) signed_value -= INT64_C(0x100000000);
+                value->value.integer = (int32_t)signed_value;
+            } else {
+                if (scalar > INT32_MAX) {
+                    rc = OPRT_DP_VALUE_OUT_OF_RANGE;
+                    goto done;
+                }
+                value->value.enum_index = (int32_t)scalar;
+            }
+            break;
+        }
+        case IOT_DP_TYPE_STRING:
+            memcpy(string, data, value_len);
+            string[value_len] = '\0';
+            value->value.string = string;
+            string += value_len + 1;
+            break;
+        case IOT_DP_TYPE_RAW:
+            value->value.raw.data = data;
+            value->value.raw.len = value_len;
+            break;
+        }
+        pos += 4 + value_len;
     }
-    client->pal->free(json);
+    rc = iot_client_apply_local_dp_values(client, writes, count);
+done:
+    pal->free(writes);
     return rc;
 }
 

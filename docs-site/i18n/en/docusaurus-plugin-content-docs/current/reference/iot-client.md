@@ -234,6 +234,47 @@ Initializes the IoT Client with existing device credentials (devid, secret_key, 
 
 ---
 
+### `iot_client_init_local` {#iot_client_init_local}
+
+```c
+iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+```
+
+Installs Activation credentials (`devid`, `secret_key`, `local_key`), the product schema, and an optional saved DP snapshot for a local-only device without performing any IoT DNS, ATOP, or MQTT operations. All three credentials must be nonempty and `schema` must be usable (loose mode is rejected). When `dp_state` is supplied, it is validated against the schema before restoration; remaining DPs are seeded with schema defaults. Release the returned client with [`iot_client_deinit()`](#iot_client_deinit).
+
+**Return value:** A local `iot_client_t *` on success; `NULL` on invalid credentials, unusable schema, invalid snapshot, or allocation failure.
+
+---
+
+### `iot_client_apply_local_dp_values` {#iot_client_apply_local_dp_values}
+
+```c
+int iot_client_apply_local_dp_values(iot_client_t *client,
+                                     const struct iot_dp_write *writes,
+                                     size_t count);
+```
+
+Atomically applies an authenticated batch of typed DP writes from a local control transport (such as BLE). Include `iot_dp.h` for `iot_dp_write_t`; supply `1..255` writes with unique DP IDs in `1..255`.
+
+The full batch is validated against the schema and its storage and notification snapshots are staged before commit. On success, each supplied DP is marked dirty, the persistence save callback fires once, and the DP callback fires once per supplied DP in request order (RAW DPs are omitted from the persistence snapshot). On any validation or allocation failure, existing DP state and dirty flags remain untouched and no callback fires. Access-mode enforcement and cloud reporting remain the application's responsibility.
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for NULL arguments, an empty or oversized batch, or duplicate IDs; `OPRT_UNINITIALIZED` when the DP context is unavailable; `OPRT_DP_INVALID_ID` for an unknown/zero ID or loose mode; `OPRT_DP_TYPE_MISMATCH` or `OPRT_DP_VALUE_OUT_OF_RANGE` for schema violations; `OPRT_MALLOC_FAILED` on allocation failure.
+
+---
+
+### `iot_dp_get_schema_info` {#iot_dp_get_schema_info}
+
+```c
+int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
+                           iot_dp_type_t *type, bool *read_only);
+```
+
+Reads a registered DP's schema type and whether its access mode is `"ro"`, even before the DP has a cached value. A local control adapter can use it to check wire types and reject writes to read-only DPs before applying a batch; serialize this check with schema upgrades and the subsequent write on the application owner context. Declared in `modules/iot-client/include/iot_dp.h`.
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for invalid arguments; `OPRT_DP_INVALID_ID` for an unregistered ID or loose mode.
+
+---
+
 ### `iot_client_init_on_boarding` {#iot_client_init_on_boarding}
 
 ```c
@@ -386,9 +427,11 @@ Connects to the MQTT broker and subscribes to the device's inbound topic. Return
 
 **It does not retry automatically or refresh the CA certificate automatically**: a TLS handshake failure returns `OPRT_TLS_HANDSHAKE_FAILED` immediately. Certificate recovery is the application's responsibility. After receiving this error, first use `iot_get_ca_certificate()` to retrieve the certificate again and reassign `client->cacert`, then reconnect. Otherwise, after a broker certificate rotation, the reconnection loop retries the same handshake that is guaranteed to fail forever. See `examples/posix/dp-management/` for an example.
 
-**Parameter:** `client` - IoT Client instance (with `mqtt_url` and `devid` already set)
+If `client` has a `devid` but no resolved `mqtt_url` yet (for example after a transient IoT DNS failure during Activation or on a client created by `iot_client_init_local()`), this call resolves endpoints through IoT DNS before connecting to MQTT.
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if client / URL / devid is missing; otherwise an error code.
+**Parameter:** `client` - IoT Client instance (with `devid` set)
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if client or devid is missing; otherwise a DNS or MQTT error code.
 
 ---
 

@@ -177,7 +177,7 @@ Key settings currently present in `sdkconfig.defaults`:
 
 ## BLE core porting conventions {#ble-核心移植约定}
 
-Configuration strings must remain valid for the lifetime of the core state and be NUL-terminated: `product_key` is 16 bytes, `auth_key` is 32 bytes, and `uuid` is 16 bytes or 20 alphanumeric characters. After upgrading, recompile callers, because the layout of the public state struct has changed.
+Configuration strings must remain valid for the lifetime of the core state and be NUL-terminated: `product_key` is 8 to 16 bytes (advertised at its actual length in the unbound form and as a 16-byte encrypted block when bound), `auth_key` is 32 bytes, and `uuid` is 16 bytes or 20 alphanumeric characters. After upgrading, recompile callers, because the layout of the public state struct has changed.
 
 Call `tuya_ble_prov_on_data()`, `tuya_ble_prov_tx_ready()`, `tuya_ble_prov_tick()`, and `tuya_ble_prov_close()` on the same BLE execution context. On connection close, reconnect, or stack reset, call `close()` to clear the session keys and queued data; the legacy `reset_conn()` only resets transport state. `set_paired(true)` does not grant permission to deliver credentials.
 

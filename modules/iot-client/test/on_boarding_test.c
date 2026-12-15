@@ -39,12 +39,13 @@ static char *g_cacert = NULL;
 static const pal_t *base_pal;
 static pal_t public_activation_pal;
 static bool track_public_activation;
-static unsigned mqtt_attempts, atop_attempts, fail_mqtt_attempt;
+static unsigned mqtt_attempts, atop_attempts, dns_attempts, fail_mqtt_attempt, fail_dns_attempt;
 
 static void *public_activation_connect(const char *host, uint16_t port, uint32_t timeout_ms)
 {
     if (track_public_activation) {
         if (strcmp(host, IOT_DNS_DEFAULT_HOST) == 0) {
+            if (++dns_attempts == fail_dns_attempt) return NULL;
             host = MOCK_DNS_HOST;
             port = MOCK_DNS_PORT;
         }
@@ -416,7 +417,8 @@ static int test_public_activation_connect(test_activation_kind_t kind, bool auto
         strcpy(config.product_key, "ci_provisioning_tz");
     }
     track_public_activation = true;
-    mqtt_attempts = atop_attempts = 0;
+    mqtt_attempts = atop_attempts = dns_attempts = 0;
+    fail_dns_attempt = 0;
     /* QR uses a separate MQTT connection to receive the activation message. */
     unsigned initial_attempts = (kind == TEST_ACTIVATION_QR_CODE ? 1u : 0u)
                               + (auto_connect ? 1u : 0u);
@@ -500,6 +502,42 @@ static int test_public_opensdk_activation_defers_device_mqtt(void)
 static int test_public_opensdk_activation_keeps_credentials(void)
 {
     return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, true, "Asia/Shanghai", true);
+}
+
+static int test_public_token_activation_recovers_after_dns_failure(void)
+{
+    iot_on_boarding_config_t config = {
+        .uuid = TEST_UUID, .authkey = TEST_AUTHKEY, .product_key = TEST_PK,
+        .timeout_ms = 10000, .env = TEST, .skip_version_report = true,
+    };
+    track_public_activation = true;
+    mqtt_attempts = atop_attempts = dns_attempts = 0;
+    fail_mqtt_attempt = 0;
+    fail_dns_attempt = 1;
+
+    iot_client_t *client = iot_client_init_on_boarding_with_token(&config, "AYWITHSCHEMA0000");
+    int result = -1;
+    if (!client || client->mqtt || client->mqtt_url[0] != '\0' ||
+        dns_attempts != 1 || mqtt_attempts != 0 || atop_attempts != 1 ||
+        strcmp(client->devid, "ci_device_test_001") != 0 ||
+        strcmp(client->secret_key, "1234567890abcdef") != 0 ||
+        strcmp(client->local_key, "1234567890abcdef") != 0) {
+        printf("  expected activated client with unresolved mqtt_url after DNS failure\n");
+        goto done;
+    }
+    if (iot_client_connect(client) != OPRT_OK || !client->mqtt ||
+        client->mqtt_url[0] == '\0' || dns_attempts != 2 ||
+        mqtt_attempts != 1 || atop_attempts != 1) {
+        printf("  expected iot_client_connect() to retry DNS and connect without re-activating\n");
+        goto done;
+    }
+    result = 0;
+
+done:
+    iot_client_deinit(client);
+    track_public_activation = false;
+    fail_dns_attempt = 0;
+    return result;
 }
 
 /* ---------- Test: timeout when no activation message ---------- */
@@ -588,6 +626,7 @@ int main(void)
         RUN_TEST(test_public_token_activation_defers_device_mqtt);
         RUN_TEST(test_public_opensdk_activation_defers_device_mqtt);
         RUN_TEST(test_public_opensdk_activation_keeps_credentials);
+        RUN_TEST(test_public_token_activation_recovers_after_dns_failure);
     } else {
         fprintf(stderr, "Plain ATOP mock did not become ready for public Activation tests\n");
     }

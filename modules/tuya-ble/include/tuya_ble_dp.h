@@ -22,15 +22,12 @@ extern "C" {
  * are supported. Returns 0 on success, -1 on invalid input. */
 int tuya_ble_dp_validate(const uint8_t *tlv, size_t len);
 
-/* Convert a validated batch to the bare JSON object accepted by
- * iot_client_apply_local_dps(), for example {"1":true,"2":-3}. Raw bytes use
- * base64; enums and bitmaps use numbers. The IoT schema remains responsible
- * for DP support and constraints (including enum label conversion).
+/* Convert a validated batch to a bare JSON object, for example
+ * {"1":true,"2":-3}. Raw bytes use base64. Enums and bitmaps use numbers.
  *
  * No allocation occurs. cap includes the trailing NUL; written excludes it.
  * On failure, written is zero and out[0] is NUL when out/cap permit it.
- * Copy/queue requests to the application owner before applying JSON to an
- * IoT client; these helpers do not change the BLE callback's thread context. */
+ * Copy or queue requests to the application owner before applying DP writes. */
 int tuya_ble_dp_to_json(const uint8_t *tlv, size_t len,
                         char *out, size_t cap, size_t *written);
 

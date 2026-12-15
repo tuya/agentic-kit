@@ -318,9 +318,13 @@ static iot_client_t *iot_client_install_activation(const iot_client_config_t *co
 
 static int iot_client_start_cloud(iot_client_t *client, const iot_client_config_t *config)
 {
-    if (client->devid[0] != '\0') iot_client_dns_resolve(client);
-    if (client->mqtt_url[0] != '\0' && !config->mqtt_disable_auto_connect) {
-        return iot_client_message_connect(client);
+    int dns_ret = OPRT_OK;
+    if (client->devid[0] != '\0') dns_ret = iot_client_dns_resolve(client);
+    if (!config->mqtt_disable_auto_connect && client->devid[0] != '\0') {
+        if (client->mqtt_url[0] != '\0') {
+            return iot_client_message_connect(client);
+        }
+        return dns_ret != OPRT_OK ? dns_ret : OPRT_COMMUNICATION_ERROR;
     }
     return OPRT_OK;
 }
@@ -713,9 +717,16 @@ IOT_API int iot_client_get_binding_status(iot_client_t *client, iot_binding_stat
 
 IOT_API int iot_client_connect(iot_client_t *client)
 {
-    /* No NULL guard, like its neighbour below: iot_client_message_connect()
-     * already rejects NULL (along with a missing url/devid) with the same
-     * OPRT_INVALID_PARAMETER, so a guard here could only duplicate it. */
+    if (client && client->pal && !client->mqtt &&
+        client->devid[0] != '\0' && client->mqtt_url[0] == '\0') {
+        int ret = iot_client_dns_resolve(client);
+        if (ret != OPRT_OK) {
+            return ret;
+        }
+        if (client->mqtt_url[0] == '\0') {
+            return OPRT_COMMUNICATION_ERROR;
+        }
+    }
     return iot_client_message_connect(client);
 }
 

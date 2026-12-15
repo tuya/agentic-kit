@@ -344,7 +344,7 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
   Pairing, keys and Frame SN counters; it is not a session close.
 - One BLE owner drives RX, TX-ready and monotonic tick. Never call MQTT from this
   context. DP callbacks must not block or reenter BLE state. Copy work to the IoT
-  owner before calling `iot_client_apply_local_dps()`; queue explicit reports back
+  owner before calling `iot_client_apply_local_dp_values()`; queue explicit reports back
   to the BLE owner. Send callbacks copy before returning: 0 accepted, 1 busy,
   other failure.
 - Trsmitr continuation segments contain only subpacket number and data. Version and
@@ -406,10 +406,11 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
   accepted device-info re-query change `connection_generation`; queued report
   completions must not cross that boundary.
 - DP TLV validation rejects a malformed batch before invoking the application.
-  `tuya_ble_dp_to_json()` converts a valid batch to bare DP JSON for the public
-  IoT local-DP input, using Base64 for raw values. That input applies schema
-  validation and marks accepted state dirty, but does not publish. The current
-  IoT registry has no bitmap type: a product may handle bitmap TLVs directly in
+  The BLE-only examples decode DP TLV into typed DP values and submit the
+  batch to the IoT Client for schema validation and atomic commit.
+  `tuya_ble_dp_to_json()` serializes a validated batch as bare JSON, using Base64
+  for raw values.
+  The current IoT registry has no bitmap type. A product may handle bitmap TLVs directly in
   its BLE callback instead of feeding them to that registry. Query requests and
   writes do not automatically report state.
 
