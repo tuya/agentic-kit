@@ -362,38 +362,36 @@ IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config);
  */
 IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config);
 
+struct iot_dp_write;
+
 /**
- * @brief Apply an authenticated local DP set from a LAN/BLE transport.
+ * @brief Apply an authenticated local DP set supplied as typed values.
  *
- * The application authenticates the request before calling this function. Input
- * is a non-empty bare DP object, e.g. {"1":true,"2":42}, in exactly @p len bytes
- * (excluding a terminating NUL). The slice must contain one object and optional
- * whitespace, with no NUL bytes. JSON decoding uses cJSON. Decoded IDs must be
- * decimal strings in 1..255, without leading zeros or duplicates.
- * Values use the schema's wire form: bool, integer, string, enum label/index,
- * or base64 for raw. Integer values must be integral and fit int32_t.
+ * Include iot_dp.h for iot_dp_write_t. Supply 1 to 255 writes with unique DP
+ * IDs in 1..255. Strings are NUL-terminated UTF-8, enum values are schema
+ * indices, and raw values are byte spans. The caller owns the array and its
+ * buffers through the call. The SDK copies values into the DP state.
  *
- * The whole batch is validated and its storage/notification snapshots allocated
- * before committing: any error leaves all DP values and dirty flags unchanged
- * and fires no callback. Success marks each supplied DP dirty, fires the save
- * callback once, then the existing DP callback once per supplied DP in request
- * order, all outside the internal lock. Callback values are borrowed for the
- * duration of each call and independent of the live cache. Raw DPs are omitted
- * from the persistence snapshot, as with other DP writes.
+ * The whole batch is validated and its storage and notification snapshots
+ * prepared before commit. Success marks each supplied DP dirty and invokes the
+ * save callback once, then the DP callback once per supplied DP in request order.
+ * Callbacks run outside the lock using borrowed snapshots. Raw DPs are omitted
+ * from the persistence snapshot. On failure, DP state and dirty flags are
+ * untouched and no callback fires.
  *
- * This function never publishes MQTT. The application owns cloud reporting and
- * must serialize any callback-initiated MQTT operation with its IoT process loop.
- * The caller keeps @p client alive through all callbacks and until return.
- * Schema access mode is not enforced, matching the existing DP API.
+ * The application owns authentication, access mode policy, and cloud reporting.
+ * Serialize callback-initiated MQTT operations with the IoT process loop.
+ * Keep @p client alive through all callbacks and until the call returns.
  *
- * @return OPRT_OK on success. OPRT_INVALID_PARAMETER for malformed/empty input,
- *         cJSON parse failure, or duplicate IDs.
- *         OPRT_UNINITIALIZED if the DP context is unavailable.
- *         OPRT_DP_INVALID_ID for an unknown/out-of-range ID or loose mode;
- *         OPRT_DP_TYPE_MISMATCH / OPRT_DP_VALUE_OUT_OF_RANGE for schema violations;
- *         OPRT_MALLOC_FAILED if staging or notification allocation fails.
+ * @return OPRT_OK on success. OPRT_INVALID_PARAMETER for NULL arguments, an
+ *         empty or oversized batch, or duplicate IDs. OPRT_UNINITIALIZED when
+ *         the DP context is unavailable. OPRT_DP_INVALID_ID for a zero or
+ *         unregistered ID or loose mode. OPRT_DP_TYPE_MISMATCH or
+ *         OPRT_DP_VALUE_OUT_OF_RANGE for schema violations. OPRT_MALLOC_FAILED
+ *         if staging or notification allocation fails.
  */
-IOT_API int iot_client_apply_local_dps(iot_client_t *client, const char *dps_json, size_t len);
+IOT_API int iot_client_apply_local_dp_values(iot_client_t *client,
+                                             const struct iot_dp_write *writes, size_t count);
 
 /**
  * @brief Initialize IoT client via QR code on-boarding (first-time activation).
@@ -536,8 +534,12 @@ IOT_API void iot_client_deinit(iot_client_t *client);
  * the same doomed handshake forever after a broker cert rotation. See
  * examples/posix/dp-management/ for the shape of that loop.
  *
- * @param client Pointer to iot_client_t instance (must have mqtt_url and devid set)
- * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client/url/devid is missing
+ * If @p client has a devid but no resolved mqtt_url yet (for example after a
+ * transient DNS failure during Activation or after iot_client_init_local()),
+ * this call queries IoT DNS before opening the MQTT connection.
+ *
+ * @param client Pointer to iot_client_t instance (must have devid set)
+ * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client/devid is missing
  */
 IOT_API int iot_client_connect(iot_client_t *client);
 

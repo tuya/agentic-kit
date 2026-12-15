@@ -34,6 +34,8 @@ WiFi 配网接入步骤见 [BLE 配网教程](../tutorials/pair-by-ble.md)。
   单模设备通过扩展 Pairing 绑定时的凭据持久化回调，见[单模绑定](#单模绑定)。
 - `unbound(unbound_ctx)`：注册后启用 App 解绑及设备重置请求。成功 ACK 排空后回调，应用清理持久化凭据。
 - `bt_info(info, bt_info_ctx)`：提供 `0x0060` 需要的经典蓝牙 MAC、状态和名称。无回调或回调返回失败时，SDK 返回失败状态。
+- `dev_capability`：`0x0000` 设备信息应答中的 3 字节设备能力位（`TUYA_BLE_DEV_CAP_*`）。为 `0` 时沿用历史默认位 `TUYA_BLE_DEV_CAP_LEGACY`（bit 8）。仅在端口实际实现对应行为时才显式开启：`TUYA_BLE_DEV_CAP_TRANSPORT_DP`（bit 19）会让 App 在扩展 Pairing 中通过 `AppFlag` bit 0 协商透明 DP 通道（结果记录在 `state.app_dp_transport`），`TUYA_BLE_DEV_CAP_BLE_MESH_CTRL`（bit 21）会让 App 附带 `nodeId` / `bleNetKey`。
+- `voice_control(opcode, version, type, voice_ctx)` 与 `voice_ctx`：接收 `0x0094` Hey Tuya 语音控制命令，见[Hey Tuya 语音控制与音频上行](#voice)。
 - `passthrough(data, len, passthrough_ctx)`：接收 `0x001D` Tuya 数据透传，见
   [Tuya 数据透传](#passthrough)。
 
@@ -92,7 +94,7 @@ DPID 必须非零且批次内不重复；转换与回调前均校验整个批次
 
 例如 DP 1 的 bool `true` 编码为 `01 01 00 01 01`，转换结果为裸 DP JSON
 `{"1":true}`。`tuya_ble_dp_to_json(tlv, len, out, capacity, &written)` 写入调用方的
-有界缓冲，并返回实际 JSON 长度；传给 IoT 输入的长度不包含 NUL 终止符。
+有界缓冲，并返回不含 NUL 终止符的 JSON 长度。
 
 BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策略仍由应用判断。
 现有 IoT registry 不支持 bitmap 类型；产品可在自己的 BLE 回调中处理 bitmap TLV，
@@ -105,8 +107,9 @@ BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策
 应用按以下顺序衔接两个所属上下文：
 
 1. BLE 回调复制完整 TLV 或查询 ID，并记录当前 `connection_generation` 后入队。
-2. IoT 所属线程取出写请求，用 `iot_dp_get_schema_info()` 核对 TLV 类型并拒绝只读写入，用 `tuya_ble_dp_to_json()` 转换，再调用
-   `iot_client_apply_local_dps(client, json, len)`；查询读取同一产品 DP state。
+2. IoT 所属线程取出写请求，用 `iot_dp_get_schema_info()` 核对 TLV 类型并拒绝只读写入。
+   将每个 DP ID 和解码后的 `iot_dp_value_t` 放入 `iot_dp_write_t` 数组，再调用
+   `iot_client_apply_local_dp_values(client, writes, count)`。查询读取同一产品 DP state。
 3. 应用根据实际结果构造状态 TLV，将报告和原 generation 复制回 BLE 队列。
 4. BLE 所属上下文丢弃 generation 已过期的结果，对当前连接显式调用报告接口。
 
@@ -114,8 +117,8 @@ BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策
 state；通过队列传递 generation，或在各所属上下文维护应用自己的有效性标记。
 端口停止、重新初始化或凭据替换时，还应取消或清空旧请求与报告。
 
-`iot_client_apply_local_dps()` 对完整批次进行 schema 校验，准备成功后才更新状态，
-标记 dirty 并调用已有持久化与 DP 回调；它不发布 MQTT。云端上报由应用在 IoT
+`iot_client_apply_local_dp_values()` 对完整批次进行 schema 校验，准备成功后才更新状态，
+标记 dirty 并调用已有持久化与 DP 回调。云端上报由应用在 IoT
 所属线程显式调用 `iot_dp_report_all_dirty()`，云端重连后仍需 `iot_dp_report_all()`。
 查询报告所需的 TLV 由应用按产品类型构造；没有自动 JSON 转 TLV 或自动查询回复。
 
@@ -164,6 +167,23 @@ int rc = tuya_ble_send_passthrough(&ble_state, payload, sizeof(payload));
 
 该接口对应 `0x001D`。透明 DP 通道 `0x801E/0x801F` 与 WiFi 凭据下发
 `0x801B/0x801C` 继续使用各自的处理路径；这里不解析 JSON 或 DP TLV。
+
+## Hey Tuya 语音控制与音频上行 {#voice}
+
+`0x0094` 用于设备和 App 之间的 Hey Tuya 语音控制信令（3 字节载荷 `[Version][Type][Opcode]`）：
+
+- 注册 `voice_control(opcode, version, type, voice_ctx)` 后，App 下行的 `TUYA_BLE_VOICE_OP_START_RECORD`、`TUYA_BLE_VOICE_OP_STOP_RECORD`、`TUYA_BLE_VOICE_OP_HEARTBEAT` 及错误通知（`type == TUYA_BLE_VOICE_TYPE_ERROR` 或兼容的 `TUYA_BLE_VOICE_OP_ERROR_NOTIFY`）会在 BLE 所属上下文回调；处理 `opcode` 前先检查 `type`。未注册回调时忽略 `0x0094`。
+- 设备侧在已配对会话上调用 `tuya_ble_send_voice_control(state, opcode)` 发送 `TUYA_BLE_VOICE_OP_REQUEST_START` 或 `TUYA_BLE_VOICE_OP_REQUEST_STOP`。返回 `0` 表示已入队，负值表示参数、会话或发送失败。
+
+收到 `START_RECORD` 后，设备在已绑定 KEY_15 会话的 BLE 所属上下文通过 `0x0091` 上送音频帧：
+
+```c
+int rc = tuya_ble_send_voice_frame(
+    &ble_state, sn, TUYA_BLE_VOICE_FORMAT_OPUS, audio, audio_len, false);
+```
+
+- `format` 取 `TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS`（别名 `TUYA_BLE_VOICE_FORMAT_OPUS`）或 `TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS`；`need_response = false` 置位 `Type` bit 7 请求 App 跳过逐帧应答。
+- 复用同一有界 TX 队列，帧使用 `ACK_SN=0`：返回 `0` 表示已复制入队，`TUYA_BLE_SEND_BUSY` 表示队列满（保留数据待 TX-ready/tick 后重试），其他负值表示参数无效、未处于已绑定会话或发送失败。
 
 ## 生命周期与移植 {#lifecycle}
 

@@ -720,6 +720,59 @@ static int report_app_init(report_app_t *app, tuya_ble_prov_state_t *state, cons
     return 0;
 }
 
+static int example_applies_typed_dp_writes(void)
+{
+    static const char schema[] =
+        "[{\"id\":1,\"type\":\"raw\"},{\"id\":2,\"type\":\"bool\"},"
+        "{\"id\":3,\"property\":{\"type\":\"value\",\"min\":-42,\"max\":0}},"
+        "{\"id\":4,\"type\":\"string\"},{\"id\":5,\"type\":\"enum\"},"
+        "{\"id\":6,\"type\":\"bool\",\"mode\":\"ro\"}]";
+    iot_client_config_t cfg = {.schema = schema, .devid = "typed-dp-test"};
+    memcpy(cfg.local_key, local_key, sizeof(local_key));
+    memcpy(cfg.secret_key, secret_key, sizeof(secret_key));
+    iot_client_t *client = iot_client_init_local(&cfg);
+    CHECK(client != NULL);
+
+    ble_only_reports_t reports = {0};
+    uint8_t tlv[] = {
+        1, TUYA_BLE_DP_TYPE_RAW,    0, 3, 0, 1, 255,
+        2, TUYA_BLE_DP_TYPE_BOOL,   0, 1, 1,
+        3, TUYA_BLE_DP_TYPE_VALUE,  0, 4, 255, 255, 255, 214,
+        4, TUYA_BLE_DP_TYPE_STRING, 0, 4, 'h', 'i', 0xc3, 0xa9,
+        5, TUYA_BLE_DP_TYPE_ENUM,   0, 2, 1, 2,
+    };
+    CHECK(ble_only_reports_apply_write(&reports, client, tlv, sizeof(tlv)) == OPRT_OK);
+    memset(tlv, 0, sizeof(tlv));
+    iot_dp_value_t got;
+    CHECK(iot_dp_get(client, 1, &got) == OPRT_OK && got.type == IOT_DP_TYPE_RAW &&
+          got.value.raw.len == 3 && !memcmp(got.value.raw.data, "\x00\x01\xff", 3));
+    CHECK(iot_dp_get(client, 2, &got) == OPRT_OK && got.type == IOT_DP_TYPE_BOOL && got.value.boolean);
+    CHECK(iot_dp_get(client, 3, &got) == OPRT_OK && got.type == IOT_DP_TYPE_VALUE && got.value.integer == -42);
+    CHECK(iot_dp_get(client, 4, &got) == OPRT_OK && got.type == IOT_DP_TYPE_STRING &&
+          !strcmp(got.value.string, "hi\xc3\xa9"));
+    CHECK(iot_dp_get(client, 5, &got) == OPRT_OK && got.type == IOT_DP_TYPE_ENUM && got.value.enum_index == 258);
+
+    ble_only_reports_clear(&reports);
+    const uint8_t out_of_range[] = {2, 1, 0, 1, 0, 3, 2, 0, 4, 255, 255, 255, 213};
+    const uint8_t enum_overflow[] = {2, 1, 0, 1, 0, 5, 4, 0, 4, 0x80, 0, 0, 0};
+    const uint8_t read_only[] = {2, 1, 0, 1, 0, 6, 1, 0, 1, 1};
+    CHECK(ble_only_reports_apply_write(&reports, client, out_of_range, sizeof(out_of_range)) ==
+          OPRT_DP_VALUE_OUT_OF_RANGE);
+    CHECK(ble_only_reports_apply_write(&reports, client, enum_overflow, sizeof(enum_overflow)) ==
+          OPRT_DP_VALUE_OUT_OF_RANGE);
+    CHECK(ble_only_reports_apply_write(&reports, client, read_only, sizeof(read_only)) == OPRT_NOT_SUPPORTED);
+    CHECK(iot_dp_get(client, 2, &got) == OPRT_OK && got.value.boolean);
+    const ble_only_reports_t empty = {0};
+    CHECK(!memcmp(reports.writes, empty.writes, sizeof(reports.writes)));
+
+    const uint8_t empty_values[] = {1, TUYA_BLE_DP_TYPE_RAW, 0, 0, 4, TUYA_BLE_DP_TYPE_STRING, 0, 0};
+    CHECK(ble_only_reports_apply_write(&reports, client, empty_values, sizeof(empty_values)) == OPRT_OK);
+    CHECK(iot_dp_get(client, 1, &got) == OPRT_OK && got.value.raw.len == 0);
+    CHECK(iot_dp_get(client, 4, &got) == OPRT_OK && !strcmp(got.value.string, ""));
+    iot_client_deinit(client);
+    return 0;
+}
+
 static int example_reports_retry_and_drop_on_reconnect(void)
 {
     tuya_ble_prov_state_t state;
@@ -1397,6 +1450,28 @@ static int voice_frame_sends_and_replies(void)
     CHECK(response(&peer, 0, key15, 15, 0x91, 0, data, &len) == 0);
     CHECK(data[2] == 8 && data[3] == 0 && data[4] == 2);
     CHECK(memcmp(data + 7, audio, sizeof(audio)) == 0);
+    /* Backpressure: a full TX queue returns TUYA_BLE_SEND_BUSY without
+     * advancing the Frame SN, and retries succeed once the queue drains. */
+    clear_packets(&peer);
+    peer.busy = 1;
+    for (unsigned i = 0; i < TUYA_BLE_TX_QUEUE_DEPTH; i++) {
+        CHECK(tuya_ble_send_voice_frame(&state, (uint16_t)(9 + i),
+                                        TUYA_BLE_VOICE_FORMAT_OPUS,
+                                        audio, sizeof(audio), false) == 0);
+    }
+    CHECK(!peer.complete && state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH);
+    uint32_t send_sn = state.sn;
+    CHECK(tuya_ble_send_voice_frame(&state, 99, TUYA_BLE_VOICE_FORMAT_OPUS,
+                                    audio, sizeof(audio), false) == TUYA_BLE_SEND_BUSY);
+    CHECK(state.sn == send_sn && state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH);
+    peer.busy = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0);
+    CHECK(peer.complete == TUYA_BLE_TX_QUEUE_DEPTH && !state.tx_count);
+    clear_packets(&peer);
+    CHECK(tuya_ble_send_voice_frame(&state, 99, TUYA_BLE_VOICE_FORMAT_OPUS,
+                                    audio, sizeof(audio), false) == 0);
+    CHECK(response(&peer, 0, key15, 15, 0x91, 0, data, &len) == 0);
+    CHECK(data[1] == 0 && data[2] == 99);
     return 0;
 }
 
@@ -1631,6 +1706,7 @@ int test_control(void)
     RUN(credential_configuration);
     RUN(bound_entropy_failure);
     RUN(report_capacity_and_size_boundaries);
+    RUN(example_applies_typed_dp_writes);
     RUN(example_reports_retry_and_drop_on_reconnect);
     RUN(example_reports_batch_query_all);
     RUN(bound_session_ignores_activation_delivery);

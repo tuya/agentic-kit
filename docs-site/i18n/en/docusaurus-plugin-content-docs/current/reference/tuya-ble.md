@@ -41,6 +41,8 @@ Provisioning configuration and adds:
   the application after the success ACK drains. Clear persisted credentials in the callback.
 - `bt_info(info, bt_info_ctx)` supplies the Classic Bluetooth MAC, status and name for
   `0x0060`. The SDK returns a failure status if the provider is absent or fails.
+- `dev_capability`: 3-byte device-capability bitmask carried in the `0x0000` device-info response (`TUYA_BLE_DEV_CAP_*`). Zero keeps the legacy bit `TUYA_BLE_DEV_CAP_LEGACY` (bit 8). Set explicit bits only when the port implements the behavior: `TUYA_BLE_DEV_CAP_TRANSPORT_DP` (bit 19) lets the App negotiate transparent DP via `AppFlag` bit 0 in extended Pairing (recorded in `state.app_dp_transport`), and `TUYA_BLE_DEV_CAP_BLE_MESH_CTRL` (bit 21) makes it append `nodeId` / `bleNetKey`.
+- `voice_control(opcode, version, type, voice_ctx)` and `voice_ctx`: receives `0x0094` Hey Tuya voice-control commands; see [Hey Tuya voice control and audio uplink](#voice).
 - `passthrough(data, len, passthrough_ctx)`: receives `0x001D` Tuya data
   passthrough; see [Tuya data passthrough](#passthrough).
 
@@ -115,8 +117,7 @@ nonzero and unique within a batch. The whole batch is validated before conversio
 
 For example, bool `true` for DP 1 is `01 01 00 01 01`, producing bare DP JSON
 `{"1":true}`. `tuya_ble_dp_to_json(tlv, len, out, capacity, &written)` writes into a
-caller-owned bounded buffer and returns the actual JSON length; the length passed to
-the IoT input excludes the NUL terminator.
+caller-owned bounded buffer and returns the JSON length excluding the NUL terminator.
 
 BLE validates the wire representation. The application still checks schema types, ranges
 and product authorization policy. The existing IoT registry has no bitmap type; products
@@ -133,9 +134,10 @@ The application connects the two owner contexts as follows:
 
 1. The BLE callback copies the whole TLV batch or query IDs and the current
    `connection_generation` into an application queue.
-2. The IoT owner checks the TLV type and read-only mode with `iot_dp_get_schema_info()`,
-   converts accepted writes with `tuya_ble_dp_to_json()`, and calls
-   `iot_client_apply_local_dps(client, json, len)`. Queries read the same product DP state.
+2. The IoT owner checks the TLV type and read-only mode with `iot_dp_get_schema_info()`.
+   It pairs each DP ID with a decoded `iot_dp_value_t` in an `iot_dp_write_t` array
+   and calls `iot_client_apply_local_dp_values(client, writes, count)`. Queries read
+   the same product DP state.
 3. The application builds state TLVs from the actual result and queues a copied report
    with the original generation back to the BLE owner.
 4. The BLE owner discards results with stale generations and explicitly reports to the
@@ -146,9 +148,9 @@ directly from another task. Carry the generation through queues or maintain appl
 validity markers in their respective owner contexts. Port stop, reinitialization and
 credential replacement must also cancel or discard old requests and reports.
 
-`iot_client_apply_local_dps()` validates the complete batch against the schema, stages
-the update, then marks accepted state dirty and invokes existing persistence/DP callbacks.
-It does not publish MQTT. The application explicitly calls `iot_dp_report_all_dirty()`
+`iot_client_apply_local_dp_values()` validates the complete batch against the schema, stages
+the write, then marks accepted state dirty and invokes the persistence and DP callbacks.
+The application explicitly calls `iot_dp_report_all_dirty()`
 on the IoT owner for cloud reports and still calls `iot_dp_report_all()` after cloud
 reconnection. The application encodes query state TLVs using its product types; there
 is no automatic JSON-to-TLV conversion or automatic state reply.
@@ -207,6 +209,23 @@ before sending.
 This API handles `0x001D`. The transparent DP channel (`0x801E`/`0x801F`) and
 WiFi credential delivery (`0x801B`/`0x801C`) keep their separate processing
 paths; this API does not parse JSON or DP TLV.
+
+## Hey Tuya voice control and audio uplink {#voice}
+
+Command `0x0094` carries Hey Tuya voice-mode signaling between the device and the App as a 3-byte `[Version][Type][Opcode]` payload:
+
+- When `voice_control(opcode, version, type, voice_ctx)` is registered, inbound App opcodes (`TUYA_BLE_VOICE_OP_START_RECORD`, `TUYA_BLE_VOICE_OP_STOP_RECORD`, `TUYA_BLE_VOICE_OP_HEARTBEAT`, and error notifications with `type == TUYA_BLE_VOICE_TYPE_ERROR` or legacy `TUYA_BLE_VOICE_OP_ERROR_NOTIFY`) fire on the BLE owner context. Check `type` before interpreting `opcode`. When no callback is registered, `0x0094` is ignored.
+- On a paired session, the device calls `tuya_ble_send_voice_control(state, opcode)` with `TUYA_BLE_VOICE_OP_REQUEST_START` or `TUYA_BLE_VOICE_OP_REQUEST_STOP`. Returns `0` when queued, or negative on invalid input, unauthorized session, or send failure.
+
+After receiving `START_RECORD`, send AI voice frames on `0x0091` from the BLE owner context over the bound KEY_15 session:
+
+```c
+int rc = tuya_ble_send_voice_frame(
+    &ble_state, sn, TUYA_BLE_VOICE_FORMAT_OPUS, audio, audio_len, false);
+```
+
+- `format` selects `TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS` (aliased as `TUYA_BLE_VOICE_FORMAT_OPUS`) or `TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS`. Setting `need_response = false` sets `Type` bit 7 so the App skips per-frame replies.
+- Rides the shared bounded TX queue with `ACK_SN=0`: returns `0` when queued, `TUYA_BLE_SEND_BUSY` when the queue is full (retain the payload and retry after TX-ready/tick), or negative on invalid input, no bound session, or send failure.
 
 ## Lifecycle and ports {#lifecycle}
 

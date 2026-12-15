@@ -235,6 +235,47 @@ iot_client_t *iot_client_init(const iot_client_config_t *config);
 
 ---
 
+### `iot_client_init_local` {#iot_client_init_local}
+
+```c
+iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+```
+
+为纯本地设备安装已激活的凭据（`devid`、`secret_key`、`local_key`）、产品 schema 和可选 DP 快照。初始化不触发 IoT DNS、ATOP 或 MQTT 操作；要求三项凭据非空且 `schema` 可用（不允许进入宽松模式）。若提供 `dp_state`，先按 schema 校验再恢复，其余 DP 使用 schema 默认值填充。使用完毕后通过 [`iot_client_deinit()`](#iot_client_deinit) 释放。
+
+**返回值：** 成功返回离线 `iot_client_t *`；凭据缺失、schema 不可用、快照不匹配或内存分配失败时返回 `NULL`。
+
+---
+
+### `iot_client_apply_local_dp_values` {#iot_client_apply_local_dp_values}
+
+```c
+int iot_client_apply_local_dp_values(iot_client_t *client,
+                                     const struct iot_dp_write *writes,
+                                     size_t count);
+```
+
+以类型化批次原子地应用来自本地控制通道（如 BLE）的已鉴权 DP 写入。需包含 `iot_dp.h` 以使用 `iot_dp_write_t`；`count` 范围为 `1..255`，批次内 DP ID 须在 `1..255` 且唯一。
+
+提交前会先对整批完成 schema 校验、存储和回调快照准备。成功时将涉及 DP 标记为 dirty，先触发一次持久化保存回调，再按请求顺序逐个触发 DP 回调（RAW 类型不写入持久化快照）。任一项校验或准备失败时，现有 DP 状态与 dirty 标记保持不变，且不触发任何回调。访问权限校验与云端上报仍由应用负责。
+
+**返回值：** `OPRT_OK` 成功；空指针、空批次、超长批次或重复 ID 返回 `OPRT_INVALID_PARAMETER`；DP 上下文未就绪返回 `OPRT_UNINITIALIZED`；ID 非法或处于宽松模式返回 `OPRT_DP_INVALID_ID`；类型或范围不匹配返回 `OPRT_DP_TYPE_MISMATCH` / `OPRT_DP_VALUE_OUT_OF_RANGE`；内存分配失败返回 `OPRT_MALLOC_FAILED`。
+
+---
+
+### `iot_dp_get_schema_info` {#iot_dp_get_schema_info}
+
+```c
+int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
+                           iot_dp_type_t *type, bool *read_only);
+```
+
+查询已注册 DP 在当前 schema 中的数据类型以及访问模式是否为只读（`"ro"`），在 DP 尚未有缓存值时也可调用。本地控制适配器可在提交本地批次前核对报文类型并拦截只读写入；应在应用所属上下文上与 schema 升级及后续写入串行执行。声明于 `modules/iot-client/include/iot_dp.h`。
+
+**返回值：** `OPRT_OK` 成功；参数无效返回 `OPRT_INVALID_PARAMETER`；DP 未注册或处于宽松模式返回 `OPRT_DP_INVALID_ID`。
+
+---
+
 ### `iot_client_init_on_boarding` {#iot_client_init_on_boarding}
 
 ```c
@@ -387,9 +428,11 @@ int iot_client_connect(iot_client_t *client);
 
 **不会自动重试，也不会自动刷新 CA 证书**：TLS 握手失败会直接返回 `OPRT_TLS_HANDSHAKE_FAILED`。证书恢复由应用负责——收到该错误码后需先用 `iot_get_ca_certificate()` 重新获取并重新赋值 `client->cacert`，再发起重连；否则 broker 证书轮换后，重连循环会对同一个注定失败的握手无限重试。可参考 `examples/posix/dp-management/` 的写法。
 
-**参数：** `client` — IoT 客户端实例（需已设置 `mqtt_url` 和 `devid`）
+如果 `client` 已具备 `devid` 但尚未解析 `mqtt_url`（例如激活后的首次 IoT DNS 查询临时失败，或客户端由 `iot_client_init_local()` 创建），本函数会先重新查询 IoT DNS，再建立 MQTT 连接。
 
-**返回值：** `OPRT_OK` 成功；`OPRT_INVALID_PARAMETER` 表示 client / URL / devid 缺失；其他为错误码。
+**参数：** `client` — IoT 客户端实例（需已设置 `devid`）
+
+**返回值：** `OPRT_OK` 成功；`OPRT_INVALID_PARAMETER` 表示 client 或 devid 缺失；其他为 DNS 或 MQTT 错误码。
 
 ---
 

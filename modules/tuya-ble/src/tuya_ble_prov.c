@@ -430,6 +430,7 @@ int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
         TUYA_BLE_HAL_LOGW("[PROTO] Voice frame too long (%u bytes)", len);
         return -1;
     }
+    if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
     uint8_t payload[TUYA_BLE_TX_BUF_SIZE];
     payload[0] = 0;                              /* VERSION <= V5 */
     payload[1] = (uint8_t)(sn >> 8);
@@ -569,6 +570,20 @@ static bool usable_schema(const char *schema)
     return usable;
 }
 
+static bool add_hex_json_field(cJSON *root, const char *key,
+                               const uint8_t *bytes, size_t len)
+{
+    static const char digits[] = "0123456789abcdef";
+    char hex[2 * PAIR_V48_NET_KEY_MAX + 1];
+    if (len > PAIR_V48_NET_KEY_MAX) return false;
+    for (size_t i = 0; i < len; ++i) {
+        hex[2 * i] = digits[bytes[i] >> 4];
+        hex[2 * i + 1] = digits[bytes[i] & 15];
+    }
+    hex[2 * len] = '\0';
+    return cJSON_AddStringToObject(root, key, hex) != NULL;
+}
+
 static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data,
                                uint16_t data_len, char local[17], char secret[17])
 {
@@ -670,33 +685,11 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
         return -1;
     }
     if (data_len > base) {
-        char hex[2 * PAIR_V48_NET_KEY_MAX + 1];
-        static const char digits[] = "0123456789abcdef";
-        if (!cJSON_AddNumberToObject(root, "appFlag", app_flag)) {
+        if (!cJSON_AddNumberToObject(root, "appFlag", app_flag) ||
+            (node_id && !add_hex_json_field(root, "nodeId", node_id, node_id_len)) ||
+            (net_key && !add_hex_json_field(root, "bleNetKey", net_key, net_key_len))) {
             cJSON_Delete(root);
             return -1;
-        }
-        if (node_id) {
-            for (size_t i = 0; i < node_id_len; ++i) {
-                hex[2 * i] = digits[node_id[i] >> 4];
-                hex[2 * i + 1] = digits[node_id[i] & 15];
-            }
-            hex[2 * node_id_len] = '\0';
-            if (!cJSON_AddStringToObject(root, "nodeId", hex)) {
-                cJSON_Delete(root);
-                return -1;
-            }
-        }
-        if (net_key) {
-            for (size_t i = 0; i < net_key_len; ++i) {
-                hex[2 * i] = digits[net_key[i] >> 4];
-                hex[2 * i + 1] = digits[net_key[i] & 15];
-            }
-            hex[2 * net_key_len] = '\0';
-            if (!cJSON_AddStringToObject(root, "bleNetKey", hex)) {
-                cJSON_Delete(root);
-                return -1;
-            }
         }
     }
     char *json = cJSON_PrintUnformatted(root);
