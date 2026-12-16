@@ -18,6 +18,7 @@ typedef struct {
     iot_env_t env;
     char token[64];
     char secret[5];
+    bool opensdk;
 } activation_message_t;
 
 // Internal activation context
@@ -219,6 +220,8 @@ static int activate_device(const pal_t *pal, on_boarding_config_t *on_boarding, 
 
     activite_request_t request = {0};
     request.token = act_msg->token;
+    request.opensdk = act_msg->opensdk;
+    request.time_zone_id = on_boarding->time_zone_id;
     request.sw_ver = on_boarding->sw_ver;
     request.product_key = on_boarding->product_key;
     request.pv = on_boarding->pv;
@@ -443,6 +446,23 @@ int on_boarding_with_token(const pal_t *pal, on_boarding_config_t *on_boarding,
     IOT_LOGI("on_boarding_with_token: region=%d env=%d",
              region, on_boarding->env);
 
+    return activate_device(pal, on_boarding, &act_msg, response);
+}
+
+int on_boarding_without_token(const pal_t *pal, on_boarding_config_t *on_boarding,
+                              iot_region_t region, on_boarding_response_t *response)
+{
+    if (!pal || !on_boarding || !response || !iot_region_to_string(region)) {
+        IOT_LOGE("Invalid parameters for on_boarding_without_token");
+        return OPRT_INVALID_PARAMETER;
+    }
+
+    const activation_message_t act_msg = {
+        .region = region,
+        .env = on_boarding->env,
+        .https_url = iot_region_to_host(region, on_boarding->env),
+        .opensdk = true,
+    };
     return activate_device(pal, on_boarding, &act_msg, response);
 }
 

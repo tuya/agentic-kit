@@ -12,6 +12,12 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Added
 
+- iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
+- Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
+  - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.
+- Examples — `tokenless_activate_demo` runs OpenSDK Activation on macOS and other POSIX hosts (GitLab MR !15).
+  - Pass `pre` after the region to use pre-production.
+  - Pass an IANA time zone ID after the environment to include it in Activation.
 - iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
   - Complete `PUBACK` packets in the current receive batch are handled before pending publishes expire.
 - iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR pending).

@@ -729,6 +729,28 @@ static uint64_t unavailable_wall_ms(void)
     return 0;
 }
 
+static int test_client_time_zone_id_stays_local(void)
+{
+    iot_client_t client = g_client;
+    strcpy(client.time_zone_id, "Etc/GMT+8");
+    const iot_atop_request_t request = {
+        .api = "tuya.test.echo.timestamp", .version = "1.0",
+    };
+    iot_atop_response_t response = {0};
+    int rc = iot_atop_call(&client, &request, &response);
+    int result = -1;
+    if (rc == OPRT_OK && response.result) {
+        cJSON *json = cJSON_Parse(response.result);
+        const cJSON *verified = cJSON_GetObjectItem(json, "signature_verified");
+        if (cJSON_IsTrue(verified)) {
+            result = 0;
+        }
+        cJSON_Delete(json);
+    }
+    iot_atop_response_free(&client, &response);
+    return result;
+}
+
 /* t=0 (PAL reports UTC unavailable) still signs and reaches the peer; the
  * warning is the only device-visible trace of the misconfiguration. */
 static int test_signing_warns_when_utc_unavailable(void)
@@ -840,6 +862,7 @@ int main(void)
 
     /* Round trips */
     RUN_TEST(test_signing_uses_pal_wall_clock);
+    RUN_TEST(test_client_time_zone_id_stays_local);
     RUN_TEST(test_signing_warns_when_utc_unavailable);
     RUN_TEST(test_peer_rejects_invalid_signature);
     RUN_TEST(test_call_returns_result_json);

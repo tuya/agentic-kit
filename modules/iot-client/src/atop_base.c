@@ -40,7 +40,7 @@
  #define DEFAULT_RESPONSE_BUFFER_LEN (1024)
  #define AES_GCM128_NONCE_LEN        12
  #define AES_GCM128_TAG_LEN          16
- #define URL_PARAM_SIGN_BUFFER_LEN   (256)
+ #define URL_PARAM_SIGN_BUFFER_LEN   (332) // Canonical query parameters and signing key
 
 
  // Error check macro
@@ -52,8 +52,8 @@
      } while (0)
 
  typedef struct {
-     char *key;
-     char *value;
+     const char *key;
+     const char *value;
  } url_param_t;
 
  static int atop_url_params_sign(const pal_t *pal, const char *key, url_param_t *params, int param_num, uint8_t *out, size_t *olen)
@@ -131,6 +131,9 @@
          return OPRT_COMMUNICATION_ERROR;
      }
      printlen += (size_t)ret;
+     if (out_len - printlen <= MD5SUM_LENGTH * 2) {
+         return OPRT_COMMUNICATION_ERROR;
+     }
      rt = atop_url_params_sign(pal, key, params, param_num, (uint8_t *)buffer + printlen, &sign_len);
      if (rt != 0) {
          IOT_LOGE("atop_url_params_sign error:%d", rt);
@@ -469,7 +472,6 @@ static int atop_response_result_parse_cjson(const uint8_t *input, size_t ilen, a
       if ((request->data == NULL && request->datalen > 0) || (request->data != NULL && request->datalen == 0)) {
           return OPRT_INVALID_PARAMETER;
       }
-
       int rt = OPRT_OK;
       http_client_status_t http_status;
 
@@ -477,14 +479,14 @@ static int atop_response_result_parse_cjson(const uint8_t *input, size_t ilen, a
       response->user_data = (void *)request->user_data;
 
       /* params fill */
-      url_param_t params[6];
+      url_param_t params[6] = {0};
       int idx = 0;
       params[idx].key = "a";
-      params[idx++].value = (char *)request->api;
+      params[idx++].value = request->api;
 
       if (request->devid) {
           params[idx].key = "devId";
-          params[idx++].value = (char *)request->devid;
+          params[idx++].value = request->devid;
       }
 
       params[idx].key = "et";
@@ -502,24 +504,25 @@ static int atop_response_result_parse_cjson(const uint8_t *input, size_t ilen, a
 
       if (request->uuid) {
           params[idx].key = "uuid";
-          params[idx++].value = (char *)request->uuid;
+          params[idx++].value = request->uuid;
       }
 
       if (request->version) {
           params[idx].key = "v";
-          params[idx++].value = (char *)request->version;
+          params[idx++].value = request->version;
       }
 
       /* url param buffer make */
-      char *path_buffer = pal->malloc(MAX_URL_LENGTH);
+      const size_t path_buffer_size = MAX_URL_LENGTH;
+      char *path_buffer = pal->malloc(path_buffer_size);
       if (NULL == path_buffer) {
           IOT_LOGE("path_buffer malloc fail");
           return OPRT_MALLOC_FAILED;
       }
 
       /* attach path prefix */
-      int path_buffer_len = snprintf(path_buffer, MAX_URL_LENGTH, "%s?", (char *)request->path);
-      if (path_buffer_len < 0 || path_buffer_len >= MAX_URL_LENGTH) {
+      int path_buffer_len = snprintf(path_buffer, path_buffer_size, "%s?", request->path);
+      if (path_buffer_len < 0 || (size_t)path_buffer_len >= path_buffer_size) {
           IOT_LOGE("path_buffer snprintf fail");
           pal->free(path_buffer);
           return OPRT_COMMUNICATION_ERROR;
@@ -527,12 +530,8 @@ static int atop_response_result_parse_cjson(const uint8_t *input, size_t ilen, a
 
       /* param encode */
       size_t encode_len = 0;
-      size_t path_buffer_remain = (path_buffer_len < MAX_URL_LENGTH) ? (MAX_URL_LENGTH - path_buffer_len) : 0;
-      if (path_buffer_remain == 0) {
-          pal->free(path_buffer);
-          return OPRT_COMMUNICATION_ERROR;
-      }
-      rt = atop_url_params_encode(pal, (char *)request->key, params, idx, path_buffer + path_buffer_len, path_buffer_remain,
+      size_t path_buffer_remain = path_buffer_size - (size_t)path_buffer_len;
+      rt = atop_url_params_encode(pal, request->key, params, idx, path_buffer + path_buffer_len, path_buffer_remain,
                                   &encode_len);
       if (rt != OPRT_OK) {
           IOT_LOGE("url param encode error:%d", rt);

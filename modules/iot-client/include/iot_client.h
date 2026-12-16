@@ -235,6 +235,9 @@ typedef void (*iot_reset_callback_t)(iot_reset_type_t type, void *user_data);
  */
 typedef void (*iot_ota_confirm_callback_t)(int channel, void *user_data);
 
+/** Maximum IANA time zone ID length in bytes, excluding the terminating NUL. */
+#define IOT_TIME_ZONE_ID_MAX_LEN 63
+
 /**
  * @brief IoT client configuration structure
  */
@@ -286,6 +289,8 @@ typedef struct {
     iot_ota_confirm_callback_t ota_confirm_callback; // APP-confirmed OTA (protocol 15) callback
     void *ota_confirm_user_data;                      // Opaque pointer passed back to ota_confirm_callback
     const char *sw_ver;            // Application firmware version (e.g. "1.2.3"); NULL = use SDK default IOT_SDK_SW_VER
+    iot_region_t region;          // Data centre for Activation without a provisioning token (default: AY)
+    const char *time_zone_id;      // Optional IANA ID for Activation options
 } iot_on_boarding_config_t;
 
 
@@ -329,6 +334,7 @@ struct iot_dp_context;
 
     struct iot_dp_context *dp;    // DP layer state; points into dp_storage, NULL when inactive
     void *dp_storage[IOT_DP_CONTEXT_STORAGE / sizeof(void *)]; // inline storage for *dp (no heap)
+    char time_zone_id[IOT_TIME_ZONE_ID_MAX_LEN + 1]; // IANA ID from Activation, for application use
  } iot_client_t;
 
 /**
@@ -368,6 +374,20 @@ IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t
  * @return Pointer to iot_client_t on success, NULL on error
  */
 IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boarding_config_t *config, const char *token);
+
+/**
+ * @brief Activate with factory credentials without a provisioning token.
+ *
+ * Set region and env in @p config for the target data centre. The SDK sends
+ * the fixed ATOP token "open_sdk" and sets "opensdk":true in options.
+ * After Activation, the returned client retains its credentials and schema
+ * if the first device MQTT connection fails. Call iot_client_connect() to
+ * retry, or set mqtt_disable_auto_connect to connect after persistence.
+ *
+ * @param config On-boarding configuration with uuid, authkey, and product_key.
+ * @return Activated client on success, NULL on Activation or initialization error.
+ */
+IOT_API iot_client_t *iot_client_init_on_boarding_without_token(const iot_on_boarding_config_t *config);
 
 /**
  * @brief Tell the cloud this device is resetting (unbind), then destroy the client.

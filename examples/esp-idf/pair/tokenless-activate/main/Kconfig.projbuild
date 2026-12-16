@@ -1,0 +1,37 @@
+menu "Tokenless activation example"
+
+    config TOKENLESS_DEVICE_UUID
+        string "Device UUID"
+        default ""
+
+    config TOKENLESS_AUTH_KEY
+        string "Device Auth Key"
+        default ""
+
+    config TOKENLESS_PRODUCT_KEY
+        string "Product identifier"
+        default ""
+
+    config TOKENLESS_REGION
+        int "Tuya data centre"
+        range 0 6
+        default 0
+        help
+            0 = AY (China), 1 = AZ, 2 = UEAZ, 3 = EU, 4 = WEAZ,
+            5 = IN, 6 = SG. Select the region for the device.
+
+    config TOKENLESS_TIME_ZONE_ID
+        string "Device time zone ID"
+        default ""
+        help
+            Enter an IANA time zone ID such as Asia/Shanghai. The SDK sends it
+            as timeZoneId in the Activation options. Leave empty to omit the field.
+
+    config TOKENLESS_SETUP_PASSWORD
+        string "SoftAP setup password"
+        default ""
+        help
+            Enter an 8 to 63 character password. This example also uses it
+            as the Espressif provisioning proof of possession.
+
+endmenu

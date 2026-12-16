@@ -574,6 +574,8 @@ static int test_report_init_versions_reports_both(void)
     unlink(g_record_path);
     iot_client_t client;
     shape_report_client(&client);
+    strcpy(client.devid, "ci_report_tz");
+    strcpy(client.time_zone_id, "Asia/Shanghai");
     iot_client_config_t cfg = {0};
     cfg.sw_ver = "1.0.0-msgtest";
 

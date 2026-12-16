@@ -12,7 +12,8 @@
  * @brief Device activation request structure
  */
  typedef struct {
-    const char *token;        // Token
+    const char *token;        // Provisioning token for QR code or token Activation
+    bool opensdk;             // Use the fixed ATOP token and OpenSDK option
     const char *sw_ver;       // Software version
     const char *product_key;  // Product key
     const char *pv;           // Protocol version
@@ -30,6 +31,7 @@
     uint16_t port;            // Server port (optional, defaults to TUYA_DEFAULT_PORT)
     const char *cacert;       // CA certificate PEM content
     tls_cert_bundle_attach_fn cert_bundle_attach; // Platform cert-bundle callback
+    const char *time_zone_id;
 } activite_request_t;
 
 typedef struct   {

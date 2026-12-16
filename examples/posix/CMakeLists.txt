@@ -71,6 +71,10 @@ add_custom_command(TARGET activate_demo POST_BUILD
         "$<TARGET_FILE_DIR:activate_demo>/activate-demo.sh"
 )
 
+# -- pair / tokenless-activate -----------------------------------------------
+add_executable(tokenless_activate_demo "${CMAKE_CURRENT_SOURCE_DIR}/pair/tokenless-activate/tokenless_activate_demo.c")
+target_link_libraries(tokenless_activate_demo PRIVATE tuya_iot_client)
+
 # -- pair / scan-by-app ------------------------------------------------------
 add_executable(scan_by_app_pair_demo
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/scan-by-app/scan_by_app_pair_demo.c"
