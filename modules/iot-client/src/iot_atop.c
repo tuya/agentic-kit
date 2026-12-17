@@ -31,24 +31,6 @@ _Static_assert(IOT_ATOP_ERROR_CODE_LEN >= ATOP_ERROR_CODE_LEN,
 _Static_assert(IOT_ATOP_ERROR_MSG_LEN >= ATOP_ERROR_MSG_LEN,
                "public error_msg buffer must not truncate the envelope's");
 
-/* A generic call forwards the caller's body untouched, so the only thing worth
- * checking locally is that it is a JSON object at all. Catching a typo here
- * saves an HTTPS round trip, and the cloud's rejection reason for malformed
- * input is far less specific than "your JSON does not parse". */
-static int atop_body_is_json_object(const char *data)
-{
-    /* require_null_terminated: plain cJSON_Parse() stops at the first complete
-     * value and would wave through "{}garbage" -- exactly the snprintf-slip
-     * class this check exists to catch locally. */
-    cJSON *root = cJSON_ParseWithOpts(data, NULL, 1);
-    if (root == NULL) {
-        return OPRT_INVALID_PARAMETER;
-    }
-    bool is_object = cJSON_IsObject(root);
-    cJSON_Delete(root);
-    return is_object ? OPRT_OK : OPRT_INVALID_PARAMETER;
-}
-
 static int iot_atop_validate_call(const iot_client_t *client, const char *api,
                                   const char *version)
 {
@@ -133,11 +115,6 @@ int iot_atop_call(iot_client_t *client,
     const char *body = (request->data != NULL && request->data[0] != '\0')
                            ? request->data
                            : "{}";
-    rc = atop_body_is_json_object(body);
-    if (rc != OPRT_OK) {
-        IOT_LOGE("iot_atop_call: data is not a JSON object");
-        return rc;
-    }
     uint32_t timestamp = (uint32_t)(client->pal->wal_clock_time() / 1000U);
     cJSON *result = NULL;
     iot_atop_rejection_t rejection = {0};
@@ -155,38 +132,46 @@ int iot_atop_call(iot_client_t *client,
     return rc;
 }
 int iot_atop_call_json(iot_client_t *client, const char *api, const char *version,
-                       cJSON *body, cJSON **result, iot_atop_rejection_t *rejection)
+                       cJSON *data, cJSON **result, iot_atop_rejection_t *rejection)
 {
     if (result) *result = NULL;
     if (rejection) memset(rejection, 0, sizeof(*rejection));
     int rc = iot_atop_validate_call(client, api, version);
     if (rc != OPRT_OK) {
-        cJSON_Delete(body);
+        cJSON_Delete(data);
         return rc;
     }
-    if (!result || !body || !cJSON_IsObject(body)) {
-        cJSON_Delete(body);
+    if (!result) {
+        cJSON_Delete(data);
+        return OPRT_INVALID_PARAMETER;
+    }
+    if (!data) {
+        data = cJSON_CreateObject();
+        if (!data) return OPRT_MALLOC_FAILED;
+    }
+    if (!cJSON_IsObject(data)) {
+        cJSON_Delete(data);
         return OPRT_INVALID_PARAMETER;
     }
 
-    /* The cloud requires the body timestamp to equal the signed URL timestamp.
+    /* The cloud requires the data timestamp to equal the signed URL timestamp.
      * Source both from this one PAL read so a second-boundary rollover cannot
      * produce two different values. */
     uint32_t utc_sec = (uint32_t)(client->pal->wal_clock_time() / 1000U);
-    cJSON_DeleteItemFromObjectCaseSensitive(body, "t");
-    if (!cJSON_AddNumberToObject(body, "t", (double)utc_sec)) {
-        cJSON_Delete(body);
+    cJSON_DeleteItemFromObjectCaseSensitive(data, "t");
+    if (!cJSON_AddNumberToObject(data, "t", (double)utc_sec)) {
+        cJSON_Delete(data);
         return OPRT_MALLOC_FAILED;
     }
 
-    char *data = cJSON_PrintUnformatted(body);
-    cJSON_Delete(body);
-    if (!data) return OPRT_MALLOC_FAILED;
+    char *json_data = cJSON_PrintUnformatted(data);
+    cJSON_Delete(data);
+    if (!json_data) return OPRT_MALLOC_FAILED;
 
     int32_t server_time = 0;
-    rc = iot_atop_call_internal(client, api, version, data, utc_sec,
+    rc = iot_atop_call_internal(client, api, version, json_data, utc_sec,
                                 result, rejection, &server_time);
-    cJSON_free(data);
+    cJSON_free(json_data);
     return rc;
 }
 

@@ -219,34 +219,6 @@ static int test_requires_device_credentials(void)
     return 0;
 }
 
-/* A malformed body is caught locally, before spending an HTTPS round trip. */
-static int test_body_must_be_json_object(void)
-{
-    iot_atop_response_t resp = {0};
-    const char *bad_bodies[] = {
-        "{not json",
-        "[1,2,3]",      /* valid JSON, but an array is not a request body */
-        "\"string\"",
-        "42",
-        "{}garbage",    /* trailing garbage after a complete value */
-        "{\"t\":1}}",
-    };
-
-    for (size_t i = 0; i < sizeof(bad_bodies) / sizeof(bad_bodies[0]); i++) {
-        iot_atop_request_t req = { .api = "tuya.device.meta.save",
-                                   .version = "1.0",
-                                   .data = bad_bodies[i] };
-        int rt = iot_atop_call(&g_client, &req, &resp);
-        if (rt != OPRT_INVALID_PARAMETER) {
-            printf("  body %zu (%s) returned %d, expected OPRT_INVALID_PARAMETER\n",
-                   i, bad_bodies[i], rt);
-            iot_atop_response_free(&g_client, &resp);
-            return -1;
-        }
-    }
-    return 0;
-}
-
 /* ---------- iot_atop_call: round trips ---------- */
 
 static int test_call_returns_result_json(void)
@@ -833,6 +805,17 @@ static int test_call_json_returns_parsed_result(void)
     return ok ? 0 : -1;
 }
 
+static int test_call_json_defaults_null_data_to_object(void)
+{
+    cJSON *result = NULL;
+    iot_atop_rejection_t rejection;
+    int rc = iot_atop_call_json(&g_client, "tuya.device.schema.newest.get", "1.0", NULL,
+                                &result, &rejection);
+    int ok = rc == OPRT_OK && cJSON_IsArray(result) && rejection.code[0] == '\0';
+    cJSON_Delete(result);
+    return ok ? 0 : -1;
+}
+
 static uint64_t valid_wall_ms(void)
 {
     return 1700000001000ULL;
@@ -905,7 +888,6 @@ int main(void)
     RUN_TEST(test_null_params);
     RUN_TEST(test_api_and_version_required);
     RUN_TEST(test_requires_device_credentials);
-    RUN_TEST(test_body_must_be_json_object);
     RUN_TEST(test_binding_status_request_guards);
 
     /* Round trips */
@@ -915,6 +897,7 @@ int main(void)
     RUN_TEST(test_peer_rejects_invalid_signature);
     RUN_TEST(test_call_returns_result_json);
     RUN_TEST(test_call_json_returns_parsed_result);
+    RUN_TEST(test_call_json_defaults_null_data_to_object);
     RUN_TEST(test_call_json_injects_body_timestamp);
     RUN_TEST(test_call_returns_json_array);
     RUN_TEST(test_null_body_defaults_to_empty_object);

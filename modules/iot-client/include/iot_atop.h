@@ -29,10 +29,9 @@
  *
  * ## Request bodies are passed through verbatim
  *
- * The body is not rewritten, so it must already carry whatever the interface
- * requires — including the `t` timestamp field that most ATOP interfaces expect
- * inside the body. It is validated only as far as "parses as a JSON object", to
- * turn a typo into an immediate error instead of an HTTPS round trip.
+ * The body is not parsed or rewritten, so it must already carry whatever the
+ * interface requires — including the `t` timestamp field that most ATOP
+ * interfaces expect inside the body.
  *
  * ## Example
  *
@@ -112,7 +111,7 @@ typedef struct {
  *   result JSON, or is NULL when the cloud returned no result.
  * - `OPRT_ATOP_BUSINESS_ERROR` — the call reached the cloud and was rejected.
  *   `response->error_code` / `error_msg` say why.
- * - `OPRT_INVALID_PARAMETER` — bad arguments, or `data` is not a JSON object.
+ * - `OPRT_INVALID_PARAMETER` — bad arguments.
  * - `OPRT_UNINITIALIZED` — the client has no device credentials yet.
  * - anything else — transport-level failure (DNS, TLS, HTTP, decrypt).
  *
@@ -143,7 +142,7 @@ IOT_API int iot_atop_call(iot_client_t *client,
  * @param[in]  client    Activated IoT client.
  * @param[in]  api       ATOP interface name.
  * @param[in]  version   ATOP interface version.
- * @param[in]  body      Request JSON object; consumed by this function.
+ * @param[in]  data      Request JSON object; consumed by this function.
  * @param[out] result    Caller-owned parsed result on OPRT_OK.
  * @param[out] rejection Optional cloud rejection details.
  * @return see iot_atop_call() for the common ATOP return-code meanings; this
@@ -151,7 +150,7 @@ IOT_API int iot_atop_call(iot_client_t *client,
  *         unavailable.
  */
 IOT_API int iot_atop_call_json(iot_client_t *client, const char *api,
-                               const char *version, cJSON *body,
+                               const char *version, cJSON *data,
                                cJSON **result, iot_atop_rejection_t *rejection);
 
 /**
