@@ -213,11 +213,6 @@ fail:
     return -1;
 }
 
-static int authorized(const tuya_ble_prov_state_t *state)
-{
-    return state && state->cfg.local_key && state->authenticated && state->paired;
-}
-
 static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
                    bool with_time, uint32_t utc_seconds, bool query_response,
                    tuya_ble_dp_report_target_t target)
@@ -227,9 +222,9 @@ static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
     size_t plaintext_cap = ((TUYA_BLE_TX_BUF_SIZE - DP_PACKET_OVERHEAD) / 16) * 16;
     if (target != TUYA_BLE_DP_REPORT_CLOUD_AND_PANEL && target != TUYA_BLE_DP_REPORT_PANEL_ONLY)
         return -1;
-    if (!authorized(state)) {
-        TUYA_BLE_HAL_LOGW("[DP] report dropped: not authorized (paired=%d authed=%d)",
-                          state ? state->paired : 0, state ? state->authenticated : 0);
+    if (!tuya_ble_prov_is_bound_session_ready(state)) {
+        TUYA_BLE_HAL_LOGW("[DP] report dropped: not authorized (session=%d paired=%d)",
+                          state ? (int)state->session : -1, state ? state->paired : 0);
         return -1;
     }
     if (state->dp_report_sn == UINT32_MAX) {
@@ -309,10 +304,10 @@ static int query_ids_valid(const uint8_t *ids, size_t count)
 int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                          const uint8_t *data, uint16_t len)
 {
-    if (!authorized(state) || (len && !data)) {
+    if (!tuya_ble_prov_is_bound_session_ready(state) || (len && !data)) {
         TUYA_BLE_HAL_LOGW("[DP] cmd=0x%04X len=%u dropped: %s", cmd, (unsigned)len,
                           state == NULL ? "null state"
-                          : !state->authenticated || !state->paired ? "not authorized"
+                          : !tuya_ble_prov_is_bound_session_ready(state) ? "not authorized"
                           : "null data");
         return -1;
     }

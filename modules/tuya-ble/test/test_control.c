@@ -25,7 +25,7 @@ typedef struct {
     uint8_t packets[PACKETS][1024];
     size_t lengths[PACKETS], total, used, budget;
     unsigned complete, next, notifications, entropy;
-    int busy, bad, write_rc, query_rc, entropy_fail;
+    int busy, bad, write_rc, query_rc, entropy_fail, send_fail;
     unsigned writes, queries;
     uint8_t written_tlv[512], queried_ids[256];
     size_t written_len, queried_count;
@@ -80,6 +80,7 @@ static int capture(const uint8_t *p, uint16_t n, void *ctx)
 {
     control_peer_t *peer = ctx;
     if (peer->busy) return TUYA_BLE_SEND_BUSY;
+    if (peer->send_fail) return -1;
     size_t offset = 0;
     uint32_t part;
     if (n > peer->budget || peer->complete >= PACKETS || read_varint(p, n, &offset, &part)) goto bad;
@@ -289,13 +290,13 @@ static int pair_bound(tuya_ble_prov_state_t *state, control_peer_t *peer, uint8_
     size_t len;
     CHECK(key14(first) == 0);
     CHECK(receive(state, 14, first, 0, 1, request, sizeof(request)) == 0);
-    CHECK(peer->complete == 1 && state->handshake_ready && !state->authenticated);
+    CHECK(peer->complete == 1 && state->session == TUYA_BLE_SESSION_HANDSHAKEN);
     CHECK(response(peer, 0, first, 14, 0, 1, data, &len) == 0);
     CHECK(len >= 12 && data[2] == 4 && data[3] == 8 && data[5] == 1);
     memcpy(material, local_key, 16); memcpy(material + 16, secret_key, 16); memcpy(material + 32, data + 6, 6);
     CHECK(mbedtls_md5(material, sizeof(material), key) == 0);
     CHECK(receive(state, 15, key, 1, 2, identity, 16) == 0);
-    CHECK(state->authenticated && state->paired && peer->complete >= 2);
+    CHECK(state->session == TUYA_BLE_SESSION_PAIRED && state->paired && peer->complete >= 2);
     CHECK(response(peer, 1, key, 15, 1, 2, data, &len) == 0 && len == 1 && data[0] == 2);
     CHECK(peer->notifications > 10); /* Every direction uses the default low MTU. */
     clear_packets(peer);
@@ -318,13 +319,13 @@ static int unbound_handshake(tuya_ble_prov_state_t *state, control_peer_t *peer,
     size_t len;
     CHECK(setup(state, peer, 0) == 0 && key11(first) == 0);
     CHECK(receive(state, 11, first, 0, 1, request, sizeof(request)) == 0);
-    CHECK(peer->complete == 1 && state->handshake_ready && !state->authenticated);
+    CHECK(peer->complete == 1 && state->session == TUYA_BLE_SESSION_HANDSHAKEN);
     CHECK(response(peer, 0, first, 11, 0, 1, data, &len) == 0);
     CHECK(len >= 12 && data[5] == 0);
     memcpy(material, first, 16); memcpy(material + 16, data + 6, 6);
     CHECK(mbedtls_md5(material, sizeof(material), key) == 0);
     CHECK(receive(state, 12, key, 1, 2, identity, 16) == 0);
-    CHECK(state->authenticated && state->paired && peer->complete >= 2);
+    CHECK(state->session == TUYA_BLE_SESSION_PAIRED && state->paired && peer->complete >= 2);
     CHECK(response(peer, 1, key, 12, 1, 2, data, &len) == 0 && len == 1 && data[0] == 0);
     clear_packets(peer);
     return 0;
@@ -449,7 +450,7 @@ static int invalid_batches_are_atomic(void)
         CHECK(tuya_ble_dp_validate(tlv, n) != 0);
         CHECK(tuya_ble_dp_to_json(tlv, n, json, sizeof(json), &written) != 0 && written == 0 && json[0] == 0);
         CHECK(receive(&state, 15, key, 0x27, i + 3, command, dp_command(command, tlv, n)) == 0);
-        CHECK(peer.writes == 0 && peer.complete == i + 1 && state.authenticated);
+        CHECK(peer.writes == 0 && peer.complete == i + 1 && state.session == TUYA_BLE_SESSION_PAIRED);
         CHECK(response(&peer, i, key, 15, 0x27, i + 3, reply, &len) == 0);
         CHECK(len == 6 && !memcmp(reply, command, 5) && reply[5] != 0);
     }
@@ -465,11 +466,11 @@ static int unauthorized_modes_and_credentials(void)
     size_t len = dp_command(command, all_types, sizeof(all_types));
     CHECK(setup(&state, &peer, 1) == 0 && key14(initial) == 0);
     CHECK(receive(&state, 14, initial, 0x27, 1, command, len) == 0);
-    CHECK(!peer.writes && !peer.complete && !state.authenticated && !state.last_rx_sn);
+    CHECK(!peer.writes && !peer.complete && state.session == TUYA_BLE_SESSION_IDLE && !state.last_rx_sn);
     CHECK(receive(&state, 0, NULL, 0x27, 2, command, len) == 0);
     CHECK(!peer.writes && !peer.complete && !state.last_rx_sn);
     CHECK(receive(&state, 14, initial, 0, 3, request, sizeof(request)) == 0);
-    CHECK(peer.complete == 1 && state.handshake_ready && !state.authenticated);
+    CHECK(peer.complete == 1 && state.session == TUYA_BLE_SESSION_HANDSHAKEN);
     uint8_t material[38];
     memcpy(material, local_key, 16); memcpy(material + 16, secret_key, 16); memcpy(material + 32, state.pair_rand, 6);
     CHECK(mbedtls_md5(material, sizeof(material), key) == 0);
@@ -484,7 +485,7 @@ static int unauthorized_modes_and_credentials(void)
     CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) == 0);
     CHECK(peer.complete == 1); /* Invalid modes do not destroy the authenticated session. */
     CHECK(setup(&state, &peer, 0) == 0);
-    CHECK(receive(&state, 14, initial, 0, 1, request, sizeof(request)) == 0 && !peer.complete && !state.handshake_ready);
+    CHECK(receive(&state, 14, initial, 0, 1, request, sizeof(request)) == 0 && !peer.complete && state.session == TUYA_BLE_SESSION_IDLE);
     CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) != 0 && !peer.complete);
     /* Completing provisioning Pairing still cannot authorize activated control. */
     uint8_t provisioning_material[64], response_data[512];
@@ -498,7 +499,7 @@ static int unauthorized_modes_and_credentials(void)
     memcpy(provisioning_material, initial, 16);
     memcpy(provisioning_material + 16, response_data + 6, 6);
     CHECK(mbedtls_md5(provisioning_material, 22, key) == 0);
-    CHECK(receive(&state, 12, key, 1, 3, identity, 16) == 0 && state.authenticated && state.paired);
+    CHECK(receive(&state, 12, key, 1, 3, identity, 16) == 0 && state.session == TUYA_BLE_SESSION_PAIRED && state.paired);
     CHECK(response(&peer, 1, key, 12, 1, 3, response_data, &response_len) == 0 && response_len == 1 && response_data[0] == 0);
     clear_packets(&peer);
     CHECK(receive(&state, 12, key, 0x27, 4, command, len) == 0 && !peer.writes && !peer.complete);
@@ -582,7 +583,7 @@ static int close_and_device_info_require_fresh_pairing(void)
     size_t n = dp_command(command, all_types, sizeof(all_types));
     uint32_t generation = state.connection_generation;
     tuya_ble_prov_close(&state);
-    CHECK(!state.authenticated && !state.paired && !state.handshake_ready);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !state.paired);
     CHECK(state.connection_generation != generation);
     generation = state.connection_generation;
     CHECK(receive(&state, 15, key, 0x27, 3, command, n) == 0 && !peer.writes && !peer.complete);
@@ -593,12 +594,12 @@ static int close_and_device_info_require_fresh_pairing(void)
     memcpy(material, local_key, 16); memcpy(material + 16, secret_key, 16); memcpy(material + 32, reply + 6, 6);
     uint8_t fresh[16];
     CHECK(mbedtls_md5(material, sizeof(material), fresh) == 0 && memcmp(fresh, key, 16));
-    CHECK(receive(&state, 15, fresh, 1, 5, identity, 16) == 0 && state.authenticated);
+    CHECK(receive(&state, 15, fresh, 1, 5, identity, 16) == 0 && state.session == TUYA_BLE_SESSION_PAIRED);
     clear_packets(&peer);
     generation = state.connection_generation;
     CHECK(receive(&state, 14, initial, 0, 6, request, sizeof(request)) == 0 && peer.complete == 1);
     CHECK(state.connection_generation != generation);
-    CHECK(state.handshake_ready && !state.authenticated && !state.paired);
+    CHECK(state.session == TUYA_BLE_SESSION_HANDSHAKEN && !state.paired);
     CHECK(tuya_ble_send_voice_control(&state, TUYA_BLE_VOICE_OP_REQUEST_START) != 0);
     CHECK(tuya_ble_send_voice_frame(&state, 1, TUYA_BLE_VOICE_FORMAT_OPUS, command, 1, false) != 0);
     CHECK(peer.complete == 1);
@@ -637,7 +638,7 @@ static int bound_entropy_failure(void)
     CHECK(setup(&state, &peer, 1) == 0 && key14(initial) == 0);
     peer.entropy_fail = 1;
     CHECK(receive(&state, 14, initial, 0, 1, request, sizeof(request)) == 0);
-    CHECK(!state.handshake_ready && !state.authenticated && !peer.complete);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !peer.complete);
     uint8_t zero[6] = {0};
     CHECK(!memcmp(state.pair_rand, zero, sizeof(zero)));
     CHECK(handshake(&state, &peer, key) == 0);
@@ -647,7 +648,7 @@ static int bound_entropy_failure(void)
     CHECK(!peer.complete && !state.tx_count && state.dp_report_sn == report_sn);
     uint32_t generation = state.connection_generation;
     CHECK(receive(&state, 14, initial, 0, 4, request, sizeof(request)) == 0);
-    CHECK(!state.handshake_ready && !state.authenticated && !state.paired && !peer.complete);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !state.paired && !peer.complete);
     CHECK(state.connection_generation != generation);
     return 0;
 }
@@ -942,28 +943,28 @@ static int unbind_restores_unbound_form(void)
     state.cfg.unbound = unbound_notification;
     peer.entropy_fail = 1;
     CHECK(receive(&state, 15, key15, 5, 4, NULL, 0) == 0);
-    CHECK(state.cfg.local_key && !state.unbind_pending && !peer.unbound_called && peer.complete == 1);
+    CHECK(state.cfg.local_key && state.session == TUYA_BLE_SESSION_PAIRED && !peer.unbound_called && peer.complete == 1);
     peer.entropy_fail = 0;
     peer.busy = 1;
     CHECK(receive(&state, 15, key15, 5, 5, NULL, 0) == 0);
-    CHECK(state.cfg.local_key && state.unbind_pending && !peer.unbound_called && peer.complete == 1);
+    CHECK(state.cfg.local_key && state.session == TUYA_BLE_SESSION_UNBIND_PENDING && !peer.unbound_called && peer.complete == 1);
     peer.busy = 0;
     CHECK(tuya_ble_prov_tx_ready(&state) == 0 && peer.complete == 2);
     CHECK(response(&peer, 1, key15, 15, 5, 5, data, &len) == 0 && len == 1 && data[0] == 0);
     CHECK(peer.unbound_called == 1);
     CHECK(state.cfg.local_key == NULL && state.cfg.secret_key == NULL);
-    CHECK(!state.handshake_ready && !state.paired && !state.authenticated);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !state.paired);
     CHECK(!(state.rsp_data[7] & 128) && memcmp(state.adv_data + 15, product, 16) == 0);
     /* The unbound handshake takes over on the same state. */
     clear_packets(&peer);
     CHECK(key11(key11v) == 0);
     CHECK(receive(&state, 11, key11v, 0, 6, request, sizeof(request)) == 0);
-    CHECK(state.handshake_ready && peer.complete == 1);
+    CHECK(state.session == TUYA_BLE_SESSION_HANDSHAKEN && peer.complete == 1);
     CHECK(response(&peer, 0, key11v, 11, 0, 6, data, &len) == 0 && data[5] == 0);
     memcpy(material, key11v, 16); memcpy(material + 16, data + 6, 6);
     CHECK(mbedtls_md5(material, sizeof(material), key12) == 0);
     CHECK(receive(&state, 12, key12, 1, 7, identity, 16) == 0);
-    CHECK(state.authenticated && state.paired);
+    CHECK(state.session == TUYA_BLE_SESSION_PAIRED && state.paired);
     /* Device reset acknowledges identically. */
     CHECK(handshake(&state, &peer, key15) == 0);
     CHECK(receive(&state, 15, key15, 6, 6, NULL, 0) == 0);
@@ -989,17 +990,17 @@ static int unbind_durable_prepare(void)
     peer.prepare_unbind_rc = 0;
     peer.busy = 1;
     CHECK(receive(&state, 15, key15, 5, 4, NULL, 0) == 0);
-    CHECK(peer.prepare_unbind_called == 2 && peer.complete == 1 && state.unbind_pending);
+    CHECK(peer.prepare_unbind_called == 2 && peer.complete == 1 && state.session == TUYA_BLE_SESSION_UNBIND_PENDING);
     CHECK(state.cfg.local_key && !peer.unbound_called);
     tuya_ble_prov_close(&state);
-    CHECK(peer.unbound_called == 1 && !state.cfg.local_key && !state.unbind_pending);
+    CHECK(peer.unbound_called == 1 && !state.cfg.local_key && state.session == TUYA_BLE_SESSION_IDLE);
 
     CHECK(handshake(&state, &peer, key15) == 0);
     state.cfg.prepare_unbind = prepare_unbind;
     peer.entropy_fail = 1;  /* The durable marker is installed, but no ACK can be sent. */
     CHECK(receive(&state, 15, key15, 6, 3, NULL, 0) == 0);
     CHECK(peer.prepare_unbind_called == 1 && peer.unbound_called == 1 && !state.cfg.local_key);
-    CHECK(!state.unbind_pending && !peer.complete);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !peer.complete);
     return 0;
 }
 
@@ -1399,7 +1400,7 @@ static int bound_session_ignores_activation_delivery(void)
     CHECK(receive(&state, 15, key15, 0x001B, 3,
                   activation_payload, strlen(activation_payload)) == 0);
     CHECK(!peer.activations && !peer.complete && state.last_rx_sn == 2);
-    CHECK(state.handshake_bound && state.authenticated && state.paired);
+    CHECK(tuya_ble_prov_is_bound_session_ready(&state));
     CHECK(strcmp(state.cfg.local_key, local_key) == 0);
     CHECK(strcmp(state.cfg.secret_key, secret_key) == 0);
     CHECK(receive(&state, 15, key15, 3, 3, NULL, 0) == 0);
@@ -1499,7 +1500,7 @@ static int single_mode_pair_rejects_bad_binding(void)
         CHECK(receive(&state, 12, key12, 1, 2, binding, binding_len) == 0);
         CHECK(peer.activations == (bad == 7 ? 1u : 0u) && peer.complete == 1);
         CHECK(response(&peer, 0, key12, 12, 1, 2, reply, &len) == 0 && len == 1 && reply[0] == 1);
-        CHECK(!state.cfg.local_key && !(state.rsp_data[7] & 128) && !state.authenticated);
+        CHECK(!state.cfg.local_key && !(state.rsp_data[7] & 128) && state.session == TUYA_BLE_SESSION_HANDSHAKEN);
     }
     return 0;
 }
@@ -1512,7 +1513,7 @@ static int single_mode_ble_id_pair_stays_unbound(void)
     size_t len;
     CHECK(single_mode_device_info(&state, &peer, key12) == 0);
     CHECK(receive(&state, 12, key12, 1, 2, identity, 16) == 0);
-    CHECK(state.authenticated && !state.cfg.local_key && peer.complete == 1 && !peer.activations);
+    CHECK(state.session == TUYA_BLE_SESSION_PAIRED && !state.cfg.local_key && peer.complete == 1 && !peer.activations);
     CHECK(response(&peer, 0, key12, 12, 1, 2, reply, &len) == 0 && reply[0] == 0);
     CHECK(receive(&state, 12, key12, 0x001B, 3,
                   activation_payload, strlen(activation_payload)) == 0);
@@ -1535,7 +1536,7 @@ static int wifi_pair_does_not_install_ble_binding(void)
     CHECK(make_pair_binding(binding, 0) == 0);
     clear_packets(&peer);
     CHECK(receive(&state, 12, key12, 1, 2, binding, 82) == 0);
-    CHECK(state.authenticated && !state.cfg.local_key && !peer.activations && peer.complete == 2);
+    CHECK(state.session == TUYA_BLE_SESSION_PAIRED && !state.cfg.local_key && !peer.activations && peer.complete == 2);
     return 0;
 }
 
@@ -1599,7 +1600,7 @@ static int passthrough_is_gated_and_bounded(void)
         CHECK(tuya_ble_send_passthrough(&state, data, 1) < 0);
         CHECK(!peer.passthrough_events && !peer.complete && state.last_rx_sn == 1);
         CHECK(receive(&state, mode, key, 1, 2, identity, 16) == 0);
-        CHECK(state.authenticated && state.paired);
+        CHECK(state.session == TUYA_BLE_SESSION_PAIRED && state.paired);
         clear_packets(&peer);
         CHECK(receive(&state, initial_mode, first, 0x1d, 3, data, 1) == 0);
         CHECK(receive(&state, 0, NULL, 0x1d, 3, data, 1) == 0);
@@ -1691,6 +1692,66 @@ static int bind_api_validation(void)
     return 0;
 }
 
+static int bound_session_ready_tracks_lifecycle(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key14v[16], key15[16], key12[16], request[] = {0, 244};
+
+    CHECK(!tuya_ble_prov_is_bound_session_ready(NULL));
+
+    /* Unbound and unbound-paired states are never ready for bound control. */
+    CHECK(setup(&state, &peer, 0) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    CHECK(unbound_handshake(&state, &peer, key12) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    /* In-session bind requires a fresh bound handshake before becoming ready. */
+    CHECK(tuya_ble_prov_bind(&state, local_key, secret_key) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+
+    /* Bound state is not ready before handshake, after device-info alone, or
+     * via the compatibility set_paired() setter. */
+    CHECK(setup(&state, &peer, 1) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    tuya_ble_prov_set_paired(&state, true);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    CHECK(key14(key14v) == 0);
+    CHECK(receive(&state, 14, key14v, 0, 1, request, sizeof(request)) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+
+    /* Full bound handshake + cryptographic Pairing makes the session ready. */
+    CHECK(handshake(&state, &peer, key15) == 0);
+    CHECK(tuya_ble_prov_is_bound_session_ready(&state));
+
+    /* A pending Unbind (ACK queued under backpressure) clears readiness immediately. */
+    state.cfg.unbound = unbound_notification;
+    peer.busy = 1;
+    CHECK(receive(&state, 15, key15, 5, 3, NULL, 0) == 0);
+    CHECK(state.session == TUYA_BLE_SESSION_UNBIND_PENDING && !tuya_ble_prov_is_bound_session_ready(&state));
+    peer.busy = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+
+    /* Close clears readiness on a paired bound session. */
+    CHECK(handshake(&state, &peer, key15) == 0);
+    CHECK(tuya_ble_prov_is_bound_session_ready(&state));
+    tuya_ble_prov_close(&state);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+
+    /* A fatal send closes the session even while the Pairing ACK is built. */
+    CHECK(setup(&state, &peer, 1) == 0);
+    CHECK(receive(&state, 14, key14v, 0, 1, request, sizeof(request)) == 0);
+    uint8_t material[38];
+    memcpy(material, local_key, 16);
+    memcpy(material + 16, secret_key, 16);
+    memcpy(material + 32, state.pair_rand, 6);
+    CHECK(mbedtls_md5(material, sizeof(material), key15) == 0);
+    peer.send_fail = 1;
+    CHECK(receive(&state, 15, key15, 1, 2, identity, 16) == 0);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !state.paired);
+    return 0;
+}
+
 int test_control(void)
 {
     unsigned passed = 0;
@@ -1727,6 +1788,7 @@ int test_control(void)
     RUN(unbind_restores_unbound_form);
     RUN(unbind_durable_prepare);
     RUN(bind_api_validation);
+    RUN(bound_session_ready_tracks_lifecycle);
     RUN(passthrough_roundtrip);
     RUN(passthrough_is_gated_and_bounded);
     RUN(passthrough_backpressure_copies_payloads);

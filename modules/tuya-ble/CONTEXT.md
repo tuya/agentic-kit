@@ -314,6 +314,9 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
 
 ## Invariants
 
+- The Session phase tracks device-info, cryptographic Pairing, and pending
+  WiFi credential or Unbind ACKs. Applications query Bound control readiness
+  with `tuya_ble_prov_is_bound_session_ready()` on the BLE owner.
 - In Provisioning, credential delivery and inbound big-data require cryptographic
   Pairing and KEY_12. In Bound control those commands are disabled; DP writes
   (`0x0027`) and queries (`0x0003`) require cryptographic Pairing and KEY_15.

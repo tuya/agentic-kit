@@ -47,6 +47,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
   - Ports using the native Win32 runtime must remap `AGENTIC_KIT_LOG` instead of relying on the default sink.
 - tuya-ble — single-mode Pairing requires a nonempty firmware schema, and unbound advertising supports product identifiers from 8 to 16 bytes (GitLab MR !8, GitHub PR #49).
   - Rebuild consumers for the updated BLE config and state layouts.
+  - Use `tuya_ble_prov_is_bound_session_ready()` to check whether the current session is ready for Bound control.
 - **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
   - Run MQTT processing to send queued messages. A full publish queue returns `OPRT_MQTT_QUEUE_FULL`.
 - ci — GitLab pipelines run the same job set at three moments: merge-request events (a detached pipeline on the MR head, satisfying the project's "Pipelines must succeed" gate), `master`/`main` pushes (the merge itself, plus `pages`), and manual pipelines (`IS_RELEASE=true` releases skip the history gitleaks scan); bare branch and tag pushes no longer run GitLab CI — open the MR (GitHub's push CI still covers `feature/**` directly) (PR pending).

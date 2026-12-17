@@ -131,7 +131,8 @@ state；通过队列传递 generation，或在各所属上下文维护应用自�
 `tuya_ble_dp_report(state, tlv, len, query_response)` 发送 `0x8006`；
 `tuya_ble_dp_report_with_time(state, tlv, len, utc_seconds, query_response)` 发送
 `0x8007`，时间由应用提供 Unix UTC 秒。两者都要求当前已绑定连接完成 Pairing，并
-使用同样的 TLV 校验与有界 TX 队列。
+使用同样的 TLV 校验与有界 TX 队列。应用可在 BLE 所属上下文调用只读的
+`tuya_ble_prov_is_bound_session_ready(state)` 查询当前是否处于可用的已绑定会话。
 
 `query_response = true` 表示查询结果，`false` 表示主动状态通知。写入 ACK、查询 ACK
 和实际状态报告是不同步骤；模块不会在写入或查询后自行生成报告。报告成功入队也不

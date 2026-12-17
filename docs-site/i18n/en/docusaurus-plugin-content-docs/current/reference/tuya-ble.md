@@ -164,7 +164,9 @@ report functions request both cloud and panel forwarding.
 `tuya_ble_dp_report(state, tlv, len, query_response)` sends `0x8006`.
 `tuya_ble_dp_report_with_time(state, tlv, len, utc_seconds, query_response)` sends
 `0x8007`, using application-supplied Unix UTC seconds. Both require a bound connection
-with successful Pairing and use the same TLV validation and bounded TX queue.
+with successful Pairing and use the same TLV validation and bounded TX queue. Call
+read-only `tuya_ble_prov_is_bound_session_ready(state)` on the BLE owner context to
+check whether a bound session is ready for reporting and control.
 
 `query_response = true` marks query results; `false` marks unsolicited status. Write ACKs,
 query ACKs and actual state reports are separate steps. The module does not generate

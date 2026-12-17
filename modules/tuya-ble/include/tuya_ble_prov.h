@@ -254,6 +254,16 @@ typedef struct {
     int (*prepare_unbind)(void *ctx);
 } tuya_ble_prov_cfg_ext_t;
 
+/* Linear protocol session phase for the current connection form (unbound
+ * Provisioning when cfg.local_key == NULL, Bound control otherwise). */
+typedef enum {
+    TUYA_BLE_SESSION_IDLE = 0,            /* No completed device-info handshake. */
+    TUYA_BLE_SESSION_HANDSHAKEN,          /* Device-info exchanged; awaiting Pairing. */
+    TUYA_BLE_SESSION_PAIRED,              /* Cryptographic Pairing authorized. */
+    TUYA_BLE_SESSION_CREDENTIALS_PENDING, /* Unbound WiFi creds ACK draining before cb. */
+    TUYA_BLE_SESSION_UNBIND_PENDING,      /* Bound Unbind/Reset ACK draining before unbind. */
+} tuya_ble_session_state_t;
+
 typedef struct {
     tuya_ble_prov_cfg_ext_t cfg;
     tuya_ble_wifi_creds_t creds;
@@ -280,14 +290,10 @@ typedef struct {
     uint8_t pair_rand[TUYA_BLE_PAIR_RAND_LEN];
     uint8_t server_rand[16];
     uint8_t key_11[16];
+    /* Compatibility status flag for tuya_ble_prov_set_paired(); true never
+     * grants cryptographic authorization on its own. */
     bool paired;
-    bool handshake_ready;
-    /* The device-info handshake completed in the BOUND form: only then may
-     * KEY_15 Frames flow and DP callbacks fire. An in-session
-     * tuya_ble_prov_bind() clears it until the app re-handshakes. */
-    bool handshake_bound;
-    bool authenticated;
-    bool credentials_pending;
+    tuya_ble_session_state_t session;
     uint32_t connection_generation;
     uint16_t gatt_payload;
     uint32_t rx_next_subpkg;
@@ -319,7 +325,6 @@ typedef struct {
     uint16_t wifi_scan_count;
     bool wifi_scan_pending;
     uint32_t dp_report_sn;
-    bool unbind_pending;
 } tuya_ble_prov_state_t;
 
 /* product_key (8..16 bytes, NUL-terminated) is copied and advertised at its
@@ -347,16 +352,20 @@ void tuya_ble_prov_get_read_payload(const tuya_ble_prov_state_t *state,
 /* Compatibility status setter; true never grants cryptographic authorization. */
 void tuya_ble_prov_set_paired(tuya_ble_prov_state_t *state, bool paired);
 
+/* Read-only session readiness query on the BLE owner context. Returns true
+ * only when the state is bound, has completed a bound-form handshake and
+ * cryptographic Pairing, and has no pending Unbind or Device reset. */
+bool tuya_ble_prov_is_bound_session_ready(const tuya_ble_prov_state_t *state);
+
 /* Single-mode binding: copy the NUL-terminated 16-byte Activation
  * credentials into the state and switch it to the bound form in-session --
  * the advertisement becomes the bound form and only KEY_14/KEY_15 Frames
  * are admitted from now on. The copy is internal, so the arguments may be
  * transient slices; persisting them is the app's job, because a fresh
- * tuya_ble_prov_init() from your config knows nothing of them. The unbound
- * session's key material stays valid for its own ACK, but nothing
- * bound-form may flow until the app reconnects and re-handshakes (bound
- * device-info plus pair). Returns 0 after the switch, -1 for invalid
- * credentials or an already-bound state. */
+ * tuya_ble_prov_init() from your config knows nothing of them. Any already-
+ * queued unbound ACK drains normally, and nothing bound-form may flow until
+ * the app reconnects and re-handshakes (bound device-info plus pair). Returns 0
+ * after the switch, -1 for invalid credentials or an already-bound state. */
 int tuya_ble_prov_bind(tuya_ble_prov_state_t *state,
                        const char *local_key, const char *secret_key);
 

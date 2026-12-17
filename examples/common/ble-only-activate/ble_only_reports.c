@@ -83,12 +83,12 @@ static void send_batch(tuya_ble_prov_state_t *state, iot_client_t *client,
 
 static bool sync_session(ble_only_reports_t *reports, const tuya_ble_prov_state_t *state)
 {
+    if (!state) return false;
     if (reports->connection_generation != state->connection_generation) {
         ble_only_reports_clear(reports);
         reports->connection_generation = state->connection_generation;
     }
-    return state->authenticated && state->paired && state->handshake_bound &&
-           state->cfg.local_key && !state->unbind_pending;
+    return tuya_ble_prov_is_bound_session_ready(state);
 }
 
 void ble_only_reports_poll(ble_only_reports_t *reports, iot_client_t *client,
