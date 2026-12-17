@@ -10,6 +10,12 @@
 
 #define FRM_QRY_DEV_INFO_REQ         0x0000
 #define FRM_PAIR_REQ                 0x0001
+#define FRM_UNBONDING_REQ            0x0005
+#define FRM_DEVICE_RESET             0x0006
+#define FRM_VOICE_DATA               0x0091
+#define FRM_TUYA_DATA_PASSTHROUGH    0x001D
+#define FRM_VOICE_ASSISTANT_CTRL     0x0094
+#define FRM_BT_DEV_INFO_REQ          0x0060
 #define FRM_RPT_NET_STAT_REQ         0x001E
 #define FRM_DOWNLINK_TRANSPARENT_REQ 0x801B
 #define FRM_UPLINK_TRANSPARENT_REQ   0x801C
@@ -21,9 +27,25 @@
 #define ENCRYPTION_MODE_NONE        TUYA_BLE_ENCRYPTION_MODE_NONE
 #define ENCRYPTION_MODE_KEY_11      TUYA_BLE_ENCRYPTION_MODE_KEY_11
 #define ENCRYPTION_MODE_KEY_12      TUYA_BLE_ENCRYPTION_MODE_KEY_12
+#define ENCRYPTION_MODE_KEY_14      TUYA_BLE_ENCRYPTION_MODE_KEY_14
+#define ENCRYPTION_MODE_KEY_15      TUYA_BLE_ENCRYPTION_MODE_KEY_15
 
+/* Device-info protocol version, read by the App as two BCD nibble-pairs
+ * (0x04 0x08 -> "4.8"); it gates the App's v4.8 behaviour (the pair-request
+ * extension tail parsed in accept_pair_binding). Keep values BCD-valid --
+ * 0x10 would decode as ".16". The advertisement and Trsmitr carry only the
+ * major version nibble (4), which does not change across 4.x. */
 #define TUYA_BLE_PROTOCOL_VER_HI    0x04
-#define TUYA_BLE_PROTOCOL_VER_LO    0x04
+#define TUYA_BLE_PROTOCOL_VER_LO    0x08
+
+/* The App disconnects the link immediately (ThingBLESecretNewConfig, error
+ * 115 "THE_BLE_SECRET_ERROR") when the V2 secret flags disagree between the
+ * advertisement (Frame Control bits 2/3) and the device-info response (Flag2
+ * bits 1/2). Both artefacts derive from this one predicate, so the pair can
+ * never drift. V2 pairing is the only implemented secret form, so both
+ * flags are on whenever a session exists. */
+#define SECRET_V2_SUPPORTED 1
+#define SECRET_V2_EXECUTED  1
 
 #define BLE_FRAME_HEADER_LEN        12
 #define BLE_FRAME_CRC_LEN           2
@@ -40,6 +62,7 @@
 #define COMBOS_FLAG_NCFG_STAT (1U << 1)
 
 #define ADV_FLAG_UUID_COMP  (1 << 0)
+#define ADV_FLAG_BOUND      (1U << 7)
 #define SETBIT(val, bit)    ((val) |= (1 << (bit)))
 
 static int random_fill(tuya_ble_prov_state_t *state, uint8_t *out, size_t len)
@@ -92,6 +115,45 @@ static int generate_key_12(const uint8_t *key_11, const uint8_t *pair_rand,
     memcpy(buf, key_11, 16);
     memcpy(buf + 16, pair_rand, TUYA_BLE_PAIR_RAND_LEN);
     return md5_hash(buf, sizeof(buf), out_key);
+}
+
+static bool is_bound(const tuya_ble_prov_state_t *state)
+{
+    return state->cfg.local_key != NULL;
+}
+
+static int build_adv_data(tuya_ble_prov_state_t *state);
+
+static uint8_t session_mode(const tuya_ble_prov_state_t *state)
+{
+    return is_bound(state) ? ENCRYPTION_MODE_KEY_15 : ENCRYPTION_MODE_KEY_12;
+}
+
+static bool paired_session(const tuya_ble_prov_state_t *state)
+{
+    return state && state->paired &&
+           (state->session == TUYA_BLE_SESSION_PAIRED ||
+            state->session == TUYA_BLE_SESSION_CREDENTIALS_PENDING);
+}
+
+bool tuya_ble_prov_is_bound_session_ready(const tuya_ble_prov_state_t *state)
+{
+    return state && is_bound(state) && state->paired &&
+           state->session == TUYA_BLE_SESSION_PAIRED;
+}
+
+static int generate_bound_key(const tuya_ble_prov_state_t *state, bool session,
+                              uint8_t out[16])
+{
+    uint8_t input[32 + TUYA_BLE_PAIR_RAND_LEN];
+    if (!is_bound(state) || !state->cfg.secret_key) return -1;
+    memcpy(input, state->cfg.local_key, 16);
+    memcpy(input + 16, state->cfg.secret_key, 16);
+    if (session) memcpy(input + 32, state->pair_rand, TUYA_BLE_PAIR_RAND_LEN);
+    int rc = md5_hash(input, session ? sizeof(input) : 32, out);
+    volatile uint8_t *wipe = input;
+    for (size_t i = 0; i < sizeof(input); ++i) wipe[i] = 0;
+    return rc;
 }
 
 static int generate_register_key(const uint8_t *auth_key, const uint8_t *service_rand,
@@ -205,11 +267,21 @@ static int rsp_id_encrypt(uint8_t *key, uint8_t key_len,
     return ret;
 }
 
-static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
+static int send_frame_with_ack(tuya_ble_prov_state_t *state, uint16_t cmd,
                          const uint8_t *data, uint16_t data_len,
-                         uint8_t encrypt_mode)
+                         uint8_t encrypt_mode, uint32_t ack_sn)
 {
-    if (state->cfg.send_fn == NULL) return -1;
+    if (!state || state->cfg.send_fn == NULL ||
+        state->session == TUYA_BLE_SESSION_UNBIND_PENDING) return -1;
+    if (encrypt_mode != ENCRYPTION_MODE_NONE &&
+        encrypt_mode != ENCRYPTION_MODE_KEY_11 && encrypt_mode != ENCRYPTION_MODE_KEY_12 &&
+        encrypt_mode != ENCRYPTION_MODE_KEY_14 && encrypt_mode != ENCRYPTION_MODE_KEY_15)
+        return -1;
+    if ((is_bound(state) && (encrypt_mode == ENCRYPTION_MODE_KEY_11 || encrypt_mode == ENCRYPTION_MODE_KEY_12)) ||
+        (!is_bound(state) && (encrypt_mode == ENCRYPTION_MODE_KEY_14 || encrypt_mode == ENCRYPTION_MODE_KEY_15)))
+        return -1;
+    if ((encrypt_mode == ENCRYPTION_MODE_KEY_12 || encrypt_mode == ENCRYPTION_MODE_KEY_15) &&
+        state->session == TUYA_BLE_SESSION_IDLE) return -1;
 
     size_t needed = BLE_FRAME_MIN_LEN + (size_t)data_len;
     size_t packet_needed = encrypt_mode == ENCRYPTION_MODE_NONE
@@ -234,10 +306,10 @@ static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
     frame[1] = (send_sn >> 16) & 0xFF;
     frame[2] = (send_sn >> 8) & 0xFF;
     frame[3] = send_sn & 0xFF;
-    frame[4] = (state->last_rx_sn >> 24) & 0xFF;
-    frame[5] = (state->last_rx_sn >> 16) & 0xFF;
-    frame[6] = (state->last_rx_sn >> 8) & 0xFF;
-    frame[7] = state->last_rx_sn & 0xFF;
+    frame[4] = (ack_sn >> 24) & 0xFF;
+    frame[5] = (ack_sn >> 16) & 0xFF;
+    frame[6] = (ack_sn >> 8) & 0xFF;
+    frame[7] = ack_sn & 0xFF;
     frame[8] = (cmd >> 8) & 0xFF;
     frame[9] = cmd & 0xFF;
     frame[10] = (data_len >> 8) & 0xFF;
@@ -250,7 +322,7 @@ static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
     frame[BLE_FRAME_HEADER_LEN + data_len + 1] = crc & 0xFF;
 
     TUYA_BLE_HAL_LOGI("[TX] sn=%lu ack_sn=%lu cmd=0x%04X, data_len=%d, encrypt=0x%02X",
-                      (unsigned long)send_sn, (unsigned long)state->last_rx_sn,
+                      (unsigned long)send_sn, (unsigned long)ack_sn,
                       cmd, data_len, encrypt_mode);
 
     uint8_t *enc_pkt = state->tx_enc_pkt;
@@ -265,16 +337,21 @@ static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
         int ret = 0;
         uint8_t iv[16];
         uint8_t enc_key[16];
-        if (encrypt_mode == ENCRYPTION_MODE_KEY_11) {
+        if (encrypt_mode == ENCRYPTION_MODE_KEY_11 && !is_bound(state)) {
             memcpy(iv, state->server_rand, 16);
             memcpy(enc_key, state->key_11, 16);
+        } else if (encrypt_mode == ENCRYPTION_MODE_KEY_14) {
+            memcpy(iv, state->server_rand, 16);
+            ret = generate_bound_key(state, false, enc_key);
+            if (ret != 0) return ret;
         } else {
             if (random_fill(state, iv, sizeof(iv)) != 0) return -1;
             if (encrypt_mode == ENCRYPTION_MODE_KEY_12) {
                 ret = generate_key_12(state->key_11, state->pair_rand, enc_key);
                 if (ret != 0) return ret;
-            } else {
-                memset(enc_key, 0, 16);
+            } else if (encrypt_mode == ENCRYPTION_MODE_KEY_15) {
+                ret = generate_bound_key(state, true, enc_key);
+                if (ret != 0) return ret;
             }
         }
 
@@ -299,6 +376,22 @@ static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
     return rc == TUYA_BLE_SEND_BUSY ? 0 : rc;
 }
 
+static int tuya_ble_send(tuya_ble_prov_state_t *state, uint16_t cmd,
+                         const uint8_t *data, uint16_t data_len, uint8_t mode)
+{
+    return send_frame_with_ack(state, cmd, data, data_len, mode,
+                               state ? state->last_rx_sn : 0);
+}
+
+int tuya_ble_prov_send_report_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
+                                   const uint8_t *data, uint16_t len)
+{
+    /* Reports ride the bound KEY_15 session, which requires a bound handshake
+     * and Pairing without a pending Unbind. */
+    if (!tuya_ble_prov_is_bound_session_ready(state)) return -1;
+    return send_frame_with_ack(state, cmd, data, len, ENCRYPTION_MODE_KEY_15, 0);
+}
+
 int tuya_ble_prov_send_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                              const uint8_t *data, uint16_t data_len,
                              uint8_t encrypt_mode)
@@ -306,20 +399,83 @@ int tuya_ble_prov_send_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
     return tuya_ble_send(state, cmd, data, data_len, encrypt_mode);
 }
 
-static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *data, uint16_t data_len)
+int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
+                              const uint8_t *data, uint16_t len)
 {
-    /* data/data_len feed only the protocol trace; keep -Wextra quiet when
-     * the module ceiling compiles it out. */
-    (void)data;
-    (void)data_len;
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_QRY_DEV_INFO_REQ, data_len=%d (pkt_len=%u)",
-                      data_len, state->peer_pkt_len);
-    TUYA_BLE_HAL_HEXDUMP(data, data_len > 32 ? 32 : data_len);
+    if (!paired_session(state) || !data || !len || len > TUYA_BLE_PASSTHROUGH_MAX_LEN)
+        return -1;
+    if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
+    return send_frame_with_ack(state, FRM_TUYA_DATA_PASSTHROUGH, data, len,
+                                session_mode(state), 0);
+}
 
-    state->handshake_ready = false;
+int tuya_ble_send_voice_control(tuya_ble_prov_state_t *state, uint8_t opcode)
+{
+    if (!paired_session(state)) return -1;
+    if (opcode != TUYA_BLE_VOICE_OP_REQUEST_START &&
+        opcode != TUYA_BLE_VOICE_OP_REQUEST_STOP) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice control: opcode 0x%02X is not device-originated",
+                          opcode);
+        return -1;
+    }
+    uint8_t payload[3] = {0, 0, opcode}; /* Version=0, Type=0 (reserved). */
+    return tuya_ble_send(state, FRM_VOICE_ASSISTANT_CTRL, payload, sizeof(payload),
+                         session_mode(state));
+}
+
+/* AI voice data frame (cmd 0x0091): [Version=0][Sn:2 BE][Type]
+ * [Flag][Length:2 BE][audio]. Type bit7 asks the App to skip the per-frame
+ * response; Flag bits 3-0 carry the audio format from the Start Speech
+ * parameter table. The whole frame rides the bounded TX queue like a
+ * report, so a BUSY result just means retry with the same buffer. The App
+ * dispatches 0x0031 as Alexa audio and 0x0091 as AI audio. */
+int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
+                              uint8_t format, const uint8_t *audio,
+                              uint16_t len, bool need_response)
+{
+    if (!tuya_ble_prov_is_bound_session_ready(state) || !audio || !len) return -1;
+    if (len > TUYA_BLE_TX_BUF_SIZE - 64) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice frame too long (%u bytes)", len);
+        return -1;
+    }
+    if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
+    uint8_t payload[TUYA_BLE_TX_BUF_SIZE];
+    payload[0] = 0;                              /* VERSION <= V5 */
+    payload[1] = (uint8_t)(sn >> 8);
+    payload[2] = (uint8_t)sn;
+    payload[3] = need_response ? 0x00 : 0x80;    /* Type bit7: skip response */
+    payload[4] = (uint8_t)(format & 0x0F);       /* Flag: audio format */
+    payload[5] = (uint8_t)(len >> 8);
+    payload[6] = (uint8_t)len;
+    memcpy(payload + 7, audio, len);
+    TUYA_BLE_HAL_LOGI("[PROTO] Voice frame: sn=%u format=%u %u bytes%s",
+                      sn, format, len, need_response ? " (response wanted)" : "");
+    return send_frame_with_ack(state, FRM_VOICE_DATA, payload, (uint16_t)(len + 7),
+                                ENCRYPTION_MODE_KEY_15, 0);
+}
+
+typedef struct {
+    uint8_t encrypt_mode;
+    uint32_t sn;
+    uint16_t cmd;
+    const uint8_t *data;
+    uint16_t data_len;
+    const uint8_t *iv;
+    uint8_t candidate_key[16];
+} rx_frame_t;
+
+static void handle_dev_info_req(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    memcpy(state->server_rand, f->iv, 16);
+    memcpy(state->key_11, f->candidate_key, 16);
+    state->peer_pkt_len = ((uint16_t)f->data[0] << 8) | f->data[1];
+    TUYA_BLE_HAL_LOGI("[PROTO] FRM_QRY_DEV_INFO_REQ, data_len=%d (pkt_len=%u)",
+                      f->data_len, state->peer_pkt_len);
+    TUYA_BLE_HAL_HEXDUMP(f->data, f->data_len > 32 ? 32 : f->data_len);
+
+    state->session = TUYA_BLE_SESSION_IDLE;
     state->paired = false;
-    state->authenticated = false;
-    state->credentials_pending = false;
+    state->connection_generation++;
     state->wifi_scan_pending = false;
     state->wifi_scan_token = tuya_ble_next_scan_token(state->wifi_scan_token);
     if (random_fill(state, state->pair_rand, TUYA_BLE_PAIR_RAND_LEN) != 0) {
@@ -337,7 +493,7 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
     resp[2] = TUYA_BLE_PROTOCOL_VER_HI;
     resp[3] = TUYA_BLE_PROTOCOL_VER_LO;
     resp[4] = 0x05;
-    resp[5] = 0x00;
+    resp[5] = is_bound(state) ? 1 : 0;
     memcpy(&resp[6], state->pair_rand, TUYA_BLE_PAIR_RAND_LEN);
 
     int reg_key_ret = generate_register_key((const uint8_t *)state->cfg.auth_key,
@@ -347,9 +503,20 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
 
     resp[52] = (state->cfg.comm_ability >> 8) & 0xFF;
     resp[53] = state->cfg.comm_ability & 0xFF;
-    resp[54] = 0x06;
+    /* Flag2: bits 1/2 carry the V2 secret flags; bit 5 marks the Hey Tuya
+     * capability (protocol cmd 0x0000 flag2, PV >= 4.8) and rides only when
+     * the integrator registered the voice_control callback, so products
+     * without voice stay byte-identical. */
+    resp[54] = (uint8_t)((SECRET_V2_SUPPORTED ? 0x02 : 0) | (SECRET_V2_EXECUTED ? 0x04 : 0)
+                         | (state->cfg.voice_control ? 0x20 : 0));
     resp[83] = 0x01;
-    resp[86] = 0x01;
+    /* 3-byte big-endian device capability; zero config keeps the legacy
+     * fixed byte so existing products stay byte-identical. */
+    uint32_t caps = state->cfg.dev_capability ? state->cfg.dev_capability
+                                              : TUYA_BLE_DEV_CAP_LEGACY;
+    resp[85] = (uint8_t)(caps >> 16);
+    resp[86] = (uint8_t)(caps >> 8);
+    resp[87] = (uint8_t)caps;
     resp[95] = TUYA_BLE_ID_LEN;
     memset(&resp[96], 0, TUYA_BLE_ID_LEN);
 
@@ -370,21 +537,197 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
         resp[payload_len++] = pkt_len & 0xFF;
     }
 
-    if (state->cfg.wifi_scan_request != NULL) {
+    if (state->cfg.wifi_scan_request != NULL && !is_bound(state)) {
         resp[payload_len++] = 0;
         resp[payload_len++] = 1;
         resp[payload_len++] = COMBOS_FLAG_WIFI_LIST | COMBOS_FLAG_NCFG_STAT;
     }
 
     TUYA_BLE_HAL_LOGI("[PROTO] DevInfo response, %d bytes", payload_len);
-    state->handshake_ready = tuya_ble_send(state, FRM_QRY_DEV_INFO_REQ, resp,
-                                          payload_len, ENCRYPTION_MODE_KEY_11) == 0;
-    TUYA_BLE_HAL_LOGI("[PROTO] handshake_ready=%d", state->handshake_ready);
+    if (tuya_ble_send(state, FRM_QRY_DEV_INFO_REQ, resp,
+                      payload_len, is_bound(state) ? ENCRYPTION_MODE_KEY_14 : ENCRYPTION_MODE_KEY_11) == 0) {
+        state->session = TUYA_BLE_SESSION_HANDSHAKEN;
+    }
+    TUYA_BLE_HAL_LOGI("[PROTO] handshake_ready=%d",
+                      state->session == TUYA_BLE_SESSION_HANDSHAKEN);
 }
 
-static void handle_pair_req(tuya_ble_prov_state_t *state, const uint8_t *data, uint16_t data_len)
+/* v4.4 single-mode binding: BLE ID[16], legacy login[6], virtual ID[22],
+ * beacon length[1], optional beacon[16], source[1], login[16], secret[16],
+ * verify[4]. The beacon length moves the trailing fields (82 or 98 bytes).
+ *
+ * v4.8 apps (device-info PV >= 4.8) always append one AppFlagLength byte
+ * after verify[4] -- even when the value is 0 -- plus AppFlagLength bytes of
+ * AppFlag when nonzero (bit 0: the App asks for the transparent DP channel;
+ * only sent when the device advertised capability bit 19), and for
+ * mesh-control products (capability bit 21, provisioning connection only) a
+ * node_id_len + node_id + net_key_len + net_key tail. A frame that ends
+ * exactly at verify[4] is a legacy 4.4 app. Anything after the AppFlag that
+ * fails to parse as the complete mesh tail is rejected outright. */
+#define PAIR_V48_APP_FLAG_MAX 2
+#define PAIR_V48_NODE_ID_MAX  8
+#define PAIR_V48_NET_KEY_MAX  32
+
+static bool usable_schema(const char *schema)
 {
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_PAIR_REQ, data_len=%d", data_len);
+    if (!schema) return false;
+    cJSON *root = cJSON_ParseWithOpts(schema, NULL, true);
+    bool usable = cJSON_IsArray(root) && root->child;
+    const cJSON *entry;
+    if (usable) {
+        cJSON_ArrayForEach(entry, root) {
+            if (!cJSON_IsObject(entry)) {
+                usable = false;
+                break;
+            }
+        }
+    }
+    cJSON_Delete(root);
+    return usable;
+}
+
+static bool add_hex_json_field(cJSON *root, const char *key,
+                               const uint8_t *bytes, size_t len)
+{
+    static const char digits[] = "0123456789abcdef";
+    char hex[2 * PAIR_V48_NET_KEY_MAX + 1];
+    if (len > PAIR_V48_NET_KEY_MAX) return false;
+    for (size_t i = 0; i < len; ++i) {
+        hex[2 * i] = digits[bytes[i] >> 4];
+        hex[2 * i + 1] = digits[bytes[i] & 15];
+    }
+    hex[2 * len] = '\0';
+    return cJSON_AddStringToObject(root, key, hex) != NULL;
+}
+
+static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data,
+                               uint16_t data_len, char local[17], char secret[17])
+{
+    if (!state->cfg.activation_info || data_len < 82) return -1;
+    /* BLE provisioning delivers credentials but never a schema, so the product
+     * must pre-provision one in the firmware. Binding without a usable schema
+     * is refused: the device could bind but never control a DP. */
+    if (!usable_schema(state->cfg.schema)) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: no pre-provisioned schema");
+        return -1;
+    }
+    size_t beacon_len = data[44];
+    if ((beacon_len != 0 && beacon_len != 16) || data_len < 82 + beacon_len)
+        return -1;
+    size_t key_offset = 46 + beacon_len;
+    /* The field is fixed-width, but BLE-only Apps also send a shorter virtual
+     * ID padded with zeros (observed: 16-byte ID plus six zero bytes). */
+    size_t dev_id_len = 0;
+    while (dev_id_len < 22 && data[22 + dev_id_len]) ++dev_id_len;
+    if (!dev_id_len || memchr(data + key_offset, 0, 32)) return -1;
+    for (size_t i = dev_id_len; i < 22; ++i) if (data[22 + i]) return -1;
+
+    /* Field diagnostics: the virtual ID is public identity (it also rides
+     * the persisted JSON); the login/secret credentials stay redacted. */
+    TUYA_BLE_HAL_LOGI("[PROTO] Pair binding fields: vID=%.*s beacon_len=%u "
+                      "login[16]+secret[16] present (values redacted)",
+                      (int)dev_id_len, (const char *)&data[22], (unsigned)beacon_len);
+
+    uint8_t material[64], digest[16];
+    memcpy(material, data + key_offset, 32);
+    memcpy(material + 32, state->cfg.auth_key, AUTH_KEY_LEN);
+    int rc = md5_hash(material, sizeof(material), digest);
+    volatile uint8_t *wipe = material;
+    for (size_t i = 0; i < sizeof(material); ++i) wipe[i] = 0;
+    if (rc != 0) return -1;
+    uint8_t mismatch = 0;
+    for (size_t i = 0; i < 4; ++i) mismatch |= digest[i] ^ data[key_offset + 32 + i];
+    if (mismatch) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding verification failed");
+        return -1;
+    }
+
+    /* v4.8 extension tail (see the block comment above). */
+    size_t base = key_offset + 36; /* verify[4] ends the v4.4 body */
+    uint16_t app_flag = 0;
+    size_t node_id_len = 0, net_key_len = 0;
+    const uint8_t *node_id = NULL, *net_key = NULL;
+    state->app_dp_transport = false;
+    if (data_len > base) {
+        size_t off = base;
+        uint8_t app_flag_len = data[off++];
+        if (app_flag_len > PAIR_V48_APP_FLAG_MAX || off + app_flag_len > data_len) {
+            TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: bad AppFlagLength=%u", app_flag_len);
+            return -1;
+        }
+        for (size_t i = 0; i < app_flag_len; ++i)
+            app_flag = (uint16_t)((app_flag << 8) | data[off + i]);
+        off += app_flag_len;
+        state->app_dp_transport = (app_flag & 0x0001) != 0;
+        if (off < data_len) {
+            /* Mesh tail must consume the rest of the frame exactly. */
+            node_id_len = data[off++];
+            if (node_id_len > PAIR_V48_NODE_ID_MAX || off + node_id_len + 1 > data_len) {
+                TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: bad node_id_len=%u",
+                                  (unsigned)node_id_len);
+                return -1;
+            }
+            node_id = &data[off];
+            off += node_id_len;
+            net_key_len = data[off++];
+            if (net_key_len > PAIR_V48_NET_KEY_MAX || off + net_key_len != data_len) {
+                TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: bad ble_net_key_len=%u",
+                                  (unsigned)net_key_len);
+                return -1;
+            }
+            net_key = &data[off];
+        }
+        TUYA_BLE_HAL_LOGI("[PROTO] Pair v4.8 tail: app_flag_len=%u app_flag=0x%04X "
+                          "dp_transport=%u mesh(node_id=%u, net_key=%u bytes)",
+                          app_flag_len, app_flag, state->app_dp_transport ? 1u : 0u,
+                          (unsigned)node_id_len, (unsigned)net_key_len);
+    } else {
+        TUYA_BLE_HAL_LOGI("[PROTO] Pair v4.4 body ends at verify (no v4.8 tail)");
+    }
+
+    char dev_id[23] = {0};
+    memcpy(dev_id, data + 22, dev_id_len);
+    memcpy(local, data + key_offset, 16);
+    memcpy(secret, data + key_offset + 16, 16);
+    /* Reuse the activation persistence boundary. Binary pair requests carry no
+     * schema. Expose equivalent JSON for consumers that save info.json.
+     * The v4.8 negotiation facts ride along when the App sent them. */
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return -1;
+    if (!cJSON_AddStringToObject(root, "devID", dev_id) ||
+        !cJSON_AddStringToObject(root, "localKey", local) ||
+        !cJSON_AddStringToObject(root, "secKey", secret)) {
+        cJSON_Delete(root);
+        return -1;
+    }
+    if (data_len > base) {
+        if (!cJSON_AddNumberToObject(root, "appFlag", app_flag) ||
+            (node_id && !add_hex_json_field(root, "nodeId", node_id, node_id_len)) ||
+            (net_key && !add_hex_json_field(root, "bleNetKey", net_key, net_key_len))) {
+            cJSON_Delete(root);
+            return -1;
+        }
+    }
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json) return -1;
+    tuya_ble_activation_info_t info = {
+        .dev_id = dev_id, .local_key = local, .secret_key = secret, .json = json,
+    };
+    rc = state->cfg.activation_info(&info, state->cfg.activation_ctx);
+    cJSON_free(json);
+    return rc;
+}
+
+static void handle_pair_req(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    const uint8_t *data = f->data;
+    uint16_t data_len = f->data_len;
+    /* Pair forms: 16 bytes = BLE ID only; 82/98 = v4.4 credential
+     * binding; longer carries the v4.8 AppFlag/mesh tail. */
+    TUYA_BLE_HAL_LOGI("[PROTO] FRM_PAIR_REQ, data_len=%d (%s)", data_len,
+                      data_len <= TUYA_BLE_ID_LEN ? "BLE ID pair" :
+                      data_len <= 98 ? "v4.4 credential binding" : "extended binding");
 
     uint8_t result = data_len < TUYA_BLE_ID_LEN ? 0x01 : 0x00;
     if (data_len >= TUYA_BLE_ID_LEN) {
@@ -395,29 +738,61 @@ static void handle_pair_req(tuya_ble_prov_state_t *state, const uint8_t *data, u
         }
     }
 
+    char local[17] = {0}, secret[17] = {0};
+    bool install_binding = result == 0 && !is_bound(state) &&
+        state->cfg.comm_ability == TUYA_BLE_COMM_ABILITY_BLE && data_len > TUYA_BLE_ID_LEN;
+    if (install_binding && accept_pair_binding(state, data, data_len, local, secret) != 0) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected (len=%u)", data_len);
+        result = 0x01;
+        install_binding = false;
+    }
+
     if (result == 0x00) {
         state->paired = true;
-        state->authenticated = true;
+        state->session = TUYA_BLE_SESSION_PAIRED;
         TUYA_BLE_HAL_LOGI("[PROTO] Paired successfully");
     }
 
-    uint8_t resp[1] = {result};
-    if (tuya_ble_send(state, FRM_PAIR_REQ, resp, 1, ENCRYPTION_MODE_KEY_12) != 0) {
+    uint8_t resp[1] = {result == 0 && is_bound(state) ? 2 : result};
+    if (tuya_ble_send(state, FRM_PAIR_REQ, resp, 1, session_mode(state)) != 0) {
         TUYA_BLE_HAL_LOGE("[PROTO] Pair response send failed");
-        state->paired = state->authenticated = false;
+        state->paired = false;
+        if (state->session == TUYA_BLE_SESSION_PAIRED) {
+            state->session = TUYA_BLE_SESSION_HANDSHAKEN;
+        }
         return;
     }
 
-    if (state->paired) {
+    if (install_binding) {
+        /* The first pair ACK belongs to KEY_12. Install only after it has been
+         * encrypted and queued; close() then retains the bound credentials. */
+        if (tuya_ble_prov_bind(state, local, secret) == 0) {
+            /* A verified pair request authenticated both the current handshake
+             * and the delivered credentials. The real App continues this same
+             * connection with KEY_15 derived using the existing pair_rand.
+             * A direct call to tuya_ble_prov_bind() requires a fresh handshake. */
+            state->paired = true;
+            state->session = TUYA_BLE_SESSION_PAIRED;
+            TUYA_BLE_HAL_LOGI("[PROTO] Pair binding installed; bound session ready");
+        }
+    }
+
+    if (paired_session(state) &&
+        (state->cfg.comm_ability & (TUYA_BLE_COMM_ABILITY_2_4_GHZ | TUYA_BLE_COMM_ABILITY_5_GHZ))) {
         uint8_t net_stat = 0x00;
-        tuya_ble_send(state, FRM_RPT_NET_STAT_REQ, &net_stat, 1, ENCRYPTION_MODE_KEY_12);
+        tuya_ble_send(state, FRM_RPT_NET_STAT_REQ, &net_stat, 1, session_mode(state));
     }
 }
 
-void tuya_ble_prov_flush_credentials(tuya_ble_prov_state_t *state)
+void tuya_ble_prov_flush_pending(tuya_ble_prov_state_t *state)
 {
-    if (state->credentials_pending && !state->tx_count) {
-        state->credentials_pending = false;
+    if (state->tx_count) return;
+    if (state->session == TUYA_BLE_SESSION_UNBIND_PENDING) {
+        (void)tuya_ble_prov_unbind(state);
+        return;
+    }
+    if (state->session == TUYA_BLE_SESSION_CREDENTIALS_PENDING) {
+        state->session = state->paired ? TUYA_BLE_SESSION_PAIRED : TUYA_BLE_SESSION_HANDSHAKEN;
         if (state->cfg.cb) state->cfg.cb(&state->creds);
     }
 }
@@ -464,7 +839,7 @@ static void commit_wifi_credentials(tuya_ble_prov_state_t *state,
                                     uint16_t ack_cmd, const uint8_t *ack_data,
                                     uint16_t ack_len)
 {
-    if (state->credentials_pending) {
+    if (state->session == TUYA_BLE_SESSION_CREDENTIALS_PENDING) {
         TUYA_BLE_HAL_LOGW("[PROTO] Credentials awaiting acknowledgement; ignoring replacement");
         return;
     }
@@ -486,16 +861,137 @@ static void commit_wifi_credentials(tuya_ble_prov_state_t *state,
         return;
     }
 
-    state->credentials_pending = true;
-    tuya_ble_prov_flush_credentials(state);
+    state->session = TUYA_BLE_SESSION_CREDENTIALS_PENDING;
+    tuya_ble_prov_flush_pending(state);
+}
+
+/* BT device-info query (0x0060, V6 doc, added in V4.4-beta2): dual-mode BT state
+ * probe. The App parses the response as status[1], MAC[6], ability[1]
+ * (bit0 CTKD), bond[1] (bit0 paired), connect[1] (0 disconnected / 1
+ * connecting / 2 connected), name_len[1], BT name (UTF-8). Leaving it
+ * unanswered stalls App flows that wait on this query. */
+static void handle_bt_dev_info_req(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    (void)f;
+    TUYA_BLE_HAL_LOGI("[PROTO] FRM_BT_DEV_INFO_REQ");
+
+    tuya_ble_bt_info_t info = {0};
+    uint8_t resp[11 + TUYA_BLE_BT_NAME_MAX_LEN] = {1};
+    uint16_t resp_len = 11;
+    static const uint8_t zero_mac[6] = {0};
+    if (state->cfg.bt_info && state->cfg.bt_info(&info, state->cfg.bt_info_ctx) == 0 &&
+        info.name_len <= sizeof(info.name) && info.connection_state <= 2 &&
+        memcmp(info.mac, zero_mac, sizeof(zero_mac)) != 0) {
+        resp[0] = 0;
+        memcpy(resp + 1, info.mac, sizeof(info.mac));
+        resp[7] = info.ctkd;
+        resp[8] = info.paired;
+        resp[9] = info.connection_state;
+        resp[10] = info.name_len;
+        memcpy(resp + 11, info.name, info.name_len);
+        resp_len += info.name_len;
+    }
+
+    if (tuya_ble_send(state, FRM_BT_DEV_INFO_REQ, resp, resp_len,
+                      session_mode(state)) != 0) {
+        TUYA_BLE_HAL_LOGE("[PROTO] BT device-info response send failed");
+    }
+}
+
+/* Protocol section 8.34 leaves the payload format to the App. Deliver only
+ * the declared bytes; no DP/JSON parsing or automatic reply is defined. */
+static void handle_passthrough(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    const uint8_t *data = f->data;
+    uint16_t len = f->data_len;
+    if (!len || len > TUYA_BLE_PASSTHROUGH_MAX_LEN) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough length rejected (%u)", len);
+        return;
+    }
+    if (!state->cfg.passthrough) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough without a callback");
+        return;
+    }
+    state->cfg.passthrough(data, len, state->cfg.passthrough_ctx);
+}
+
+/* Hey Tuya voice-mode control (0x0094): a 3-byte [Version][Type][Opcode]
+ * payload, both directions, in the established session. The App sends
+ * START_RECORD / STOP_RECORD / ERROR_NOTIFY; the device asks for a turn
+ * with REQUEST_START / REQUEST_STOP via tuya_ble_send_voice_control(). There
+ * is no same-frame business ACK — the App answers a request with a fresh
+ * 0x0094 frame — so this handler only ACKs at the frame level (1-byte 0),
+ * mirroring how the App treats inbound device-originated opcodes: consumed,
+ * logged, not echoed. */
+static void handle_voice_control(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    const uint8_t *data = f->data;
+    uint16_t data_len = f->data_len;
+    TUYA_BLE_HAL_LOGI("[PROTO] FRM_VOICE_ASSISTANT_CTRL (%d bytes)", data_len);
+
+    if (!state->cfg.voice_control) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice control without a callback");
+        return;
+    }
+    if (data_len < 3) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice control payload too short (%u)", data_len);
+        return;
+    }
+    uint8_t version = data[0], type = data[1], opcode = data[2];
+    if (version != 0) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Unsupported voice control version %u", version);
+    } else if (type == TUYA_BLE_VOICE_TYPE_ERROR) {
+        if (opcode <= 6)
+            state->cfg.voice_control(opcode, version, type, state->cfg.voice_ctx);
+    } else if (type == TUYA_BLE_VOICE_TYPE_CONTROL) {
+        switch (opcode) {
+        case TUYA_BLE_VOICE_OP_START_RECORD:
+        case TUYA_BLE_VOICE_OP_STOP_RECORD:
+        case TUYA_BLE_VOICE_OP_HEARTBEAT:
+        case TUYA_BLE_VOICE_OP_ERROR_NOTIFY:
+            state->cfg.voice_control(opcode, version, type, state->cfg.voice_ctx);
+            break;
+        default:
+            TUYA_BLE_HAL_LOGW("[PROTO] Unsupported inbound voice control opcode 0x%02X", opcode);
+            break;
+        }
+    }
+    /* Frame-level ACK keeps the App's publish callback from waiting. */
+    uint8_t ack = 0x00;
+    if (tuya_ble_send(state, FRM_VOICE_ASSISTANT_CTRL, &ack, 1,
+                      session_mode(state)) != 0) {
+        TUYA_BLE_HAL_LOGE("[PROTO] Voice control ACK send failed");
+    }
+}
+
+static void handle_unbind_req(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    uint16_t cmd = f->cmd;
+    TUYA_BLE_HAL_LOGI("[PROTO] Unbind/Device reset, CMD=0x%04X", cmd);
+
+    uint8_t result = is_bound(state) && state->cfg.unbound ? 0x00 : 0x01;
+    bool prepared = false;
+    if (result == 0 && state->cfg.prepare_unbind) {
+        prepared = state->cfg.prepare_unbind(state->cfg.unbound_ctx) == 0;
+        if (!prepared) result = 0x01;
+    }
+    int rc = tuya_ble_send(state, cmd, &result, 1, session_mode(state));
+    if (rc != 0) {
+        TUYA_BLE_HAL_LOGE("[PROTO] Unbind ACK send failed");
+    }
+    if (prepared || (rc == 0 && result == 0)) {
+        state->session = TUYA_BLE_SESSION_UNBIND_PENDING;
+        tuya_ble_prov_flush_pending(state);
+    }
 }
 
 /* General transparent downlink channel (0x801B): a two-byte flag plus a
  * two-byte subcommand select the function. Only the WiFi-config subcommand
  * (0x0001) is handled today; other subcommands are reserved. */
-static void handle_transparent_downlink(tuya_ble_prov_state_t *state,
-                                        const uint8_t *data, uint16_t data_len)
+static void handle_transparent_downlink(tuya_ble_prov_state_t *state, const rx_frame_t *f)
 {
+    const uint8_t *data = f->data;
+    uint16_t data_len = f->data_len;
     if (data_len < 4) {
         TUYA_BLE_HAL_LOGW("[PROTO] Transparent data too short");
         return;
@@ -521,9 +1017,10 @@ static void handle_transparent_downlink(tuya_ble_prov_state_t *state,
 
 /* 0x0021 direct WiFi-config command (protocol 8.37): bare JSON with exactly
  * one trailing NUL; acknowledged with a single STATE byte (0 = accepted). */
-static void handle_direct_wifi_credentials(tuya_ble_prov_state_t *state,
-                                           const uint8_t *data, uint16_t data_len)
+static void handle_direct_wifi_credentials(tuya_ble_prov_state_t *state, const rx_frame_t *f)
 {
+    const uint8_t *data = f->data;
+    uint16_t data_len = f->data_len;
     /* The direct command (protocol 8.37) carries bare JSON; a terminating NUL
      * is optional and senders vary, so strip any trailing NUL(s).
      * commit_wifi_credentials() rejects an empty or NUL-embedding body. */
@@ -535,177 +1032,269 @@ static void handle_direct_wifi_credentials(tuya_ble_prov_state_t *state,
                             FRM_DIRECT_CREDS_REQ, ack, sizeof(ack));
 }
 
-void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t packet_len)
+typedef enum {
+    RX_GATE_DEV_INFO,
+    RX_GATE_PAIR,
+    RX_GATE_PROVISIONING,
+    RX_GATE_SESSION,
+    RX_GATE_BOUND,
+} rx_gate_t;
+
+typedef struct {
+    uint16_t cmd;
+    rx_gate_t gate;
+    bool redact_trace;
+    void (*handle)(tuya_ble_prov_state_t *state, const rx_frame_t *f);
+} rx_cmd_entry_t;
+
+static void handle_bigdata_downlink(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    (void)tuya_ble_bigdata_on_downlink(state, f->data, f->data_len);
+}
+
+static void handle_dp_frame(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    (void)tuya_ble_dp_on_frame(state, f->cmd, f->data, f->data_len);
+}
+
+static void handle_voice_reply(tuya_ble_prov_state_t *state, const rx_frame_t *f)
+{
+    (void)state;
+    /* App-to-device 0x0091 carries only the per-frame status reply
+     * [Version][Sn:2][Type][Flag][Status]; frames are sent with the
+     * response-skipping bit, so log the reply and stay quiet. */
+    if (f->data_len >= 6) {
+        TUYA_BLE_HAL_LOGI("[PROTO] Voice frame reply: sn=%u status=%u",
+                          (unsigned)((f->data[1] << 8) | f->data[2]), f->data[5]);
+    }
+}
+
+static const rx_cmd_entry_t rx_cmd_table[] = {
+    { FRM_QRY_DEV_INFO_REQ,              RX_GATE_DEV_INFO,     false, handle_dev_info_req },
+    { FRM_PAIR_REQ,                      RX_GATE_PAIR,         true,  handle_pair_req },
+    { FRM_DOWNLINK_TRANSPARENT_REQ,      RX_GATE_PROVISIONING, true,  handle_transparent_downlink },
+    { FRM_DIRECT_CREDS_REQ,              RX_GATE_PROVISIONING, true,  handle_direct_wifi_credentials },
+    { TUYA_BLE_FRM_BIGDATA_DOWNLINK_REQ, RX_GATE_PROVISIONING, false, handle_bigdata_downlink },
+    { FRM_TUYA_DATA_PASSTHROUGH,         RX_GATE_SESSION,      false, handle_passthrough },
+    { FRM_VOICE_ASSISTANT_CTRL,          RX_GATE_SESSION,      false, handle_voice_control },
+    { FRM_BT_DEV_INFO_REQ,               RX_GATE_SESSION,      false, handle_bt_dev_info_req },
+    { FRM_UNBONDING_REQ,                 RX_GATE_SESSION,      false, handle_unbind_req },
+    { FRM_DEVICE_RESET,                  RX_GATE_SESSION,      false, handle_unbind_req },
+    { DP_CMD_WRITE,                      RX_GATE_BOUND,        false, handle_dp_frame },
+    { DP_CMD_QUERY,                      RX_GATE_BOUND,        false, handle_dp_frame },
+    { DP_CMD_REPORT,                     RX_GATE_BOUND,        false, handle_dp_frame },
+    { DP_CMD_REPORT_TIME,                RX_GATE_BOUND,        false, handle_dp_frame },
+    { FRM_VOICE_DATA,                    RX_GATE_BOUND,        false, handle_voice_reply },
+};
+
+static const rx_cmd_entry_t *find_rx_cmd(uint16_t cmd)
+{
+    for (size_t i = 0; i < sizeof(rx_cmd_table) / sizeof(rx_cmd_table[0]); i++) {
+        if (rx_cmd_table[i].cmd == cmd) return &rx_cmd_table[i];
+    }
+    return NULL;
+}
+
+static int decrypt_rx_packet(tuya_ble_prov_state_t *state, const uint8_t *packet,
+                             uint16_t packet_len, rx_frame_t *f, uint16_t *out_frame_len)
 {
     TUYA_BLE_HAL_LOGI("[RX] packet_len=%d", packet_len);
-
     if (packet_len < 2) {
         TUYA_BLE_HAL_LOGW("[RX] Packet too short (%u)", packet_len);
-        return;
+        return -1;
     }
 
-    uint8_t encrypt_mode = packet[0];
-    TUYA_BLE_HAL_LOGI("[RX] encrypt_mode=0x%02X", encrypt_mode);
+    f->encrypt_mode = packet[0];
+    TUYA_BLE_HAL_LOGI("[RX] encrypt_mode=0x%02X", f->encrypt_mode);
 
-    uint8_t candidate_key[16] = {0};
-    uint8_t *frame = state->rx_frame;
-    uint16_t frame_len;
-
-    if (encrypt_mode == ENCRYPTION_MODE_NONE) {
-        frame_len = packet_len - 1;
+    if (f->encrypt_mode == ENCRYPTION_MODE_NONE) {
+        uint16_t frame_len = packet_len - 1;
         if (frame_len > sizeof(state->rx_frame)) {
             TUYA_BLE_HAL_LOGW("[RX] plaintext frame too large: %u > %u",
                               (unsigned)frame_len, (unsigned)sizeof(state->rx_frame));
-            return;
+            return -1;
         }
-        memcpy(frame, &packet[1], frame_len);
-    } else {
-        if (packet_len < 18) {
-            TUYA_BLE_HAL_LOGW("[RX] Encrypted packet too short (%u)", packet_len);
-            return;
-        }
-        const uint8_t *iv = &packet[1];
-        const uint8_t *enc_data = &packet[17];
-        uint16_t enc_len = packet_len - 17;
-
-        uint8_t dec_key[16];
-        int ret = 0;
-        if (encrypt_mode == ENCRYPTION_MODE_KEY_11) {
-            ret = generate_key_11((const uint8_t *)state->cfg.auth_key,
-                                  state->ble_id, iv, dec_key);
-            if (ret != 0) {
-                TUYA_BLE_HAL_LOGE("[RX] key_11 derive failed, ret=%d", ret);
-                return;
-            }
-            memcpy(candidate_key, dec_key, 16);
-
-        } else if (encrypt_mode == ENCRYPTION_MODE_KEY_12) {
-            if (!state->handshake_ready) {
-                TUYA_BLE_HAL_LOGW("[RX] KEY_12 packet before handshake ready");
-                return;
-            }
-            ret = generate_key_12(state->key_11, state->pair_rand, dec_key);
-            if (ret != 0) {
-                TUYA_BLE_HAL_LOGE("[RX] key_12 derive failed, ret=%d", ret);
-                return;
-            }
-        } else {
-            TUYA_BLE_HAL_LOGW("[RX] Unsupported encrypt_mode=0x%02X", encrypt_mode);
-            return;
-        }
-
-        TUYA_BLE_HAL_HEXDUMP(packet, packet_len > 64 ? 64 : packet_len);
-        ret = aes_cbc_decrypt(dec_key, iv, enc_data, enc_len,
-                              frame, &frame_len);
-        if (ret != 0) {
-            TUYA_BLE_HAL_LOGE("[RX] Decryption failed, ret=%d", ret);
-            return;
-        }
+        memcpy(state->rx_frame, &packet[1], frame_len);
+        *out_frame_len = frame_len;
+        return 0;
     }
 
+    if (packet_len < 18) {
+        TUYA_BLE_HAL_LOGW("[RX] Encrypted packet too short (%u)", packet_len);
+        return -1;
+    }
+
+    f->iv = &packet[1];
+    const uint8_t *enc_data = &packet[17];
+    uint16_t enc_len = packet_len - 17;
+    uint8_t dec_key[16];
+    int ret = 0;
+
+    if (f->encrypt_mode == ENCRYPTION_MODE_KEY_11 && !is_bound(state)) {
+        ret = generate_key_11((const uint8_t *)state->cfg.auth_key,
+                              state->ble_id, f->iv, dec_key);
+        if (ret != 0) {
+            TUYA_BLE_HAL_LOGE("[RX] key_11 derive failed, ret=%d", ret);
+            return -1;
+        }
+        memcpy(f->candidate_key, dec_key, sizeof(dec_key));
+    } else if (f->encrypt_mode == ENCRYPTION_MODE_KEY_12 && !is_bound(state)) {
+        if (state->session == TUYA_BLE_SESSION_IDLE) {
+            TUYA_BLE_HAL_LOGW("[RX] KEY_12 packet before handshake ready");
+            return -1;
+        }
+        ret = generate_key_12(state->key_11, state->pair_rand, dec_key);
+        if (ret != 0) {
+            TUYA_BLE_HAL_LOGE("[RX] key_12 derive failed, ret=%d", ret);
+            return -1;
+        }
+    } else if (f->encrypt_mode == ENCRYPTION_MODE_KEY_14 && is_bound(state)) {
+        if (generate_bound_key(state, false, dec_key) != 0) return -1;
+    } else if (f->encrypt_mode == ENCRYPTION_MODE_KEY_15 && is_bound(state)) {
+        if (state->session == TUYA_BLE_SESSION_IDLE) return -1;
+        if (generate_bound_key(state, true, dec_key) != 0) return -1;
+    } else {
+        TUYA_BLE_HAL_LOGW("[RX] Unsupported encrypt_mode=0x%02X", f->encrypt_mode);
+        return -1;
+    }
+
+    TUYA_BLE_HAL_HEXDUMP(packet, packet_len > 64 ? 64 : packet_len);
+    ret = aes_cbc_decrypt(dec_key, f->iv, enc_data, enc_len, state->rx_frame, out_frame_len);
+    if (ret != 0) {
+        TUYA_BLE_HAL_LOGE("[RX] Decryption failed, ret=%d", ret);
+        return -1;
+    }
+    return 0;
+}
+
+static int parse_rx_frame(const uint8_t *frame, uint16_t frame_len,
+                          rx_frame_t *f, size_t *out_exact_len)
+{
     if (frame_len < BLE_FRAME_MIN_LEN) {
         TUYA_BLE_HAL_LOGW("[RX] Frame too short (%d bytes)", frame_len);
-        return;
+        return -1;
     }
 
-    uint32_t sn = ((uint32_t)frame[0] << 24) | ((uint32_t)frame[1] << 16) | ((uint32_t)frame[2] << 8) | frame[3];
-    uint16_t cmd = (frame[8] << 8) | frame[9];
-    bool carries_credentials = cmd == FRM_DOWNLINK_TRANSPARENT_REQ || cmd == FRM_DIRECT_CREDS_REQ;
-    uint16_t data_len = (frame[10] << 8) | frame[11];
-    const uint8_t *data = &frame[12];
+    f->sn = ((uint32_t)frame[0] << 24) | ((uint32_t)frame[1] << 16) |
+            ((uint32_t)frame[2] << 8) | frame[3];
+    f->cmd = ((uint16_t)frame[8] << 8) | frame[9];
+    f->data_len = ((uint16_t)frame[10] << 8) | frame[11];
+    f->data = &frame[12];
 
-    size_t crc_offset = BLE_FRAME_HEADER_LEN + (size_t)data_len;
+    size_t crc_offset = BLE_FRAME_HEADER_LEN + (size_t)f->data_len;
     if (crc_offset + BLE_FRAME_CRC_LEN > frame_len) {
-        TUYA_BLE_HAL_LOGW("[RX] Invalid data_len=%d (frame=%u)", data_len, (unsigned)frame_len);
-        return;
+        TUYA_BLE_HAL_LOGW("[RX] Invalid data_len=%d (frame=%u)",
+                          f->data_len, (unsigned)frame_len);
+        return -1;
     }
+
     /* The Frame length is declared by its header; CBC padding after the CRC is
      * neither validated nor stripped (TuyaOpen ble_packet_recv). The real app
      * pads a block-aligned Frame with a full extra PKCS#7 block, so the
-     * decrypted buffer is often longer than the Frame — never use it as the
+     * decrypted buffer is often longer than the Frame -- never use it as the
      * length. */
     size_t exact_len = crc_offset + BLE_FRAME_CRC_LEN;
     if (frame_len != exact_len) {
         TUYA_BLE_HAL_LOGI("[RX] Frame %u bytes, buffer %u (padding ignored)",
                           (unsigned)exact_len, (unsigned)frame_len);
     }
-    uint16_t recv_crc = (frame[crc_offset] << 8) | frame[crc_offset + 1];
+
+    uint16_t recv_crc = ((uint16_t)frame[crc_offset] << 8) | frame[crc_offset + 1];
     uint16_t calc_crc = crc16_modbus(frame, crc_offset);
     if (recv_crc != calc_crc) {
         TUYA_BLE_HAL_LOGW("[RX] CRC mismatch: recv=0x%04X calc=0x%04X", recv_crc, calc_crc);
-        return;
+        return -1;
     }
 
-    /* Inspect only validated non-credential Frames in plaintext traces. */
-    if (encrypt_mode != ENCRYPTION_MODE_NONE && !carries_credentials) {
-        TUYA_BLE_HAL_HEXDUMP(frame, exact_len > 64 ? 64 : exact_len);
-    }
-
-    TUYA_BLE_HAL_LOGI("[RX] SN=%lu, CMD=0x%04X, LEN=%d, CRC=OK",
-                      (unsigned long)sn, cmd, data_len);
-
-    /* Only validated, authorized Frames may commit counters or key material. */
-    if (sn == 0 || sn <= state->last_rx_sn) {
-        TUYA_BLE_HAL_LOGW("[RX] Stale/replayed SN=%lu (last=%lu)",
-                          (unsigned long)sn, (unsigned long)state->last_rx_sn);
-        return;
-    }
-    if (cmd == FRM_QRY_DEV_INFO_REQ) {
-        if (encrypt_mode != ENCRYPTION_MODE_KEY_11 || state->tx_count || data_len < 2) {
-            TUYA_BLE_HAL_LOGW("[RX] DevInfo gate: mode=0x%02X tx=%d len=%u",
-                              encrypt_mode, state->tx_count, data_len);
-            return;
-        }
-        uint16_t peer = ((uint16_t)data[0] << 8) | data[1];
-        if (peer < 20 || peer > TUYA_BLE_TX_BUF_SIZE) {
-            TUYA_BLE_HAL_LOGW("[RX] DevInfo peer_pkt_len=%u out of range", peer);
-            return;
-        }
-        memcpy(state->server_rand, packet + 1, 16);
-        memcpy(state->key_11, candidate_key, 16);
-        state->peer_pkt_len = peer;
-    } else if (cmd == FRM_PAIR_REQ) {
-        if (encrypt_mode != ENCRYPTION_MODE_KEY_12 || !state->handshake_ready ||
-            state->authenticated || data_len < TUYA_BLE_ID_LEN) {
-            TUYA_BLE_HAL_LOGW("[RX] Pair gate: mode=0x%02X hs=%d auth=%d len=%u",
-                              encrypt_mode, state->handshake_ready, state->authenticated, data_len);
-            return;
-        }
-    } else if (carries_credentials || cmd == TUYA_BLE_FRM_BIGDATA_DOWNLINK_REQ) {
-        if (encrypt_mode != ENCRYPTION_MODE_KEY_12 || !state->authenticated || !state->paired) {
-            TUYA_BLE_HAL_LOGW("[RX] CMD=0x%04X gate: mode=0x%02X auth=%d paired=%d",
-                              cmd, encrypt_mode, state->authenticated, state->paired);
-            return;
-        }
-    } else {
-        TUYA_BLE_HAL_LOGW("[RX] Unhandled CMD=0x%04X", cmd);
-        return;
-    }
-    state->last_rx_sn = sn;
-
-    switch (cmd) {
-    case FRM_QRY_DEV_INFO_REQ:
-        handle_dev_info_req(state, data, data_len);
-        break;
-    case FRM_PAIR_REQ:
-        handle_pair_req(state, data, data_len);
-        break;
-    case FRM_DOWNLINK_TRANSPARENT_REQ:
-        handle_transparent_downlink(state, data, data_len);
-        break;
-    case FRM_DIRECT_CREDS_REQ:
-        handle_direct_wifi_credentials(state, data, data_len);
-        break;
-    case TUYA_BLE_FRM_BIGDATA_DOWNLINK_REQ:
-        (void)tuya_ble_bigdata_on_downlink(state, data, data_len);
-        break;
-    default:
-        TUYA_BLE_HAL_LOGW("[RX] Unhandled CMD=0x%04X", cmd);
-        break;
-    }
+    *out_exact_len = exact_len;
+    return 0;
 }
 
-static void build_adv_data(tuya_ble_prov_state_t *state)
+/* Read-only authorization check: rejected Frames never mutate state. */
+static bool authorize_rx_frame(const tuya_ble_prov_state_t *state,
+                               rx_gate_t gate, const rx_frame_t *f)
+{
+    switch (gate) {
+    case RX_GATE_DEV_INFO: {
+        uint8_t info_mode = is_bound(state) ? ENCRYPTION_MODE_KEY_14 : ENCRYPTION_MODE_KEY_11;
+        if (f->encrypt_mode != info_mode || state->tx_count || f->data_len < 2) {
+            TUYA_BLE_HAL_LOGW("[RX] DevInfo gate: mode=0x%02X tx=%d len=%u",
+                              f->encrypt_mode, state->tx_count, f->data_len);
+            return false;
+        }
+        uint16_t peer = ((uint16_t)f->data[0] << 8) | f->data[1];
+        if (peer < 20 || peer > TUYA_BLE_TX_BUF_SIZE) {
+            TUYA_BLE_HAL_LOGW("[RX] DevInfo peer_pkt_len=%u out of range", peer);
+            return false;
+        }
+        return true;
+    }
+    case RX_GATE_PAIR:
+        if (f->encrypt_mode != session_mode(state) ||
+            state->session != TUYA_BLE_SESSION_HANDSHAKEN ||
+            f->data_len < TUYA_BLE_ID_LEN) {
+            TUYA_BLE_HAL_LOGW("[RX] Pair gate: mode=0x%02X session=%d len=%u",
+                              f->encrypt_mode, (int)state->session, f->data_len);
+            return false;
+        }
+        return true;
+    case RX_GATE_PROVISIONING:
+        if (is_bound(state) || f->encrypt_mode != ENCRYPTION_MODE_KEY_12 ||
+            !paired_session(state)) {
+            TUYA_BLE_HAL_LOGW("[RX] Provisioning CMD=0x%04X gate: mode=0x%02X",
+                              f->cmd, f->encrypt_mode);
+            return false;
+        }
+        return true;
+    case RX_GATE_SESSION:
+        if (f->encrypt_mode != session_mode(state) || !paired_session(state)) {
+            TUYA_BLE_HAL_LOGW("[RX] Session CMD=0x%04X gate: mode=0x%02X",
+                              f->cmd, f->encrypt_mode);
+            return false;
+        }
+        return true;
+    case RX_GATE_BOUND:
+        return is_bound(state) && f->encrypt_mode == ENCRYPTION_MODE_KEY_15 &&
+               paired_session(state);
+    }
+    return false;
+}
+
+void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t packet_len)
+{
+    if (state->session == TUYA_BLE_SESSION_UNBIND_PENDING) return;
+
+    rx_frame_t f = {0};
+    uint16_t frame_len = 0;
+    size_t exact_len = 0;
+    if (decrypt_rx_packet(state, packet, packet_len, &f, &frame_len) != 0) return;
+    if (parse_rx_frame(state->rx_frame, frame_len, &f, &exact_len) != 0) return;
+
+    const rx_cmd_entry_t *entry = find_rx_cmd(f.cmd);
+    /* Inspect only validated non-credential Frames in plaintext traces. */
+    if (f.encrypt_mode != ENCRYPTION_MODE_NONE && (!entry || !entry->redact_trace)) {
+        TUYA_BLE_HAL_HEXDUMP(state->rx_frame, exact_len > 64 ? 64 : exact_len);
+    }
+    TUYA_BLE_HAL_LOGI("[RX] SN=%lu, CMD=0x%04X, LEN=%d, CRC=OK",
+                      (unsigned long)f.sn, f.cmd, f.data_len);
+
+    /* Only validated, authorized Frames may commit counters or key material. */
+    if (f.sn == 0 || f.sn <= state->last_rx_sn) {
+        TUYA_BLE_HAL_LOGW("[RX] Stale/replayed SN=%lu (last=%lu)",
+                          (unsigned long)f.sn, (unsigned long)state->last_rx_sn);
+        return;
+    }
+    if (!entry) {
+        TUYA_BLE_HAL_LOGW("[RX] Unhandled CMD=0x%04X", f.cmd);
+        return;
+    }
+    if (!authorize_rx_frame(state, entry->gate, &f)) return;
+
+    state->last_rx_sn = f.sn;
+    entry->handle(state, &f);
+}
+
+static int build_adv_data(tuya_ble_prov_state_t *state)
 {
     state->adv_len = 0;
     state->rsp_len = 0;
@@ -719,26 +1308,53 @@ static void build_adv_data(tuya_ble_prov_state_t *state)
     state->adv_data[state->adv_len++] = TUYA_SVC_UUID_LO;
     state->adv_data[state->adv_len++] = TUYA_SVC_UUID_HI;
 
-    state->adv_data[state->adv_len++] = 3 + 2 + 2 + TUYA_BLE_ID_LEN;
+    /* Bound devices advertise an AES-encrypted fixed 16-byte id block; an
+     * unbound device writes the product key at its true length (Tuya
+     * productIds are 8 chars, productKeys 16) — no zero padding. */
+    size_t id_len = TUYA_BLE_ID_LEN;
+    if (!is_bound(state)) {
+        id_len = strnlen(state->cfg.product_key, TUYA_BLE_ID_LEN);
+        if (id_len < 8) return -1;
+    }
+
+    state->adv_data[state->adv_len++] = 3 + 2 + 2 + id_len;
     state->adv_data[state->adv_len++] = 0x16;
     state->adv_data[state->adv_len++] = TUYA_SVC_UUID_LO;
     state->adv_data[state->adv_len++] = TUYA_SVC_UUID_HI;
 
     uint16_t frame_ctrl = 0;
-    SETBIT(frame_ctrl, 2);
-    SETBIT(frame_ctrl, 3);
+    if (SECRET_V2_SUPPORTED) SETBIT(frame_ctrl, 2);
+    if (SECRET_V2_EXECUTED) SETBIT(frame_ctrl, 3);
     SETBIT(frame_ctrl, 8);
     SETBIT(frame_ctrl, 9);
     SETBIT(frame_ctrl, 14);
+    if (is_bound(state)) SETBIT(frame_ctrl, 11);
 
     uint8_t *key_in = &state->adv_data[state->adv_len];
     state->adv_data[state->adv_len++] = (frame_ctrl >> 8) & 0xFF;
     state->adv_data[state->adv_len++] = frame_ctrl & 0xFF;
     state->adv_data[state->adv_len++] = 0x00;
-    state->adv_data[state->adv_len++] = TUYA_BLE_ID_LEN;
+    state->adv_data[state->adv_len++] = id_len;
 
-    memcpy(&state->adv_data[state->adv_len], state->cfg.product_key, TUYA_BLE_ID_LEN);
-    state->adv_len += TUYA_BLE_ID_LEN;
+    if (is_bound(state)) {
+        static const char hex[] = "0123456789ABCDEF";
+        uint8_t text[16], digest[16];
+        for (size_t i = 0; i < 8; ++i) {
+            text[i * 2] = (uint8_t)hex[state->ble_id[i] >> 4];
+            text[i * 2 + 1] = (uint8_t)hex[state->ble_id[i] & 15];
+        }
+        if (md5_hash((const uint8_t *)state->cfg.secret_key, 16, digest) != 0) return -1;
+        mbedtls_aes_context aes;
+        mbedtls_aes_init(&aes);
+        int rc = mbedtls_aes_setkey_enc(&aes, digest, 128);
+        if (rc == 0) rc = mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, text,
+                                             &state->adv_data[state->adv_len]);
+        mbedtls_aes_free(&aes);
+        if (rc != 0) return -1;
+    } else {
+        memcpy(&state->adv_data[state->adv_len], state->cfg.product_key, id_len);
+    }
+    state->adv_len += id_len;
 
     state->rsp_data[state->rsp_len++] = 0x17;
     state->rsp_data[state->rsp_len++] = 0xFF;
@@ -750,11 +1366,12 @@ static void build_adv_data(tuya_ble_prov_state_t *state)
 
     uint8_t *flag = &state->rsp_data[state->rsp_len++];
     *flag = 0x00;
-    if (state->cfg.wifi_scan_request != NULL) *flag |= ADV_FLAG_WIFI_LIST;
+    if (state->cfg.wifi_scan_request != NULL && !is_bound(state)) *flag |= ADV_FLAG_WIFI_LIST;
     if (state->is_id_comp) *flag |= ADV_FLAG_UUID_COMP;
+    if (is_bound(state)) *flag |= ADV_FLAG_BOUND;
 
-    rsp_id_encrypt(key_in, TUYA_BLE_ID_LEN + 4, state->ble_id, TUYA_BLE_ID_LEN,
-                   &state->rsp_data[state->rsp_len]);
+    if (rsp_id_encrypt(key_in, id_len + 4, state->ble_id, TUYA_BLE_ID_LEN,
+                       &state->rsp_data[state->rsp_len]) != 0) return -1;
     state->rsp_len += TUYA_BLE_ID_LEN;
 
     TUYA_BLE_HAL_LOGI("UUID raw: %s (len=%d, compressed=%d)", state->cfg.uuid,
@@ -769,6 +1386,7 @@ static void build_adv_data(tuya_ble_prov_state_t *state)
     state->rsp_len += name_len;
 
     TUYA_BLE_HAL_LOGI("adv_data (%d bytes), rsp_data (%d bytes)", state->adv_len, state->rsp_len);
+    return 0;
 }
 
 int tuya_ble_prov_init(tuya_ble_prov_state_t *state, const tuya_ble_prov_cfg_ext_t *cfg)
@@ -777,9 +1395,14 @@ int tuya_ble_prov_init(tuya_ble_prov_state_t *state, const tuya_ble_prov_cfg_ext
         cfg->product_key == NULL || cfg->uuid == NULL || cfg->auth_key == NULL) {
         return -1;
     }
+    if ((cfg->local_key == NULL) != (cfg->secret_key == NULL)) return -1;
+    if (cfg->local_key && (strlen(cfg->local_key) != 16 || strlen(cfg->secret_key) != 16))
+        return -1;
 
     size_t supplied_uuid_len = strlen(cfg->uuid);
-    if (strlen(cfg->product_key) != 16 || strlen(cfg->auth_key) != 32 ||
+    size_t supplied_pk_len = strlen(cfg->product_key);
+    if (supplied_pk_len < 8 || supplied_pk_len > 16 ||
+        strlen(cfg->auth_key) != 32 ||
         (supplied_uuid_len != 16 && supplied_uuid_len != 20)) return -1;
     if (supplied_uuid_len == 20) {
         for (size_t i = 0; i < supplied_uuid_len; i++) {
@@ -790,6 +1413,13 @@ int tuya_ble_prov_init(tuya_ble_prov_state_t *state, const tuya_ble_prov_cfg_ext
     }
     memset(state, 0, sizeof(*state));
     state->cfg = *cfg;
+    /* Tuya productIds are 8 chars, productKeys 16. Copy zero-padded into the
+     * state and re-point the config, so the bound-format fixed read never
+     * overreads a short caller string and close() can carry the key across
+     * its state wipe; the unbound advertisement writes the true length
+     * (see build_adv_data). */
+    memcpy(state->product_key_pad, cfg->product_key, supplied_pk_len);
+    state->cfg.product_key = state->product_key_pad;
     state->gatt_payload = 20;
     state->peer_pkt_len = 20;
     if (state->cfg.comm_ability == 0) {
@@ -806,21 +1436,26 @@ int tuya_ble_prov_init(tuya_ble_prov_state_t *state, const tuya_ble_prov_cfg_ext
         state->is_id_comp = false;
     }
 
-    build_adv_data(state);
-    return 0;
+    return build_adv_data(state);
 }
 
 void tuya_ble_prov_reset_conn(tuya_ble_prov_state_t *state)
 {
     if (state == NULL) return;
+    if (state->session == TUYA_BLE_SESSION_UNBIND_PENDING && state->cfg.prepare_unbind) {
+        (void)tuya_ble_prov_unbind(state);
+    }
     state->trsmitr_seq = 0;
     state->rx_len = 0;
     state->rx_total_len = 0;
     state->rx_next_subpkg = 0;
+    if (state->session == TUYA_BLE_SESSION_CREDENTIALS_PENDING ||
+        state->session == TUYA_BLE_SESSION_UNBIND_PENDING) {
+        state->session = state->paired ? TUYA_BLE_SESSION_PAIRED : TUYA_BLE_SESSION_HANDSHAKEN;
+    }
     state->tx_count = state->tx_head = 0;
     state->tx_offset = 0;
     state->tx_subpkg = 0;
-    state->credentials_pending = false;
     state->wifi_scan_pending = false;
     state->wifi_scan_token = tuya_ble_next_scan_token(state->wifi_scan_token);
 }
@@ -828,7 +1463,27 @@ void tuya_ble_prov_reset_conn(tuya_ble_prov_state_t *state)
 void tuya_ble_prov_close(tuya_ble_prov_state_t *state)
 {
     if (!state) return;
+    if (state->session == TUYA_BLE_SESSION_UNBIND_PENDING && state->cfg.prepare_unbind) {
+        (void)tuya_ble_prov_unbind(state);
+    }
     tuya_ble_prov_cfg_ext_t cfg = state->cfg;
+    /* Credentials installed in-session live inside the state that is about
+     * to be wiped: carry them across the re-init instead of the dangling
+     * self-pointers, then re-point the config at the restored arrays.
+     * product_key always points into the state (init() pads it there), so
+     * it is carried unconditionally. */
+    char local_copy[17] = {0}, secret_copy[17] = {0};
+    char product_key_copy[17] = {0};
+    int carried = cfg.local_key == state->bound_local_key &&
+                  cfg.secret_key == state->bound_secret_key;
+    if (carried) {
+        memcpy(local_copy, state->bound_local_key, sizeof(local_copy));
+        memcpy(secret_copy, state->bound_secret_key, sizeof(secret_copy));
+        cfg.local_key = NULL;
+        cfg.secret_key = NULL;
+    }
+    memcpy(product_key_copy, state->product_key_pad, sizeof(product_key_copy));
+    cfg.product_key = product_key_copy;
     uint64_t now_ms = state->now_ms;
     uint32_t generation = state->connection_generation + 1;
     uint32_t wifi_scan_token = tuya_ble_next_scan_token(state->wifi_scan_token);
@@ -836,9 +1491,50 @@ void tuya_ble_prov_close(tuya_ble_prov_state_t *state)
     volatile uint8_t *p = (volatile uint8_t *)state;
     for (size_t i = 0; i < sizeof(*state); i++) p[i] = 0;
     (void)tuya_ble_prov_init(state, &cfg);
+    if (carried) {
+        memcpy(state->bound_local_key, local_copy, sizeof(local_copy));
+        memcpy(state->bound_secret_key, secret_copy, sizeof(secret_copy));
+        state->cfg.local_key = state->bound_local_key;
+        state->cfg.secret_key = state->bound_secret_key;
+        (void)build_adv_data(state);
+    }
     state->connection_generation = generation;
     state->wifi_scan_token = wifi_scan_token;
     state->now_ms = now_ms;
+}
+
+int tuya_ble_prov_bind(tuya_ble_prov_state_t *state,
+                       const char *local_key, const char *secret_key)
+{
+    if (state == NULL || local_key == NULL || secret_key == NULL) return -1;
+    if (strlen(local_key) != 16 || strlen(secret_key) != 16) return -1;
+    if (is_bound(state)) return -1;
+
+    memcpy(state->bound_local_key, local_key, sizeof(state->bound_local_key));
+    memcpy(state->bound_secret_key, secret_key, sizeof(state->bound_secret_key));
+    state->cfg.local_key = state->bound_local_key;
+    state->cfg.secret_key = state->bound_secret_key;
+    /* Any already-queued KEY_12 ACK drains from tx_queue directly, while
+     * resetting session to IDLE blocks bound KEY_15 traffic until a fresh
+     * bound-form handshake completes. */
+    state->session = TUYA_BLE_SESSION_IDLE;
+    state->paired = false;
+    return build_adv_data(state);
+}
+
+int tuya_ble_prov_unbind(tuya_ble_prov_state_t *state)
+{
+    if (state == NULL) return -1;
+
+    state->cfg.local_key = NULL;
+    state->cfg.secret_key = NULL;
+    memset(state->bound_local_key, 0, sizeof(state->bound_local_key));
+    memset(state->bound_secret_key, 0, sizeof(state->bound_secret_key));
+    state->session = TUYA_BLE_SESSION_IDLE;
+    state->paired = false;
+    int rc = build_adv_data(state);
+    if (state->cfg.unbound) state->cfg.unbound(state->cfg.unbound_ctx);
+    return rc;
 }
 
 void tuya_ble_prov_get_adv_data(const tuya_ble_prov_state_t *state,
@@ -861,7 +1557,11 @@ void tuya_ble_prov_get_read_payload(const tuya_ble_prov_state_t *state,
 void tuya_ble_prov_set_paired(tuya_ble_prov_state_t *state, bool paired)
 {
     if (state) {
+        if (paired && (state->session == TUYA_BLE_SESSION_CREDENTIALS_PENDING ||
+                       state->session == TUYA_BLE_SESSION_UNBIND_PENDING)) return;
         state->paired = paired;
-        if (!paired) state->authenticated = false;
+        if (!paired && state->session == TUYA_BLE_SESSION_PAIRED) {
+            state->session = TUYA_BLE_SESSION_HANDSHAKEN;
+        }
     }
 }

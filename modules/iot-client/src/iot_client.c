@@ -244,8 +244,8 @@ int iot_client_report_init_versions(iot_client_t *client,
     return ret;
 }
 
-static iot_client_t *iot_client_init_internal(const iot_client_config_t *config,
-                                             bool keep_credentials_on_mqtt_failure)
+static iot_client_t *iot_client_install_activation(const iot_client_config_t *config,
+                                                    bool require_schema, bool seed_defaults)
 {
     if (!config) {
         IOT_LOGE("Invalid config for iot_client_init");
@@ -281,7 +281,8 @@ static iot_client_t *iot_client_init_internal(const iot_client_config_t *config,
     client->ota_confirm_callback = config->ota_confirm_callback;
     client->ota_confirm_user_data = config->ota_confirm_user_data;
 
-    /* Install the schema supplied by Activation or restored by the application. */
+    /* Both cloud activation and application-supplied credentials install the
+     * schema and its saved values through this path. */
     if (config->schema_id && config->schema_id[0] != '\0') {
         strncpy(client->schema_id, config->schema_id, sizeof(client->schema_id) - 1);
         client->schema_id[sizeof(client->schema_id) - 1] = '\0';
@@ -290,37 +291,68 @@ static iot_client_t *iot_client_init_internal(const iot_client_config_t *config,
         client->schema = pal_strdup(pal, config->schema);
     }
 
-    if (client->devid[0] != '\0') {
-        iot_client_dns_resolve(client);
+    /* DP layer: build the registry from the (possibly restored) schema, then
+     * restore persisted DP values without marking dirty / publishing. */
+    if (!iot_dp_rebuild(client) && require_schema) {
+        IOT_LOGE("Local activation requires a usable DP schema");
+        iot_client_deinit(client);
+        return NULL;
     }
-
-    if (client->mqtt_url[0] != '\0' && !config->mqtt_disable_auto_connect) {
-        int ret = iot_client_message_connect(client);
-        if (ret != OPRT_OK) {
-            if (!keep_credentials_on_mqtt_failure) {
-                IOT_LOGE("MQTT connect failed: %d", ret);
+    if (config->dp_state && config->dp_state[0] != '\0') {
+        if (require_schema) {
+            if (iot_dp_restore_json_strict(client, config->dp_state) != OPRT_OK) {
                 iot_client_deinit(client);
                 return NULL;
             }
-            IOT_LOGW("MQTT connect after Activation failed (%d); keeping credentials for retry", ret);
+        } else {
+            iot_dp_restore_json(client, config->dp_state);
         }
     }
-
-    iot_client_report_init_versions(client, config);
-
-    /* DP layer: build the registry from the (possibly restored) schema, then
-     * restore persisted DP values without marking dirty / publishing. */
-    iot_dp_rebuild(client);
-    if (config->dp_state && config->dp_state[0] != '\0') {
-        iot_dp_restore_json(client, config->dp_state);
+    if (seed_defaults && iot_dp_init_defaults(client) != OPRT_OK && require_schema) {
+        iot_client_deinit(client);
+        return NULL;
     }
 
     return client;
 }
 
+static int iot_client_start_cloud(iot_client_t *client, const iot_client_config_t *config)
+{
+    int dns_ret = OPRT_OK;
+    if (client->devid[0] != '\0') dns_ret = iot_client_dns_resolve(client);
+    if (!config->mqtt_disable_auto_connect && client->devid[0] != '\0') {
+        if (client->mqtt_url[0] != '\0') {
+            return iot_client_message_connect(client);
+        }
+        return dns_ret != OPRT_OK ? dns_ret : OPRT_COMMUNICATION_ERROR;
+    }
+    return OPRT_OK;
+}
+
 IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
 {
-    return iot_client_init_internal(config, false);
+    iot_client_t *client = iot_client_install_activation(config, false, false);
+    if (!client) return NULL;
+    int ret = iot_client_start_cloud(client, config);
+    if (ret != OPRT_OK) {
+        IOT_LOGE("MQTT connect failed: %d", ret);
+        iot_client_deinit(client);
+        return NULL;
+    }
+    iot_client_report_init_versions(client, config);
+    return client;
+}
+
+IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config)
+{
+    if (!config || !config->devid[0] || !config->secret_key[0] || !config->local_key[0] ||
+        !memchr(config->devid, 0, sizeof(config->devid)) ||
+        !memchr(config->secret_key, 0, sizeof(config->secret_key)) ||
+        !memchr(config->local_key, 0, sizeof(config->local_key))) {
+        IOT_LOGE("Local activation requires complete device credentials");
+        return NULL;
+    }
+    return iot_client_install_activation(config, true, true);
 }
 
 IOT_API void iot_client_deinit(iot_client_t *client)
@@ -501,18 +533,20 @@ static iot_client_t *iot_client_on_board(const iot_on_boarding_config_t *config,
     client_config.schema = ob_resp.schema;
     client_config.schema_id = ob_resp.schema_id;
 
-    iot_client_t *client = iot_client_init_internal(&client_config, true);
+    iot_client_t *client = iot_client_install_activation(&client_config, false, true);
     pal->free(ob_resp.schema);
-    if (!client) {
-        IOT_LOGE("iot_client_init failed after on-boarding");
-        return NULL;
-    }
+    client_config.schema = NULL;
+    if (!client) return NULL;
+
     if (config->time_zone_id) {
         strcpy(client->time_zone_id, config->time_zone_id);
     }
 
-    /* First Activation seeds schema defaults for the initial DP report. */
-    iot_dp_init_defaults(client);
+    ret = iot_client_start_cloud(client, &client_config);
+    if (ret != OPRT_OK) {
+        IOT_LOGW("MQTT connect after Activation failed (%d); keeping credentials for retry", ret);
+    }
+    iot_client_report_init_versions(client, &client_config);
     return client;
 }
 
@@ -683,9 +717,16 @@ IOT_API int iot_client_get_binding_status(iot_client_t *client, iot_binding_stat
 
 IOT_API int iot_client_connect(iot_client_t *client)
 {
-    /* No NULL guard, like its neighbour below: iot_client_message_connect()
-     * already rejects NULL (along with a missing url/devid) with the same
-     * OPRT_INVALID_PARAMETER, so a guard here could only duplicate it. */
+    if (client && client->pal && !client->mqtt &&
+        client->devid[0] != '\0' && client->mqtt_url[0] == '\0') {
+        int ret = iot_client_dns_resolve(client);
+        if (ret != OPRT_OK) {
+            return ret;
+        }
+        if (client->mqtt_url[0] == '\0') {
+            return OPRT_COMMUNICATION_ERROR;
+        }
+    }
     return iot_client_message_connect(client);
 }
 

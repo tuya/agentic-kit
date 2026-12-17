@@ -109,18 +109,19 @@ static int setup(tuya_ble_prov_state_t *s,peer_t *p,uint8_t key11[16]) {
 static int handshake(tuya_ble_prov_state_t *s,peer_t *p,uint8_t key12[16],size_t budget) {
     uint8_t k[16],wire[512],plain[512],input[22];CHECK(!setup(s,p,k));p->budget=budget;
     CHECK(!tuya_ble_prov_set_gatt_payload(s,budget));uint8_t size[2]={0,244};
-    CHECK(!deliver(s,wire,packet(wire,0,1,size,2,k,0),20));CHECK(p->complete==1 && s->handshake_ready);
+    CHECK(!deliver(s,wire,packet(wire,0,1,size,2,k,0),20));CHECK(p->complete==1 && s->session==TUYA_BLE_SESSION_HANDSHAKEN);
     CHECK(!crypt(0,k,p->packet[0]+1,p->packet[0]+17,p->sizes[0]-17,plain));
     CHECK(plain[8]==0 && plain[9]==0 && plain[10]==0 && plain[11]==135);
     CHECK(plain[144] == 0 && plain[145] == 1 && plain[146] == 3);
     CHECK(crc(plain,147)==((uint16_t)plain[147]<<8|plain[148]));
-    CHECK(plain[12+2]==4 && plain[12+3]==4);
+    CHECK(plain[12+2]==4 && plain[12+3]==8);
     memcpy(input,k,16);memcpy(input+16,plain+18,6);CHECK(!mbedtls_md5(input,sizeof(input),key12));
     CHECK(!deliver(s,wire,packet(wire,1,2,uuid,16,key12,0),20));
-    CHECK(s->authenticated && s->paired && p->complete==3);
+    CHECK(s->session==TUYA_BLE_SESSION_PAIRED && s->paired && p->complete==3);
     CHECK(!crypt(0,key12,p->packet[1]+1,p->packet[1]+17,p->sizes[1]-17,plain));
     CHECK(plain[9]==1 && plain[11]==1 && plain[12]==0);return 0;
 }
+
 #define TEST_WIFI_CREDS_JSON "{\"ssid\":\"router\",\"pwd\":\"password\",\"token\":\"1234567890123456\"}"
 static const char direct_creds_data[] = TEST_WIFI_CREDS_JSON;
 static const char transparent_creds_data[] = "\0\0\0\1" TEST_WIFI_CREDS_JSON;
@@ -147,7 +148,7 @@ static int legacy_roundtrip(void)
     CHECK(!deliver(&state, wire, packet_len, 20));
     CHECK(!check_credential_replay(&state, &peer, wire, packet_len));
     tuya_ble_prov_close(&state);
-    CHECK(!state.paired && !state.authenticated && !state.handshake_ready && state.connection_generation == 1);
+    CHECK(!state.paired && state.session == TUYA_BLE_SESSION_IDLE && state.connection_generation == 2);
     CHECK(!deliver(&state, wire, packet_len, 20));
     CHECK(callbacks == 1);
     return 0;
@@ -219,7 +220,7 @@ static int direct_credentials_tolerate_trailing_nul(void)
         uint32_t sn = 3 + (uint32_t)i;
         size_t packet_len = packet(wire, 0x0021, sn, rejected[i].data, rejected[i].data_len, key12, 0);
         CHECK(!deliver(&state, wire, packet_len, 20));
-        CHECK(state.last_rx_sn == sn && !state.credentials_pending && !state.creds.ssid[0]);
+        CHECK(state.last_rx_sn == sn && state.session == TUYA_BLE_SESSION_PAIRED && !state.creds.ssid[0]);
         CHECK(!callbacks && peer.complete == 3);
     }
     return 0;
@@ -249,14 +250,15 @@ static int credentials_are_absent_from_logs(void)
     CHECK(!strstr(captured, "70 61 73 73 77 6F 72 64")); /* Hexadecimal password bytes. */
     return 0;
 }
+
 static int unauthorized_and_invalid(void) {
     tuya_ble_prov_state_t s;peer_t p;uint8_t k[16],wire[512];CHECK(!setup(&s,&p,k));
     const char json[]="\0\0\0\1{\"ssid\":\"router\",\"pwd\":\"password\",\"token\":\"1234567890123456\"}";
     tuya_ble_prov_set_paired(&s,true);CHECK(!deliver(&s,wire,packet(wire,0x801b,10,json,sizeof(json)-1,NULL,0),20));
-    CHECK(callbacks==0&&s.last_rx_sn==0&&!s.authenticated);
+    CHECK(callbacks==0&&s.last_rx_sn==0&&s.session==TUYA_BLE_SESSION_IDLE);
     uint8_t size[2]={0,244};CHECK(!deliver(&s,wire,packet(wire,0,11,size,2,k,1),20));
     uint8_t zero[16]={0};CHECK(!memcmp(s.key_11,zero,16)&&s.last_rx_sn==0&&s.peer_pkt_len==20);
-    CHECK(!deliver(&s,wire,packet(wire,1,12,NULL,0,NULL,0),20));CHECK(!s.authenticated&&p.complete==0);return 0;
+    CHECK(!deliver(&s,wire,packet(wire,1,12,NULL,0,NULL,0),20));CHECK(s.session==TUYA_BLE_SESSION_IDLE&&p.complete==0);return 0;
 }
 static int device_info_requery_restarts_pairing(void) {
     tuya_ble_prov_state_t state;
@@ -265,12 +267,14 @@ static int device_info_requery_restarts_pairing(void) {
     uint8_t size[2] = {0, 253};
 
     CHECK(!handshake(&state, &peer, key12, 244));
+    uint32_t generation = state.connection_generation;
     memcpy(input, auth, 32);
     memcpy(input + 32, uuid, 16);
     memcpy(input + 48, server_iv, 16);
     CHECK(!mbedtls_md5(input, sizeof(input), key11));
     CHECK(!deliver(&state, wire, packet(wire, 0, 3, size, sizeof(size), key11, 0), 20));
-    CHECK(state.handshake_ready && !state.authenticated && !state.paired);
+    CHECK(state.session == TUYA_BLE_SESSION_HANDSHAKEN && !state.paired);
+    CHECK(state.connection_generation == generation + 1);
     CHECK(state.last_rx_sn == 3 && peer.complete == 4);
     CHECK(!crypt(0, key11, peer.packet[3] + 1, peer.packet[3] + 17,
                  peer.sizes[3] - 17, plain));
@@ -282,7 +286,7 @@ static int device_info_requery_restarts_pairing(void) {
     CHECK(!deliver(&state, wire, packet_len, 20));
     CHECK(state.last_rx_sn == 3 && peer.complete == 4 && !callbacks);
     CHECK(!deliver(&state, wire, packet(wire, 1, 4, uuid, 16, key12, 0), 20));
-    CHECK(state.authenticated && state.paired && peer.complete == 6);
+    CHECK(state.session == TUYA_BLE_SESSION_PAIRED && state.paired && peer.complete == 6);
     return 0;
 }
 
@@ -315,11 +319,11 @@ static int transport_version_compatibility(void)
         wire[2] = (uint8_t)((version << 4) | 15);
         int rc = tuya_ble_prov_on_data(&state, wire, n + 3);
         if (version < 2) {
-            CHECK(rc < 0 && !state.handshake_ready && !peer.complete);
+            CHECK(rc < 0 && state.session == TUYA_BLE_SESSION_IDLE && !peer.complete);
             CHECK(!state.rx_len && !state.rx_total_len && !state.rx_next_subpkg);
             CHECK(!state.last_rx_sn);
         } else {
-            CHECK(!rc && state.handshake_ready && peer.complete == 1);
+            CHECK(!rc && state.session == TUYA_BLE_SESSION_HANDSHAKEN && peer.complete == 1);
             CHECK(state.last_rx_sn == 1);
             CHECK(!crypt(0, key, peer.packet[0] + 1, peer.packet[0] + 17,
                          peer.sizes[0] - 17, plain));
@@ -338,7 +342,7 @@ static int backpressure(void) {
     CHECK(tuya_ble_prov_tx_ready(&s)==TUYA_BLE_SEND_BUSY&&s.tx_offset==0);
     p.busy=0;CHECK(!tuya_ble_prov_tx_ready(&s)&&p.complete==1&&s.tx_count==0);
     p.busy=1;CHECK(!deliver(&s,wire,packet(wire,0,2,size,2,k,0),20));
-    CHECK(tuya_ble_prov_tick(&s,10000)<0&&!s.handshake_ready&&!s.tx_count);return 0;
+    CHECK(tuya_ble_prov_tick(&s,10000)<0&&s.session==TUYA_BLE_SESSION_IDLE&&!s.tx_count);return 0;
 }
 static int aligned_crc_padding(void) {
     tuya_ble_prov_state_t s;peer_t p;uint8_t k[16],wire[512],size[2]={0};CHECK(!setup(&s,&p,k));
@@ -348,7 +352,7 @@ static int aligned_crc_padding(void) {
     for(unsigned v=20;v<=512;v++){uint8_t f[14]={0};f[3]=1;f[11]=2;f[12]=v>>8;f[13]=v;
         uint8_t c=crc(f,sizeof(f));if(c>0&&c<=16){chosen=v;break;}}
     CHECK(chosen);size[0]=chosen>>8;size[1]=chosen;
-    CHECK(!deliver(&s,wire,packet(wire,0,1,size,2,k,0),20));CHECK(s.handshake_ready&&p.complete==1);return 0;
+    CHECK(!deliver(&s,wire,packet(wire,0,1,size,2,k,0),20));CHECK(s.session==TUYA_BLE_SESSION_HANDSHAKEN&&p.complete==1);return 0;
 }
 /* Strict PKCS#7: a block-aligned Frame still gets a full extra 16-byte padding
  * block. That is what the real Tuya app sends for every dev-info request —
@@ -364,14 +368,14 @@ static int strict_pkcs7_full_padding_block(void) {
     memset(plain+16,0x99,16); /* junk, not 0x10 */
     size_t pkt=out_pkt(wire,11,k,plain,32);
     CHECK(!deliver(&s,wire,pkt,20));
-    CHECK(s.handshake_ready && p.complete==1 && s.peer_pkt_len==244);
+    CHECK(s.session==TUYA_BLE_SESSION_HANDSHAKEN && p.complete==1 && s.peer_pkt_len==244);
     uint8_t zero[16]={0};CHECK(memcmp(s.key_11,zero,16)!=0);
     /* Derive key_12 from the device's pair_rand and finish the handshake. */
     uint8_t resp[512],key12[16],input[22];
     CHECK(!crypt(0,k,p.packet[0]+1,p.packet[0]+17,p.sizes[0]-17,resp));
     memcpy(input,k,16);memcpy(input+16,resp+18,6);CHECK(!mbedtls_md5(input,sizeof(input),key12));
     CHECK(!deliver(&s,wire,packet(wire,1,2,uuid,16,key12,0),20));
-    CHECK(s.paired && s.authenticated);return 0;
+    CHECK(s.paired && s.session==TUYA_BLE_SESSION_PAIRED);return 0;
 }
 
 static int short_random(uint8_t *out, size_t n, void *ctx)
@@ -389,7 +393,7 @@ static int entropy_failure(void)
     CHECK(!setup(&state, &peer, key));
     state.cfg.random_fn = short_random;
     CHECK(!deliver(&state, wire, packet(wire, 0, 1, size, 2, key, 0), 20));
-    CHECK(!state.handshake_ready && !peer.complete);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !peer.complete);
     uint8_t zero[6] = {0};
     CHECK(!memcmp(state.pair_rand, zero, sizeof(zero)));
     return 0;
@@ -404,10 +408,10 @@ static int isolated_connections(void)
     CHECK(!handshake(&second, &b, k2, 244));
     CHECK(memcmp(k1, k2, sizeof(k1)) != 0);
     tuya_ble_prov_close(&first);
-    CHECK(second.authenticated && second.last_rx_sn == 2);
+    CHECK(second.session == TUYA_BLE_SESSION_PAIRED && second.last_rx_sn == 2);
     const char json[] = "\0\0\0\1{\"ssid\":\"router\",\"pwd\":\"password\",\"token\":\"1234567890123456\"}";
     CHECK(!deliver(&second, wire, packet(wire, 0x801b, 3, json, sizeof(json)-1, k2, 0), 20));
-    CHECK(callbacks == 1 && !first.authenticated);
+    CHECK(callbacks == 1 && first.session == TUYA_BLE_SESSION_IDLE);
     return 0;
 }
 
@@ -434,17 +438,17 @@ static int credential_ack_backpressure(void)
         peer.busy = 1;
         size_t packet_len = packet(wire, channels[i].cmd, 3, channels[i].data, channels[i].data_len, key12, 0);
         CHECK(!deliver(&state, wire, packet_len, 20));
-        CHECK(!callbacks && state.credentials_pending && state.tx_count == 1);
+        CHECK(!callbacks && state.session == TUYA_BLE_SESSION_CREDENTIALS_PENDING && state.tx_count == 1);
 
         packet_len = packet(wire, channels[other].cmd, 4, channels[other].replacement_data,
                             channels[other].replacement_len, key12, 0);
         CHECK(!deliver(&state, wire, packet_len, 20));
-        CHECK(state.last_rx_sn == 4 && !callbacks && state.credentials_pending && state.tx_count == 1);
+        CHECK(state.last_rx_sn == 4 && !callbacks && state.session == TUYA_BLE_SESSION_CREDENTIALS_PENDING && state.tx_count == 1);
         CHECK(!strcmp(state.creds.ssid, "router"));
 
         peer.busy = 0;
         CHECK(!tuya_ble_prov_tx_ready(&state));
-        CHECK(callbacks == 1 && !state.credentials_pending && peer.complete == 4);
+        CHECK(callbacks == 1 && state.session == TUYA_BLE_SESSION_PAIRED && peer.complete == 4);
         CHECK(!tuya_ble_prov_tx_ready(&state) && callbacks == 1);
     }
     return 0;
@@ -465,14 +469,14 @@ static int pending_credentials_are_not_replaced(void)
         for (unsigned i = 0; i < queued; i++) {
             CHECK(!deliver(&state, wire, packet(wire, 0x801e, 4+i, status, sizeof(status), key, 0), 244));
         }
-        CHECK(state.credentials_pending && !callbacks);
+        CHECK(state.session == TUYA_BLE_SESSION_CREDENTIALS_PENDING && !callbacks);
         uint32_t outgoing_sn = state.sn;
         CHECK(!deliver(&state, wire, packet(wire, 0x801b, 4+queued, second, sizeof(second)-1, key, 0), 244));
         CHECK(state.sn == outgoing_sn && state.tx_count == queued+1);
         CHECK(!strcmp(state.creds.ssid, "router"));
         peer.busy = 0;
         CHECK(!tuya_ble_prov_tx_ready(&state));
-        CHECK(callbacks == 1 && !state.credentials_pending && peer.complete == 4+queued);
+        CHECK(callbacks == 1 && state.session == TUYA_BLE_SESSION_PAIRED && peer.complete == 4+queued);
         CHECK(!crypt(0, key, peer.packet[3]+1, peer.packet[3]+17, peer.sizes[3]-17, plain));
         CHECK(plain[8] == 0x80 && plain[9] == 0x1c && plain[7] == 3);
         CHECK(!tuya_ble_prov_tx_ready(&state) && callbacks == 1);
@@ -520,8 +524,8 @@ static int permanent_send_failure(void)
     CHECK(!setup(&state, &peer, key));
     peer.fail = 1;
     CHECK(!deliver(&state, wire, packet(wire, 0, 1, size, 2, key, 0), 20));
-    CHECK(!state.handshake_ready && !state.authenticated && !state.tx_count);
-    CHECK(state.connection_generation == 1);
+    CHECK(state.session == TUYA_BLE_SESSION_IDLE && !state.tx_count);
+    CHECK(state.connection_generation == 2); /* Device-info exchange, then failed TX closes. */
     return 0;
 }
 

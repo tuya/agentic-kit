@@ -19,6 +19,7 @@ const sidebars: SidebarsConfig = {
             'tutorials/scan-by-app',
             'tutorials/openapi-activate',
             'tutorials/pair-by-ble',
+            'tutorials/ble-only-activate',
           ],
         },
         {
@@ -74,6 +75,7 @@ const sidebars: SidebarsConfig = {
         'reference/rtc-client',
         'reference/iot-client',
         'reference/biz-client',
+        'reference/tuya-ble',
       ],
     },
     'get-authkey',

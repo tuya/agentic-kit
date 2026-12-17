@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Historical bare `(#N)` references identify [GitHub PRs](https://github.com/tuya/agentic-kit/pulls).
-New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](CONTRIBUTING.md).
+New entries use platform-qualified references such as `GitLab MR !N` and, for GitHub contributions, `GitHub PR #N`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## [Unreleased]
 
@@ -24,6 +24,16 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 - docs — manual contribution workflow for GitLab 17.8.7: contribution guidelines, PR/MR templates and a GitLab-to-GitHub sync runbook (GitLab MR !5).
 - ci — GitLab pipeline mirrors the GitHub checks (sanitizers, POSIX examples) and adds the valgrind leak, CodeScan and gitleaks secret-detection gates (GitLab MR !5).
   - External contributions must pass the CodeScan gate; `BLOCK_ON_VULN=false` switches it to report-only.
+- tuya-ble — BLE-only binding through extended Pairing, authenticated local DP control, Hey Tuya voice and audio, Classic Bluetooth device info, and bidirectional data passthrough (GitLab MR !8, GitHub PR #49).
+  - DP reports support panel-only delivery. Register `bt_info` for device info and `unbound` for App unbind and reset.
+  - Enable `TUYA_BLE_DEV_CAP_TRANSPORT_DP` only when the port implements transparent DP routing.
+- iot-client — `iot_client_apply_local_dp_values()` applies authenticated local DP batches atomically and invokes persistence callbacks (GitLab MR !8, GitHub PR #49).
+  - Report DP changes to the cloud explicitly when needed.
+- iot-client — `iot_client_init_local()` installs Activation and DP state offline, and `iot_dp_get_schema_info()` exposes DP type and read-only metadata (GitLab MR !8, GitHub PR #49).
+- tuya-ble — `prepare_unbind` supports durable App Unbind and Device reset before the success ACK (GitLab MR !8, GitHub PR #49).
+- Examples — `ble_only_activate` demonstrates BLE-only activation and DP control for `judaytxe` on ESP-IDF and POSIX (GitLab MR !8, GitHub PR #49).
+  - Shares schema-backed DP validation, batched panel reports, and session-scoped retries across ESP-IDF and POSIX.
+  - Persists Activation and DP state in NVS on ESP-IDF and retries failed snapshot saves and Unbind cleanup while disconnected.
 - Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
 - biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
 - iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).
@@ -33,6 +43,11 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Changed
 
+- **BREAKING** common — the default log sink requires POSIX `localtime_r()`, `flockfile()`, and `funlockfile()` (GitLab MR !8, GitHub PR #49).
+  - Ports using the native Win32 runtime must remap `AGENTIC_KIT_LOG` instead of relying on the default sink.
+- tuya-ble — single-mode Pairing requires a nonempty firmware schema, and unbound advertising supports product identifiers from 8 to 16 bytes (GitLab MR !8, GitHub PR #49).
+  - Rebuild consumers for the updated BLE config and state layouts.
+  - Use `tuya_ble_prov_is_bound_session_ready()` to check whether the current session is ready for Bound control.
 - **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
   - Run MQTT processing to send queued messages. A full publish queue returns `OPRT_MQTT_QUEUE_FULL`.
 - ci — GitLab pipelines run the same job set at three moments: merge-request events (a detached pipeline on the MR head, satisfying the project's "Pipelines must succeed" gate), `master`/`main` pushes (the merge itself, plus `pages`), and manual pipelines (`IS_RELEASE=true` releases skip the history gitleaks scan); bare branch and tag pushes no longer run GitLab CI — open the MR (GitHub's push CI still covers `feature/**` directly) (PR pending).
@@ -45,6 +60,8 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Fixed
 
+- iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
+- iot-client — retain credentials and schema after successful Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
 - iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).
 - iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
   - The stall window is `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 s default); an `ack_timeout_ms` longer than it is cut short with `IOT_PUBLISH_ACK_DISCONNECTED`.

@@ -156,13 +156,19 @@ static void on_dp_save(const char *dp_state_json, void *user_data)
     write_text_file(DP_STATE_PATH, dp_state_json);
 }
 
-/* A newer schema was fetched for our schema_id -> persist it so the next boot
- * restores the upgraded definitions. */
+/* Persist the committed schema with the DP snapshot it describes. */
 static void on_schema_update(const char *schema_id, const char *new_schema, void *user_data)
 {
-    (void)user_data;
+    iot_client_t *client = user_data;
+    char *snapshot = NULL;
+    if (iot_dp_dump_json(client, &snapshot) != OPRT_OK) {
+        fprintf(stderr, "[%s] could not export DP state after schema upgrade\n", TAG);
+        return;
+    }
     printf("[%s] schema upgrade for id=%s -> %s\n", TAG, schema_id ? schema_id : "", SCHEMA_PATH);
     write_text_file(SCHEMA_PATH, new_schema);
+    on_dp_save(snapshot, NULL);
+    client->pal->free(snapshot);
 }
 
 /* Cloud device-remove notice (protocol 11). Fired on the MQTT process thread;
@@ -347,7 +353,7 @@ int demo_dp_management_run(const char *devid,
     /* 3. Register the three DP callbacks. */
     iot_dp_set_callback(client, on_dp_downlink, NULL);
     iot_dp_set_save_callback(client, on_dp_save, NULL);
-    iot_dp_set_schema_update_callback(client, on_schema_update, NULL);
+    iot_dp_set_schema_update_callback(client, on_schema_update, client);
 
     /* 4. CA + connect + report-on-connect. */
     ensure_mqtt_ca(client);

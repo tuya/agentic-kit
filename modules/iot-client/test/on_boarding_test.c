@@ -39,12 +39,13 @@ static char *g_cacert = NULL;
 static const pal_t *base_pal;
 static pal_t public_activation_pal;
 static bool track_public_activation;
-static unsigned mqtt_attempts, atop_attempts, fail_mqtt_attempt;
+static unsigned mqtt_attempts, atop_attempts, dns_attempts, fail_mqtt_attempt, fail_dns_attempt;
 
 static void *public_activation_connect(const char *host, uint16_t port, uint32_t timeout_ms)
 {
     if (track_public_activation) {
         if (strcmp(host, IOT_DNS_DEFAULT_HOST) == 0) {
+            if (++dns_attempts == fail_dns_attempt) return NULL;
             host = MOCK_DNS_HOST;
             port = MOCK_DNS_PORT;
         }
@@ -356,6 +357,40 @@ static int test_on_boarding_with_token_flow(void)
     return OPRT_OK;
 }
 
+/* ---------- Test: activation without any schema still succeeds ---------- */
+
+/* A product with no datapoint schema on the cloud (e.g. a BLE-only product)
+ * gets an activation result with neither schemaId nor schema. Activation
+ * itself must succeed: the schema is optional everywhere downstream (the DP
+ * layer enters loose mode); it must never gate the activation result. The
+ * mock omits both fields for a token containing the NOSCHEMA sentinel. */
+static int test_on_boarding_token_without_schema(void)
+{
+    const pal_t *pal = get_default_pal();
+    on_boarding_config_t cfg = {0};
+    strncpy(cfg.uuid, TEST_UUID, sizeof(cfg.uuid) - 1);
+    strncpy(cfg.authkey, TEST_AUTHKEY, sizeof(cfg.authkey) - 1);
+    strncpy(cfg.sw_ver, TEST_SW_VER, sizeof(cfg.sw_ver) - 1);
+    strncpy(cfg.product_key, TEST_PK, sizeof(cfg.product_key) - 1);
+    strncpy(cfg.pv, TEST_PV, sizeof(cfg.pv) - 1);
+    strncpy(cfg.bv, TEST_BV, sizeof(cfg.bv) - 1);
+    cfg.env = TEST;
+    cfg.cacert = g_cacert;
+
+    on_boarding_response_t resp = {0};
+    int ret = on_boarding_with_token(pal, &cfg, "AYNOSCHEMA_tkn0000", &resp);
+    if (ret != OPRT_OK) {
+        printf("  activation failed without schema: %d\n", ret);
+        return -1;
+    }
+    if (resp.devid[0] == '\0' || resp.schema != NULL || resp.schema_id[0] != '\0') {
+        printf("  expected devid but no schema/schema_id\n");
+        return -1;
+    }
+    printf("  devid=%s schema=(none) schema_id=(none)\n", resp.devid);
+    return OPRT_OK;
+}
+
 typedef enum {
     TEST_ACTIVATION_QR_CODE,
     TEST_ACTIVATION_TOKEN,
@@ -363,7 +398,7 @@ typedef enum {
 } test_activation_kind_t;
 
 static int test_public_activation_connect(test_activation_kind_t kind, bool auto_connect,
-                                          const char *time_zone_id)
+                                          const char *time_zone_id, bool fail_mqtt)
 {
     /* Use the loopback DNS mock and plain ATOP fixture for this test. The DNS
      * mock certificate names the loopback address, while the SDK uses the
@@ -382,12 +417,13 @@ static int test_public_activation_connect(test_activation_kind_t kind, bool auto
         strcpy(config.product_key, "ci_provisioning_tz");
     }
     track_public_activation = true;
-    mqtt_attempts = atop_attempts = 0;
+    mqtt_attempts = atop_attempts = dns_attempts = 0;
+    fail_dns_attempt = 0;
     /* QR uses a separate MQTT connection to receive the activation message. */
     unsigned initial_attempts = (kind == TEST_ACTIVATION_QR_CODE ? 1u : 0u)
                               + (auto_connect ? 1u : 0u);
-    bool expect_connected = auto_connect && kind != TEST_ACTIVATION_OPENSDK;
-    fail_mqtt_attempt = kind == TEST_ACTIVATION_OPENSDK && auto_connect ? initial_attempts : 0u;
+    bool expect_connected = auto_connect && !fail_mqtt;
+    fail_mqtt_attempt = fail_mqtt && auto_connect ? initial_attempts : 0u;
     iot_client_t *client;
     if (kind == TEST_ACTIVATION_OPENSDK) {
         client = iot_client_init_on_boarding_without_token(&config);
@@ -433,29 +469,75 @@ done:
     return result;
 }
 
+static int test_public_token_activation_keeps_credentials(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, true, NULL, true);
+}
+
 static int test_public_token_activation_connects(void)
 {
-    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, true, NULL);
+    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, true, NULL, false);
+}
+
+static int test_public_qrcode_activation_keeps_credentials(void)
+{
+    return test_public_activation_connect(TEST_ACTIVATION_QR_CODE, true, NULL, true);
 }
 
 static int test_public_qrcode_activation_connects(void)
 {
-    return test_public_activation_connect(TEST_ACTIVATION_QR_CODE, true, "Asia/Shanghai");
+    return test_public_activation_connect(TEST_ACTIVATION_QR_CODE, true, "Asia/Shanghai", false);
 }
 
 static int test_public_token_activation_defers_device_mqtt(void)
 {
-    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, false, "Asia/Shanghai");
+    return test_public_activation_connect(TEST_ACTIVATION_TOKEN, false, "Asia/Shanghai", false);
 }
 
 static int test_public_opensdk_activation_defers_device_mqtt(void)
 {
-    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, false, NULL);
+    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, false, NULL, false);
 }
 
 static int test_public_opensdk_activation_keeps_credentials(void)
 {
-    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, true, "Asia/Shanghai");
+    return test_public_activation_connect(TEST_ACTIVATION_OPENSDK, true, "Asia/Shanghai", true);
+}
+
+static int test_public_token_activation_recovers_after_dns_failure(void)
+{
+    iot_on_boarding_config_t config = {
+        .uuid = TEST_UUID, .authkey = TEST_AUTHKEY, .product_key = TEST_PK,
+        .timeout_ms = 10000, .env = TEST, .skip_version_report = true,
+    };
+    track_public_activation = true;
+    mqtt_attempts = atop_attempts = dns_attempts = 0;
+    fail_mqtt_attempt = 0;
+    fail_dns_attempt = 1;
+
+    iot_client_t *client = iot_client_init_on_boarding_with_token(&config, "AYWITHSCHEMA0000");
+    int result = -1;
+    if (!client || client->mqtt || client->mqtt_url[0] != '\0' ||
+        dns_attempts != 1 || mqtt_attempts != 0 || atop_attempts != 1 ||
+        strcmp(client->devid, "ci_device_test_001") != 0 ||
+        strcmp(client->secret_key, "1234567890abcdef") != 0 ||
+        strcmp(client->local_key, "1234567890abcdef") != 0) {
+        printf("  expected activated client with unresolved mqtt_url after DNS failure\n");
+        goto done;
+    }
+    if (iot_client_connect(client) != OPRT_OK || !client->mqtt ||
+        client->mqtt_url[0] == '\0' || dns_attempts != 2 ||
+        mqtt_attempts != 1 || atop_attempts != 1) {
+        printf("  expected iot_client_connect() to retry DNS and connect without re-activating\n");
+        goto done;
+    }
+    result = 0;
+
+done:
+    iot_client_deinit(client);
+    track_public_activation = false;
+    fail_dns_attempt = 0;
+    return result;
 }
 
 /* ---------- Test: timeout when no activation message ---------- */
@@ -531,16 +613,20 @@ int main(void)
     RUN_TEST(test_on_boarding_with_token_null_response);
     RUN_TEST(test_on_boarding_timeout);
     RUN_TEST(test_on_boarding_with_token_flow);
+    RUN_TEST(test_on_boarding_token_without_schema);
     RUN_TEST(test_on_boarding_qrcode_flow);
 
     stop_mock(&atop_mock_pid, "ATOP mock");
     bool public_mock_ready = start_atop_mock(false) == 0 && wait_for_port(MOCK_ATOP_PORT, 5000) == 0;
     if (public_mock_ready) {
         RUN_TEST(test_public_token_activation_connects);
+        RUN_TEST(test_public_token_activation_keeps_credentials);
         RUN_TEST(test_public_qrcode_activation_connects);
+        RUN_TEST(test_public_qrcode_activation_keeps_credentials);
         RUN_TEST(test_public_token_activation_defers_device_mqtt);
         RUN_TEST(test_public_opensdk_activation_defers_device_mqtt);
         RUN_TEST(test_public_opensdk_activation_keeps_credentials);
+        RUN_TEST(test_public_token_activation_recovers_after_dns_failure);
     } else {
         fprintf(stderr, "Plain ATOP mock did not become ready for public Activation tests\n");
     }
