@@ -99,6 +99,11 @@ int tuya_dynamic_config_time_ack(iot_client_t *client,
 
 ```c
 typedef struct {
+    int64_t start;  /* UTC Unix 秒；区间从这里开始 */
+    int64_t end;    /* UTC Unix 秒；区间在这里之前结束 */
+} tuya_dynamic_config_dst_interval_t;
+
+typedef struct {
     int32_t std_offset_seconds;   /* 基础偏移，不含夏令时 */
     uint8_t dst_count;            /* 夏令时窗口数；0 表示该地区没有夏令时 */
     tuya_dynamic_config_dst_interval_t dst[TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS];

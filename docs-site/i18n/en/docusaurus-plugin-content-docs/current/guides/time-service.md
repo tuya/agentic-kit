@@ -99,6 +99,11 @@ If the device has never received a rule (first boot, and this response did not c
 
 ```c
 typedef struct {
+    int64_t start;  /* UTC epoch seconds; the interval starts here */
+    int64_t end;    /* UTC epoch seconds; the interval ends just before here */
+} tuya_dynamic_config_dst_interval_t;
+
+typedef struct {
     int32_t std_offset_seconds;   /* base offset, DST excluded */
     uint8_t dst_count;            /* DST windows; 0 means the region has no DST */
     tuya_dynamic_config_dst_interval_t dst[TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS];
