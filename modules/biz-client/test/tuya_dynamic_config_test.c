@@ -32,12 +32,15 @@ static void release(void *p) { if (p) { --live; free(p); } }
 static uint64_t fixed_utc_ms(void) { return 1700000001000ULL; }
 
 int iot_atop_call_json(iot_client_t *client, const char *api_name, const char *version,
-                       cJSON *body, cJSON **out, iot_atop_rejection_t *rejection)
+                       cJSON *body, iot_atop_json_response_t *response)
 {
     (void)client;
     ++calls;
-    if (out) *out = NULL;
-    if (rejection) memset(rejection, 0, sizeof(*rejection));
+    if (!response) {
+        cJSON_Delete(body);
+        return OPRT_INVALID_PARAMETER;
+    }
+    memset(response, 0, sizeof(*response));
     cJSON_Delete(request_body);
     request_body = body;
     snprintf(last_api, sizeof(last_api), "%s#%s", api_name, version);
@@ -50,15 +53,22 @@ int iot_atop_call_json(iot_client_t *client, const char *api_name, const char *v
     if (strcmp(api_name, "tuya.device.dynamic.config.get")) {
         return OPRT_INVALID_PARAMETER;
     }
-    if (response_rc == OPRT_ATOP_BUSINESS_ERROR && rejection) {
-        strcpy(rejection->code, "SYSTEM_ERROR");
-        strcpy(rejection->msg, "service unavailable");
+    if (response_rc == OPRT_ATOP_BUSINESS_ERROR) {
+        strcpy(response->error_code, "SYSTEM_ERROR");
+        strcpy(response->error_msg, "service unavailable");
     }
-    if (out && response_json) {
-        *out = cJSON_ParseWithOpts(response_json, NULL, 1);
-        if (!*out) return OPRT_INVALID_RESULT;
+    if (response_json) {
+        response->result = cJSON_ParseWithOpts(response_json, NULL, 1);
+        if (!response->result) return OPRT_INVALID_RESULT;
     }
     return response_rc;
+}
+
+void iot_atop_json_response_free(iot_atop_json_response_t *response)
+{
+    if (!response) return;
+    cJSON_Delete(response->result);
+    memset(response, 0, sizeof(*response));
 }
 
 static void response(const char *json) { response_rc = OPRT_OK; response_json = json; }

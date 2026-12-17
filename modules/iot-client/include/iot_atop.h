@@ -102,6 +102,19 @@ typedef struct {
 } iot_atop_response_t;
 
 /**
+ * @brief Parsed response from iot_atop_call_json().
+ *
+ * `result` is NULL when the cloud omitted it or returned JSON null. Release
+ * every completed call with iot_atop_json_response_free().
+ */
+typedef struct {
+    cJSON *result;                             /**< Parsed "result" field; NULL if absent or null */
+    char error_code[IOT_ATOP_ERROR_CODE_LEN];  /**< cloud errorCode; "" on success */
+    char error_msg[IOT_ATOP_ERROR_MSG_LEN];    /**< cloud errorMsg;  "" on success */
+    int32_t server_time;                       /**< server time from the envelope ("t"), seconds since epoch */
+} iot_atop_json_response_t;
+
+/**
  * @brief Call an ATOP interface with JSON text.
  *
  * This compatibility entry point accepts and returns JSON text. Prefer
@@ -130,28 +143,32 @@ IOT_API int iot_atop_call(iot_client_t *client,
 /**
  * @brief Call an ATOP interface with a JSON object.
  *
- * Takes ownership of body on every path. `result` must not be NULL and is
- * cleared on entry. On OPRT_OK, it receives a caller-owned cJSON value when
- * the cloud returned a non-null result; otherwise it remains NULL. Release a
- * non-NULL result with cJSON_Delete().
+ * Takes ownership of data on every path. `response` must not be NULL and is
+ * cleared on entry. On OPRT_OK, `response->result` is a caller-owned cJSON
+ * value when the cloud returned a non-null result; otherwise it remains NULL.
+ * Release it with iot_atop_json_response_free().
  *
- * `rejection` is optional and cleared on entry. When the cloud rejects the
- * call, OPRT_ATOP_BUSINESS_ERROR is returned and rejection receives its code
- * and message. Named service wrappers validate their own result contract.
+ * On cloud rejection, OPRT_ATOP_BUSINESS_ERROR is returned and `response`
+ * receives the cloud error code, message, and server time. Named service
+ * wrappers validate their own result contract.
  *
  * @param[in]  client    Activated IoT client.
  * @param[in]  api       ATOP interface name.
  * @param[in]  version   ATOP interface version.
- * @param[in]  data      Request JSON object; consumed by this function.
- * @param[out] result    Caller-owned parsed result on OPRT_OK.
- * @param[out] rejection Optional cloud rejection details.
- * @return see iot_atop_call() for the common ATOP return-code meanings; this
- *         entry also returns OPRT_UNINITIALIZED when the PAL UTC clock is
- *         unavailable.
+ * @param[in]  data     Request JSON object; consumed by this function. NULL = {}.
+ * @param[out] response Parsed result and cloud response details.
+ * @return see iot_atop_call() for the common ATOP return-code meanings.
  */
 IOT_API int iot_atop_call_json(iot_client_t *client, const char *api,
                                const char *version, cJSON *data,
-                               cJSON **result, iot_atop_rejection_t *rejection);
+                               iot_atop_json_response_t *response);
+
+/**
+ * @brief Release an iot_atop_json_response_t and zero it.
+ *
+ * Safe on an all-zero struct and safe to call twice.
+ */
+IOT_API void iot_atop_json_response_free(iot_atop_json_response_t *response);
 
 /**
  * @brief Release an iot_atop_response_t and zero it.

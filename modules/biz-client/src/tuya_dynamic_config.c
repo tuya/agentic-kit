@@ -28,6 +28,7 @@
 #include "log.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 /* ------------------------------------------------------------------------- */
@@ -238,12 +239,14 @@ int tuya_dynamic_config_time_get(iot_client_t *client,
     cJSON *body = get_body(types, sizeof(types) / sizeof(types[0]));
     if (!body) return OPRT_MALLOC_FAILED;
 
-    cJSON *result = NULL;
-    /* Consumes body on every path; injects the signed `t` itself. */
-    int rc = iot_atop_call_json(client, DYN_CFG_GET_API, DYN_CFG_VERSION, body,
-                                &result, rejection);
+    iot_atop_json_response_t response = {0};
+    int rc = iot_atop_call_json(client, DYN_CFG_GET_API, DYN_CFG_VERSION, body, &response);
+    if (rejection) {
+        snprintf(rejection->code, sizeof(rejection->code), "%s", response.error_code);
+        snprintf(rejection->msg, sizeof(rejection->msg), "%s", response.error_msg);
+    }
     if (rc == OPRT_OK) {
-        const cJSON *entry = entry_of(result, DYN_CFG_TYPE_TIMEZONE);
+        const cJSON *entry = entry_of(response.result, DYN_CFG_TYPE_TIMEZONE);
         if (!entry ||
             !take_int64(cJSON_GetObjectItemCaseSensitive(entry, "time"),
                         &out->server_utc)) {
@@ -256,7 +259,7 @@ int tuya_dynamic_config_time_get(iot_client_t *client,
             }
         }
     }
-    cJSON_Delete(result);
+    iot_atop_json_response_free(&response);
     if (rc != OPRT_OK) memset(out, 0, sizeof(*out));
     return rc;
 }
@@ -276,9 +279,12 @@ int tuya_dynamic_config_time_ack(iot_client_t *client,
     cJSON *body = ack_body(DYN_CFG_TYPE_TIMEZONE, ref->ack_id);
     if (!body) return OPRT_MALLOC_FAILED;
 
-    cJSON *result = NULL;   /* the cloud answers no payload */
-    int rc = iot_atop_call_json(client, DYN_CFG_ACK_API, DYN_CFG_VERSION, body,
-                                &result, rejection);
-    cJSON_Delete(result);
+    iot_atop_json_response_t response = {0};
+    int rc = iot_atop_call_json(client, DYN_CFG_ACK_API, DYN_CFG_VERSION, body, &response);
+    if (rejection) {
+        snprintf(rejection->code, sizeof(rejection->code), "%s", response.error_code);
+        snprintf(rejection->msg, sizeof(rejection->msg), "%s", response.error_msg);
+    }
+    iot_atop_json_response_free(&response);
     return rc;
 }

@@ -102,9 +102,18 @@ static int weather_request(iot_client_t *client,
 {
     cJSON *body = request_body(codes, with_location, time_mode, days);
     if (!body) return OPRT_MALLOC_FAILED;
-    /* Consumes body on every path. */
-    return iot_atop_call_json(client, WEATHER_API, WEATHER_VERSION, body,
-                              result, rejection);
+    iot_atop_json_response_t response = {0};
+    int rc = iot_atop_call_json(client, WEATHER_API, WEATHER_VERSION, body, &response);
+    if (rejection) {
+        snprintf(rejection->code, sizeof(rejection->code), "%s", response.error_code);
+        snprintf(rejection->msg, sizeof(rejection->msg), "%s", response.error_msg);
+    }
+    if (rc == OPRT_OK) {
+        *result = response.result;
+        response.result = NULL;
+    }
+    iot_atop_json_response_free(&response);
+    return rc;
 }
 
 /* Returns the data object, or NULL when the cloud answered without one. */

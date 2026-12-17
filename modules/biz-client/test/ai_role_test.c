@@ -32,12 +32,14 @@ static void release(void *p) { if (p) { --live; free(p); } }
 static uint64_t fixed_utc_ms(void) { return 1700000001000ULL; }
 
 int iot_atop_call_json(iot_client_t *client, const char *api_name, const char *version,
-                       cJSON *body, cJSON **out, iot_atop_rejection_t *rejection)
+                       cJSON *body, iot_atop_json_response_t *response)
 {
-    (void)client;
     ++calls;
-    *out = NULL;
-    if (rejection) memset(rejection, 0, sizeof(*rejection));
+    if (!response) {
+        cJSON_Delete(body);
+        return OPRT_INVALID_PARAMETER;
+    }
+    memset(response, 0, sizeof(*response));
     snprintf(api, sizeof(api), "%s", api_name);
     if (strcmp(version, "1.0")) {
         cJSON_Delete(body);
@@ -50,15 +52,22 @@ int iot_atop_call_json(iot_client_t *client, const char *api_name, const char *v
                                  (double)(client->pal->wal_clock_time() / 1000U))) {
         return OPRT_MALLOC_FAILED;
     }
-    if (response_rc == OPRT_ATOP_BUSINESS_ERROR && rejection) {
-        strcpy(rejection->code, "ROLE_NOT_ALLOWED");
-        strcpy(rejection->msg, "role unavailable");
+    if (response_rc == OPRT_ATOP_BUSINESS_ERROR) {
+        strcpy(response->error_code, "ROLE_NOT_ALLOWED");
+        strcpy(response->error_msg, "role unavailable");
     }
     if (response_json) {
-        *out = cJSON_ParseWithOpts(response_json, NULL, 1);
-        if (!*out) return OPRT_INVALID_RESULT;
+        response->result = cJSON_ParseWithOpts(response_json, NULL, 1);
+        if (!response->result) return OPRT_INVALID_RESULT;
     }
     return response_rc;
+}
+
+void iot_atop_json_response_free(iot_atop_json_response_t *response)
+{
+    if (!response) return;
+    cJSON_Delete(response->result);
+    memset(response, 0, sizeof(*response));
 }
 static const char *str(const char *key)
 {

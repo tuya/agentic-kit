@@ -788,8 +788,7 @@ static int test_peer_rejects_invalid_signature(void)
 static int test_call_json_returns_parsed_result(void)
 {
     cJSON *body = cJSON_CreateObject();
-    cJSON *result = NULL;
-    iot_atop_rejection_t rejection;
+    iot_atop_json_response_t response = {0};
     if (body == NULL ||
         !cJSON_AddItemToObject(body, "metas", cJSON_CreateObject()) ||
         !cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(body, "metas"),
@@ -799,20 +798,38 @@ static int test_call_json_returns_parsed_result(void)
         return -1;
     }
     int rc = iot_atop_call_json(&g_client, "tuya.device.meta.save", "1.0", body,
-                                &result, &rejection);
-    int ok = rc == OPRT_OK && cJSON_IsTrue(result) && rejection.code[0] == '\0';
-    cJSON_Delete(result);
+                                &response);
+    int ok = rc == OPRT_OK && cJSON_IsTrue(response.result) &&
+             response.error_code[0] == '\0';
+    iot_atop_json_response_free(&response);
+    return ok ? 0 : -1;
+}
+
+static int test_call_json_business_error_and_free(void)
+{
+    cJSON *data = cJSON_CreateObject();
+    iot_atop_json_response_t response = {0};
+    if (!data) return -1;
+
+    int rc = iot_atop_call_json(&g_client, "tuya.device.meta.save", "1.0", data,
+                                &response);
+    int ok = rc == OPRT_ATOP_BUSINESS_ERROR && response.result == NULL &&
+             !strcmp(response.error_code, "ILLEGAL_PARAM") && response.server_time > 0;
+    iot_atop_json_response_free(&response);
+    if (response.result || response.error_code[0] || response.error_msg[0] ||
+        response.server_time) ok = 0;
+    iot_atop_json_response_free(&response);
     return ok ? 0 : -1;
 }
 
 static int test_call_json_defaults_null_data_to_object(void)
 {
-    cJSON *result = NULL;
-    iot_atop_rejection_t rejection;
+    iot_atop_json_response_t response = {0};
     int rc = iot_atop_call_json(&g_client, "tuya.device.schema.newest.get", "1.0", NULL,
-                                &result, &rejection);
-    int ok = rc == OPRT_OK && cJSON_IsArray(result) && rejection.code[0] == '\0';
-    cJSON_Delete(result);
+                                &response);
+    int ok = rc == OPRT_OK && cJSON_IsArray(response.result) &&
+             response.error_code[0] == '\0';
+    iot_atop_json_response_free(&response);
     return ok ? 0 : -1;
 }
 
@@ -828,8 +845,7 @@ static int test_call_json_injects_body_timestamp(void)
     iot_client_t client = g_client;
     client.pal = &pal;
     cJSON *body = cJSON_CreateObject();
-    cJSON *result = NULL;
-    iot_atop_rejection_t rejection;
+    iot_atop_json_response_t response = {0};
     if (!body || !cJSON_AddStringToObject(body, "t", "stale") ||
         !cJSON_AddItemToObject(body, "metas", cJSON_CreateObject()) ||
         !cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(body, "metas"),
@@ -838,9 +854,10 @@ static int test_call_json_injects_body_timestamp(void)
         return -1;
     }
     int rc = iot_atop_call_json(&client, "tuya.device.meta.save", "1.0", body,
-                                &result, &rejection);
-    int ok = rc == OPRT_OK && cJSON_IsTrue(result) && rejection.code[0] == '\0';
-    cJSON_Delete(result);
+                                &response);
+    int ok = rc == OPRT_OK && cJSON_IsTrue(response.result) &&
+             response.error_code[0] == '\0';
+    iot_atop_json_response_free(&response);
     return ok ? 0 : -1;
 }
 
@@ -897,6 +914,7 @@ int main(void)
     RUN_TEST(test_peer_rejects_invalid_signature);
     RUN_TEST(test_call_returns_result_json);
     RUN_TEST(test_call_json_returns_parsed_result);
+    RUN_TEST(test_call_json_business_error_and_free);
     RUN_TEST(test_call_json_defaults_null_data_to_object);
     RUN_TEST(test_call_json_injects_body_timestamp);
     RUN_TEST(test_call_returns_json_array);

@@ -31,7 +31,7 @@ _Static_assert(IOT_ATOP_ERROR_CODE_LEN >= ATOP_ERROR_CODE_LEN,
 _Static_assert(IOT_ATOP_ERROR_MSG_LEN >= ATOP_ERROR_MSG_LEN,
                "public error_msg buffer must not truncate the envelope's");
 
-static int iot_atop_validate_call(const iot_client_t *client, const char *api,
+static int check_params(const iot_client_t *client, const char *api,
                                   const char *version)
 {
     if (!client || !client->pal) {
@@ -54,9 +54,8 @@ static int iot_atop_validate_call(const iot_client_t *client, const char *api,
  * the cJSON API already has an object and skips that redundant parse. */
 static int iot_atop_call_internal(iot_client_t *client, const char *api,
                                   const char *version, const char *body,
-                                  uint32_t timestamp, cJSON **result,
-                                  iot_atop_rejection_t *rejection,
-                                  int32_t *server_time)
+                                  uint32_t timestamp,
+                                  atop_base_response_t *response)
 {
     char host[64] = {0};
     uint16_t port = IOT_DEFAULT_PORT;
@@ -77,20 +76,10 @@ static int iot_atop_call_internal(iot_client_t *client, const char *api,
         .cert_bundle_attach = client->cert_bundle_attach,
     };
 
-    atop_base_response_t atop_response = {0};
-    int rc = atop_base_request(client->pal, &atop_request, &atop_response);
-    snprintf(rejection->code, sizeof(rejection->code), "%s", atop_response.error_code);
-    snprintf(rejection->msg, sizeof(rejection->msg), "%s", atop_response.error_msg);
-    *server_time = atop_response.t;
-
-    if (rc == OPRT_OK && atop_response.result && !cJSON_IsNull(atop_response.result)) {
-        *result = atop_response.result;
-        atop_response.result = NULL;
-    }
+    int rc = atop_base_request(client->pal, &atop_request, response);
     if (rc != OPRT_OK) {
         IOT_LOGE("iot_atop_call(%s v%s) failed: %d", api, version, rc);
     }
-    atop_base_response_free(client->pal, &atop_response);
     return rc;
 }
 
@@ -108,7 +97,7 @@ int iot_atop_call(iot_client_t *client,
         return OPRT_INVALID_PARAMETER;
     }
 
-    int rc = iot_atop_validate_call(client, request->api, request->version);
+    int rc = check_params(client, request->api, request->version);
     if (rc != OPRT_OK) {
         return rc;
     }
@@ -116,34 +105,34 @@ int iot_atop_call(iot_client_t *client,
                            ? request->data
                            : "{}";
     uint32_t timestamp = (uint32_t)(client->pal->wal_clock_time() / 1000U);
-    cJSON *result = NULL;
-    iot_atop_rejection_t rejection = {0};
-    int32_t server_time = 0;
+    atop_base_response_t atop_response = {0};
     rc = iot_atop_call_internal(client, request->api, request->version, body,
-                                timestamp, &result, &rejection, &server_time);
-    response->server_time = server_time;
-    snprintf(response->error_code, sizeof(response->error_code), "%s", rejection.code);
-    snprintf(response->error_msg, sizeof(response->error_msg), "%s", rejection.msg);
-    if (rc == OPRT_OK && result) {
-        response->result = cJSON_PrintUnformatted(result);
+                                timestamp, &atop_response);
+    response->server_time = atop_response.t;
+    snprintf(response->error_code, sizeof(response->error_code), "%s",
+             atop_response.error_code);
+    snprintf(response->error_msg, sizeof(response->error_msg), "%s",
+             atop_response.error_msg);
+    if (rc == OPRT_OK && atop_response.result && !cJSON_IsNull(atop_response.result)) {
+        response->result = cJSON_PrintUnformatted(atop_response.result);
         if (!response->result) rc = OPRT_MALLOC_FAILED;
     }
-    cJSON_Delete(result);
+    atop_base_response_free(client->pal, &atop_response);
     return rc;
 }
+
 int iot_atop_call_json(iot_client_t *client, const char *api, const char *version,
-                       cJSON *data, cJSON **result, iot_atop_rejection_t *rejection)
+                       cJSON *data, iot_atop_json_response_t *response)
 {
-    if (result) *result = NULL;
-    if (rejection) memset(rejection, 0, sizeof(*rejection));
-    int rc = iot_atop_validate_call(client, api, version);
+    if (!response) {
+        cJSON_Delete(data);
+        return OPRT_INVALID_PARAMETER;
+    }
+    memset(response, 0, sizeof(*response));
+    int rc = check_params(client, api, version);
     if (rc != OPRT_OK) {
         cJSON_Delete(data);
         return rc;
-    }
-    if (!result) {
-        cJSON_Delete(data);
-        return OPRT_INVALID_PARAMETER;
     }
     if (!data) {
         data = cJSON_CreateObject();
@@ -168,11 +157,28 @@ int iot_atop_call_json(iot_client_t *client, const char *api, const char *versio
     cJSON_Delete(data);
     if (!json_data) return OPRT_MALLOC_FAILED;
 
-    int32_t server_time = 0;
-    rc = iot_atop_call_internal(client, api, version, json_data, utc_sec,
-                                result, rejection, &server_time);
+    atop_base_response_t atop_response = {0};
+    rc = iot_atop_call_internal(client, api, version, json_data, utc_sec, &atop_response);
     cJSON_free(json_data);
+
+    response->server_time = atop_response.t;
+    snprintf(response->error_code, sizeof(response->error_code), "%s",
+             atop_response.error_code);
+    snprintf(response->error_msg, sizeof(response->error_msg), "%s",
+             atop_response.error_msg);
+    if (rc == OPRT_OK && atop_response.result && !cJSON_IsNull(atop_response.result)) {
+        response->result = atop_response.result;
+        atop_response.result = NULL;
+    }
+    atop_base_response_free(client->pal, &atop_response);
     return rc;
+}
+
+void iot_atop_json_response_free(iot_atop_json_response_t *response)
+{
+    if (!response) return;
+    cJSON_Delete(response->result);
+    memset(response, 0, sizeof(*response));
 }
 
 void iot_atop_response_free(iot_client_t *client, iot_atop_response_t *response)

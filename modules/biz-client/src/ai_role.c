@@ -81,7 +81,18 @@ void tuya_ai_timbre_list_free(tuya_biz_client_t *ctx, tuya_ai_timbre_list_t *out
 static int role_call(tuya_biz_client_t *ctx, const char *api, cJSON *body,
                      cJSON **result, iot_atop_rejection_t *err)
 {
-    int rc = iot_atop_call_json(ctx->iot, api, "1.0", body, result, err);
+    *result = NULL;
+    iot_atop_json_response_t response = {0};
+    int rc = iot_atop_call_json(ctx->iot, api, "1.0", body, &response);
+    if (err) {
+        snprintf(err->code, sizeof(err->code), "%s", response.error_code);
+        snprintf(err->msg, sizeof(err->msg), "%s", response.error_msg);
+    }
+    if (rc == OPRT_OK) {
+        *result = response.result;
+        response.result = NULL;
+    }
+    iot_atop_json_response_free(&response);
     if (rc == OPRT_OK && (!*result || cJSON_IsNull(*result) || cJSON_IsFalse(*result))) {
         cJSON_Delete(*result);
         *result = NULL;
