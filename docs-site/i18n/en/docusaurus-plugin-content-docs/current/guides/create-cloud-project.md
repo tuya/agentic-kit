@@ -12,7 +12,17 @@ This guide explains how to create a cloud project on the Tuya Developer Platform
 For more details, see the official Tuya documentation: [Configure Cloud Project](https://developer.tuya.com/en/docs/iot/config-cloud-project?id=Kat2eytbffx3v).
 :::
 
-## 1. Open Cloud Project Management {#1-进入云项目管理}
+## 1. Subscribe to the Cloud-based Device Activation Service {#1-订阅云激活设备服务}
+
+Log in to the [Tuya IoT Developer Platform](https://iot.tuya.com/), find **Cloud Development** in the left navigation pane, and open the Cloud Services page.
+
+![Cloud Services entry](../images/cloud-service.png)
+
+Search for **Cloud-based Device Activation Service** and subscribe to a Resource Pack.
+
+![Subscribe to the Cloud-based Device Activation Service](../images/cloud-service-device-active.png)
+
+## 2. Open Cloud Project Management {#2-进入云项目管理}
 
 Log in to the [Tuya IoT Developer Platform](https://iot.tuya.com/), find **Cloud Development** in the left navigation pane, and open the cloud project management page.
 
@@ -20,13 +30,13 @@ Log in to the [Tuya IoT Developer Platform](https://iot.tuya.com/), find **Cloud
 
 *The figures in this sequence are schematic guides, not screenshots. Navigation labels are descriptive translations of the source UI, not verified current English labels. All account, project, App, and credential values are omitted.*
 
-## 2. Create a Cloud Project {#2-创建云项目}
+## 3. Create a Cloud Project {#3-创建云项目}
 
-Click **Create Cloud Project**, enter the project name and other information, select the data center that corresponds to the region where your devices will be deployed, and complete creation.
+Click **Create Cloud Project**, enter the project name and other information, select **Support cloud activation** under **Device enrollment**, select the data center that corresponds to the region where your devices will be deployed, and complete creation.
 
-![Create a cloud project](../images/cloud-project-create.png)
+![Create a cloud project with cloud activation enabled](../images/cloud-project-support-device-active.png)
 
-## 3. Obtain the Client ID and Client Secret {#3-获取-client-id-和-client-secret}
+## 4. Obtain the Client ID and Client Secret {#4-获取-client-id-和-client-secret}
 
 After creating the cloud project, you can find the **Access ID** (`client-id`) and **Access Secret** (`client-secret`) on the project overview page. These two parameters authenticate calls to the Tuya OpenAPI.
 
@@ -39,7 +49,7 @@ export TUYA_CLIENT_ID="你的 Access ID"
 export TUYA_CLIENT_SECRET="你的 Access Secret"
 ```
 
-## 4. Create an App {#4-创建-app}
+## 5. Create an App {#5-创建-app}
 
 Create an App on the Tuya IoT Platform and obtain its **schema** identifier. The App is used for user management: when provisioning through OpenAPI, you create and manage users under an App to isolate users between different Apps.
 
@@ -57,7 +67,7 @@ Replace the Chinese placeholder ("your App Schema") with your App's schema:
 export SCHEMA="你的 App Schema"
 ```
 
-## 5. Link the App to the Cloud Project {#5-将-app-关联到云项目}
+## 6. Link the App to the Cloud Project {#6-将-app-关联到云项目}
 
 After creating the App, link it to the cloud project so that the project's APIs can operate on users and devices under that App. Find the application-linking section in the cloud project settings and add the App you just created.
 
