@@ -261,14 +261,11 @@ static void parse_day(const cJSON *data, unsigned index, tuya_weather_day_t *day
     day->present = bits;
 }
 
-/* Shared argument check for both entry points. Clears the optional rejection
- * and rejects unusable arguments. Credentials and the UTC clock are
- * iot_atop_call_json()'s to validate; here only the pointer must be safe to
- * dereference. */
-static int validate_request(iot_client_t *client, tuya_weather_time_t time_mode,
-                            iot_atop_rejection_t *rejection)
+/* Shared argument check for both entry points. Credentials and the UTC clock
+ * are iot_atop_call_json()'s to validate; here only the pointer must be safe
+ * to dereference. */
+static int validate_request(iot_client_t *client, tuya_weather_time_t time_mode)
 {
-    if (rejection) memset(rejection, 0, sizeof(*rejection));
     if (!time_mode_valid(time_mode)) return OPRT_INVALID_PARAMETER;
     if (!client || !client->pal) return OPRT_INVALID_PARAMETER;
     return OPRT_OK;
@@ -276,53 +273,43 @@ static int validate_request(iot_client_t *client, tuya_weather_time_t time_mode,
 
 int tuya_weather_get_current(iot_client_t *client,
                              tuya_weather_time_t time_mode,
-                             tuya_weather_current_t *out,
-                             tuya_weather_location_t *location,
-                             iot_atop_rejection_t *rejection)
+                             bool include_location,
+                             tuya_weather_current_response_t *response)
 {
-    if (!out) {
-        if (rejection) memset(rejection, 0, sizeof(*rejection));
-        return OPRT_INVALID_PARAMETER;
-    }
-    memset(out, 0, sizeof(*out));
-    if (location) memset(location, 0, sizeof(*location));
-    int rc = validate_request(client, time_mode, rejection);
+    if (!response) return OPRT_INVALID_PARAMETER;
+    memset(response, 0, sizeof(*response));
+    int rc = validate_request(client, time_mode);
     if (rc != OPRT_OK) return rc;
 
     cJSON *result = NULL;
-    rc = weather_request(client, CURRENT_CODES, location != NULL,
-                         time_mode, 0, &result, rejection);
+    rc = weather_request(client, CURRENT_CODES, include_location,
+                         time_mode, 0, &result, &response->rejection);
     if (rc == OPRT_OK) {
         uint32_t expiration = 0;
         const cJSON *data = payload_data(result, &expiration);
         if (!data) {
             rc = OPRT_INVALID_RESULT;
         } else {
-            parse_current(data, out, location);
-            out->expiration_minutes = expiration;
+            parse_current(data, &response->current,
+                          include_location ? &response->location : NULL);
+            response->current.expiration_minutes = expiration;
         }
     }
     cJSON_Delete(result);
-    if (rc != OPRT_OK) {
-        memset(out, 0, sizeof(*out));
-        if (location) memset(location, 0, sizeof(*location));
+    if (rc != OPRT_OK && rc != OPRT_ATOP_BUSINESS_ERROR) {
+        memset(response, 0, sizeof(*response));
     }
     return rc;
 }
 
 int tuya_weather_get_forecast(iot_client_t *client,
                               uint8_t days, tuya_weather_time_t time_mode,
-                              tuya_weather_forecast_t *out,
-                              tuya_weather_location_t *location,
-                              iot_atop_rejection_t *rejection)
+                              bool include_location,
+                              tuya_weather_forecast_response_t *response)
 {
-    if (!out) {
-        if (rejection) memset(rejection, 0, sizeof(*rejection));
-        return OPRT_INVALID_PARAMETER;
-    }
-    memset(out, 0, sizeof(*out));
-    if (location) memset(location, 0, sizeof(*location));
-    int rc = validate_request(client, time_mode, rejection);
+    if (!response) return OPRT_INVALID_PARAMETER;
+    memset(response, 0, sizeof(*response));
+    int rc = validate_request(client, time_mode);
     if (rc != OPRT_OK) return rc;
     if (days == 0) return OPRT_INVALID_PARAMETER;
     if (days > TUYA_WEATHER_MAX_FORECAST_DAYS) {
@@ -332,24 +319,25 @@ int tuya_weather_get_forecast(iot_client_t *client,
     }
 
     cJSON *result = NULL;
-    rc = weather_request(client, FORECAST_CODES, location != NULL,
-                         time_mode, days, &result, rejection);
+    rc = weather_request(client, FORECAST_CODES, include_location,
+                         time_mode, days, &result, &response->rejection);
     if (rc == OPRT_OK) {
         uint32_t expiration = 0;
         const cJSON *data = payload_data(result, &expiration);
         if (!data) {
             rc = OPRT_INVALID_RESULT;
         } else {
-            for (unsigned i = 0; i < days; ++i) parse_day(data, i, &out->days[i]);
-            if (location) parse_location(data, location);
-            out->day_count = days;
-            out->expiration_minutes = expiration;
+            for (unsigned i = 0; i < days; ++i) {
+                parse_day(data, i, &response->forecast.days[i]);
+            }
+            if (include_location) parse_location(data, &response->location);
+            response->forecast.day_count = days;
+            response->forecast.expiration_minutes = expiration;
         }
     }
     cJSON_Delete(result);
-    if (rc != OPRT_OK) {
-        memset(out, 0, sizeof(*out));
-        if (location) memset(location, 0, sizeof(*location));
+    if (rc != OPRT_OK && rc != OPRT_ATOP_BUSINESS_ERROR) {
+        memset(response, 0, sizeof(*response));
     }
     return rc;
 }

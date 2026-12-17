@@ -254,16 +254,27 @@ typedef struct {
     tuya_weather_day_t days[TUYA_WEATHER_MAX_FORECAST_DAYS];
 } tuya_weather_forecast_t;
 
+typedef struct {
+    tuya_weather_current_t current;
+    tuya_weather_location_t location;
+    iot_atop_rejection_t rejection;
+} tuya_weather_current_response_t;
+
+typedef struct {
+    tuya_weather_forecast_t forecast;
+    tuya_weather_location_t location;
+    iot_atop_rejection_t rejection;
+} tuya_weather_forecast_response_t;
+
 /* ------------------------------------------------------------------------- */
 /* Entry points                                                              */
 /* ------------------------------------------------------------------------- */
 
-/** Both operations return OPRT_* and clear their optional rejection on entry.
- *  OPRT_ATOP_BUSINESS_ERROR preserves the cloud's code/msg in rejection. The
- *  output is zeroed on entry and stays zero unless OPRT_OK is returned, so a
- *  result may be published only after a successful call. No heap is returned
- *  and no free function exists. Strings that exceed the public capacities are
- *  treated as absent, never truncated. */
+/** Both operations return OPRT_* and zero their response on entry. On
+ * OPRT_ATOP_BUSINESS_ERROR, response.rejection preserves the cloud's code/msg;
+ * the weather and location fields remain zero. No heap is returned and no free
+ * function exists. Strings that exceed the public capacities are treated as
+ * absent, never truncated. */
 
 /**
  * @brief Fetch current conditions, location and air quality.
@@ -279,26 +290,21 @@ typedef struct {
  *                        be honoured in forecast mode only; in current mode the
  *                        cloud writes GMT regardless, so use GMT when the value
  *                        must be exact.
- * @param[out] out        Zeroed on entry; filled only on OPRT_OK.
- *                        expiration_minutes is a cache hint from the cloud —
- *                        minutes until its next refresh, seen between 3 and 18,
- *                        decrementing while the data stays cached. Read it per
- *                        response; do not cache it as a constant.
- * @param[out] location   Optional. When non-NULL it is zeroed on entry and
- *                        filled on OPRT_OK; when NULL the c.* codes are left
- *                        out of the request, so a product that never shows a
- *                        place name pays neither the storage nor the bandwidth.
- * @param[out] rejection  Optional; cloud error code and message.
+ * @param[in]  include_location Whether to request location fields.
+ * @param[out] response         Zeroed on entry; filled only on OPRT_OK.
+ *                               expiration_minutes is a cache hint from the cloud —
+ *                               minutes until its next refresh, seen between 3 and 18,
+ *                               decrementing while the data stays cached. Read it per
+ *                               response; do not cache it as a constant.
  * @return OPRT_OK; OPRT_INVALID_PARAMETER on bad arguments; OPRT_UNINITIALIZED
- *         without credentials or a valid UTC clock; OPRT_INVALID_RESULT when
- *         the cloud answered without data; OPRT_ATOP_BUSINESS_ERROR when it
- *         rejected the call; otherwise a transport error.
+ *         without credentials; OPRT_INVALID_RESULT when the cloud answered
+ *         without data; OPRT_ATOP_BUSINESS_ERROR when it rejected the call;
+ *         otherwise a transport error.
  */
 int tuya_weather_get_current(iot_client_t *client,
                              tuya_weather_time_t time_mode,
-                             tuya_weather_current_t *out,
-                             tuya_weather_location_t *location,
-                             iot_atop_rejection_t *rejection);
+                             bool include_location,
+                             tuya_weather_current_response_t *response);
 
 /**
  * @brief Fetch a daily forecast starting today.
@@ -312,17 +318,14 @@ int tuya_weather_get_current(iot_client_t *client,
  *                        rather than treated as "current only"; a larger value
  *                        is clamped with a warning.
  * @param[in]  time_mode  Timezone for sunrise and sunset.
- * @param[out] out        Zeroed on entry; filled only on OPRT_OK.
- * @param[out] location   Optional, same contract as
- *                        tuya_weather_get_current(): NULL omits the c.* codes.
- * @param[out] rejection  Optional; cloud error code and message.
+ * @param[in]  include_location Whether to request location fields.
+ * @param[out] response         Zeroed on entry; filled only on OPRT_OK.
  * @return see tuya_weather_get_current().
  */
 int tuya_weather_get_forecast(iot_client_t *client,
                               uint8_t days, tuya_weather_time_t time_mode,
-                              tuya_weather_forecast_t *out,
-                              tuya_weather_location_t *location,
-                              iot_atop_rejection_t *rejection);
+                              bool include_location,
+                              tuya_weather_forecast_response_t *response);
 
 #ifdef __cplusplus
 }

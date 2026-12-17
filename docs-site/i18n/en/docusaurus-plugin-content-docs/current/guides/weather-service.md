@@ -44,16 +44,14 @@ Two functions: one for now, one for the days ahead.
 ```c
 int tuya_weather_get_current(iot_client_t *client,
                              tuya_weather_time_t time_mode,
-                             tuya_weather_current_t *out,
-                             tuya_weather_location_t *location,
-                             iot_atop_rejection_t *rejection);
+                             bool include_location,
+                             tuya_weather_current_response_t *response);
 
 int tuya_weather_get_forecast(iot_client_t *client,
                               uint8_t days,
                               tuya_weather_time_t time_mode,
-                              tuya_weather_forecast_t *out,
-                              tuya_weather_location_t *location,
-                              iot_atop_rejection_t *rejection);
+                              bool include_location,
+                              tuya_weather_forecast_response_t *response);
 ```
 
 | Parameter | Meaning |
@@ -61,9 +59,8 @@ int tuya_weather_get_forecast(iot_client_t *client,
 | `client` | Activated device client; handles authentication and transport |
 | `days` | Forecast days, 1 to 7. 0 is rejected; a larger value is clamped |
 | `time_mode` | Timezone for sunrise and sunset: `TUYA_WEATHER_TIME_LOCAL` or `TUYA_WEATHER_TIME_GMT` |
-| `out` | Result destination, zeroed before the call |
-| `location` | Optional. `NULL` omits place names, saving both memory and bandwidth |
-| `rejection` | Optional. Carries the cloud's error code and message |
+| `include_location` | Whether to request location fields |
+| `response` | Complete response: weather data, location and cloud rejection details |
 
 `OPRT_OK` means success; anything else is an error code, see [Errors](#errors).
 
@@ -74,8 +71,8 @@ int tuya_weather_get_forecast(iot_client_t *client,
 **Every numeric value has a companion "did we get it" flag.** UV index, carbon monoxide and temperature **can legitimately be 0**, and a number alone cannot distinguish "the cloud did not send this" from "the cloud sent 0". Check the flag before reading:
 
 ```c
-if (current.present & TUYA_WEATHER_CURRENT_UVI) {
-    show(current.uvi);          /* this 0 is a real 0 */
+if (response.current.present & TUYA_WEATHER_CURRENT_UVI) {
+    show(response.current.uvi); /* this 0 is a real 0 */
 } else {
     show_placeholder();         /* not returned, show "--" */
 }
@@ -100,8 +97,8 @@ if (current.present & TUYA_WEATHER_CURRENT_UVI) {
 | `OPRT_OK` | Success | — |
 | `OPRT_INVALID_PARAMETER` | Bad arguments | Check pointers and `days` |
 | `OPRT_UNINITIALIZED` | Client not initialized or not activated | Activate the device first |
-| `OPRT_INVALID_RESULT` | The cloud returned no usable data | Retry later; if it persists, read `rejection` |
-| `OPRT_ATOP_BUSINESS_ERROR` | The cloud rejected the call | Read `rejection` |
+| `OPRT_INVALID_RESULT` | The cloud returned no usable data | Retry later |
+| `OPRT_ATOP_BUSINESS_ERROR` | The cloud rejected the call | Read `response.rejection` |
 | Anything else | Network or transport failure | Retry later |
 
 On failure the output stays zeroed, with no half-filled result, so calling first and checking afterwards is safe.
@@ -115,37 +112,35 @@ Both functions **block until the network answers**. Call them from your own work
 ```c
 #include "tuya_weather.h"
 
-static tuya_weather_current_t s_current;    /* static storage, not the stack */
-static tuya_weather_location_t s_location;
-static tuya_weather_forecast_t s_forecast;  /* roughly 1 to 2 KB at 7 days */
+static tuya_weather_current_response_t s_current;    /* static storage, not the stack */
+static tuya_weather_forecast_response_t s_forecast;  /* roughly 1 to 2 KB at 7 days */
 
 void refresh_weather(iot_client_t *iot)
 {
-    iot_atop_rejection_t rej = {0};
-
     /* 1. Current conditions and location */
     if (tuya_weather_get_current(iot, TUYA_WEATHER_TIME_GMT,
-                                 &s_current, &s_location, &rej) != OPRT_OK) {
-        log_warn("weather failed: %d %s", rej.code, rej.msg ? rej.msg : "");
+                                 true, &s_current) != OPRT_OK) {
+        log_warn("weather failed: %s", s_current.rejection.msg);
         return;
     }
 
-    if (s_current.present & TUYA_WEATHER_CURRENT_TEMPERATURE) {
-        ui_set_temperature(s_current.temperature);
+    if (s_current.current.present & TUYA_WEATHER_CURRENT_TEMPERATURE) {
+        ui_set_temperature(s_current.current.temperature);
     }
-    if (s_current.present & TUYA_WEATHER_CURRENT_CONDITION) {
-        ui_set_icon(s_current.condition);
+    if (s_current.current.present & TUYA_WEATHER_CURRENT_CONDITION) {
+        ui_set_icon(s_current.current.condition);
     }
-    if (s_location.city[0]) {
-        ui_set_city(s_location.city);          /* a missing string is empty */
+    if (s_current.location.city[0]) {
+        ui_set_city(s_current.location.city);          /* a missing string is empty */
     }
 
     /* 2. Today's high and low come from the forecast, not from current */
     if (tuya_weather_get_forecast(iot, 1, TUYA_WEATHER_TIME_LOCAL,
-                                  &s_forecast, NULL, &rej) == OPRT_OK &&
-        s_forecast.day_count > 0 &&
-        (s_forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
-        ui_set_high_low(s_forecast.days[0].high, s_forecast.days[0].low);
+                                  false, &s_forecast) == OPRT_OK &&
+        s_forecast.forecast.day_count > 0 &&
+        (s_forecast.forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
+        ui_set_high_low(s_forecast.forecast.days[0].high,
+                        s_forecast.forecast.days[0].low);
     }
 }
 ```

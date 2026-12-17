@@ -44,16 +44,14 @@ sidebar_position: 12
 ```c
 int tuya_weather_get_current(iot_client_t *client,
                              tuya_weather_time_t time_mode,
-                             tuya_weather_current_t *out,
-                             tuya_weather_location_t *location,
-                             iot_atop_rejection_t *rejection);
+                             bool include_location,
+                             tuya_weather_current_response_t *response);
 
 int tuya_weather_get_forecast(iot_client_t *client,
                               uint8_t days,
                               tuya_weather_time_t time_mode,
-                              tuya_weather_forecast_t *out,
-                              tuya_weather_location_t *location,
-                              iot_atop_rejection_t *rejection);
+                              bool include_location,
+                              tuya_weather_forecast_response_t *response);
 ```
 
 | 参数 | 说明 |
@@ -61,9 +59,8 @@ int tuya_weather_get_forecast(iot_client_t *client,
 | `client` | 已激活的设备客户端，负责鉴权与网络 |
 | `days` | 预报天数，1～7。传 0 会报错；超过上限会被截到上限 |
 | `time_mode` | 日出日落使用的时区：`TUYA_WEATHER_TIME_LOCAL` 当地，`TUYA_WEATHER_TIME_GMT` 格林威治 |
-| `out` | 结果写入这里，调用前清零 |
-| `location` | 可选。传 `NULL` 表示不取地名，省内存也省流量 |
-| `rejection` | 可选。云端拒绝时带回错误码和信息 |
+| `include_location` | 是否请求地点字段 |
+| `response` | 本次调用的完整响应，成功数据、地点和云端拒绝详情都在这里 |
 
 返回值 `OPRT_OK` 表示成功，其他为错误码，见[错误处理](#errors)。
 
@@ -74,8 +71,8 @@ int tuya_weather_get_forecast(iot_client_t *client,
 **每个数值都配了一个"有没有"的标志位。** 紫外线、一氧化碳、温度这些值**可以是 0**，只看数字分不清"云端没给"和"云端给了 0"。所以读取前先看标志位：
 
 ```c
-if (current.present & TUYA_WEATHER_CURRENT_UVI) {
-    show(current.uvi);          /* 这个 0 是真的 0 */
+if (response.current.present & TUYA_WEATHER_CURRENT_UVI) {
+    show(response.current.uvi); /* 这个 0 是真的 0 */
 } else {
     show_placeholder();         /* 云端没返回，显示 "--" */
 }
@@ -100,8 +97,8 @@ if (current.present & TUYA_WEATHER_CURRENT_UVI) {
 | `OPRT_OK` | 成功 | — |
 | `OPRT_INVALID_PARAMETER` | 参数非法 | 检查指针和 `days` |
 | `OPRT_UNINITIALIZED` | 客户端未初始化或未激活 | 先完成设备激活 |
-| `OPRT_INVALID_RESULT` | 云端没有返回有效数据 | 稍后重试；持续失败时读 `rejection` |
-| `OPRT_ATOP_BUSINESS_ERROR` | 云端拒绝 | 读 `rejection` |
+| `OPRT_INVALID_RESULT` | 云端没有返回有效数据 | 稍后重试 |
+| `OPRT_ATOP_BUSINESS_ERROR` | 云端拒绝 | 读 `response.rejection` |
 | 其他 | 网络或传输错误 | 稍后重试 |
 
 失败时输出结构保持清零，不会留下半份数据，所以可以放心地"先调用再判断"。
@@ -115,37 +112,35 @@ if (current.present & TUYA_WEATHER_CURRENT_UVI) {
 ```c
 #include "tuya_weather.h"
 
-static tuya_weather_current_t s_current;    /* 放静态区，不要放栈上 */
-static tuya_weather_location_t s_location;
-static tuya_weather_forecast_t s_forecast;  /* 7 天时约 1～2 KB */
+static tuya_weather_current_response_t s_current;    /* 放静态区，不要放栈上 */
+static tuya_weather_forecast_response_t s_forecast;  /* 7 天时约 1～2 KB */
 
 void refresh_weather(iot_client_t *iot)
 {
-    iot_atop_rejection_t rej = {0};
-
     /* 1. 实时天气 + 位置 */
     if (tuya_weather_get_current(iot, TUYA_WEATHER_TIME_GMT,
-                                 &s_current, &s_location, &rej) != OPRT_OK) {
-        log_warn("weather failed: %d %s", rej.code, rej.msg ? rej.msg : "");
+                                 true, &s_current) != OPRT_OK) {
+        log_warn("weather failed: %s", s_current.rejection.msg);
         return;
     }
 
-    if (s_current.present & TUYA_WEATHER_CURRENT_TEMPERATURE) {
-        ui_set_temperature(s_current.temperature);
+    if (s_current.current.present & TUYA_WEATHER_CURRENT_TEMPERATURE) {
+        ui_set_temperature(s_current.current.temperature);
     }
-    if (s_current.present & TUYA_WEATHER_CURRENT_CONDITION) {
-        ui_set_icon(s_current.condition);
+    if (s_current.current.present & TUYA_WEATHER_CURRENT_CONDITION) {
+        ui_set_icon(s_current.current.condition);
     }
-    if (s_location.city[0]) {
-        ui_set_city(s_location.city);          /* 字符串缺失时是空串 */
+    if (s_current.location.city[0]) {
+        ui_set_city(s_current.location.city);          /* 字符串缺失时是空串 */
     }
 
     /* 2. 今天的高低温来自预报，不是实况 */
     if (tuya_weather_get_forecast(iot, 1, TUYA_WEATHER_TIME_LOCAL,
-                                  &s_forecast, NULL, &rej) == OPRT_OK &&
-        s_forecast.day_count > 0 &&
-        (s_forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
-        ui_set_high_low(s_forecast.days[0].high, s_forecast.days[0].low);
+                                  false, &s_forecast) == OPRT_OK &&
+        s_forecast.forecast.day_count > 0 &&
+        (s_forecast.forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
+        ui_set_high_low(s_forecast.forecast.days[0].high,
+                        s_forecast.forecast.days[0].low);
     }
 }
 ```

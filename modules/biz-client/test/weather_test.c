@@ -110,52 +110,50 @@ static const char *FORECAST_JSON =
 
 static int arguments_and_no_call(void)
 {
-    tuya_weather_current_t c;
-    tuya_weather_forecast_t f;
-    tuya_weather_location_t loc;
+    tuya_weather_current_response_t current = {0};
+    tuya_weather_forecast_response_t forecast = {0};
     int before = calls;
 
-    CHECK(tuya_weather_get_current(NULL, TUYA_WEATHER_TIME_LOCAL, &c, &loc, NULL) == OPRT_INVALID_PARAMETER);
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, NULL, &loc, NULL) == OPRT_INVALID_PARAMETER);
-    CHECK(tuya_weather_get_current(&iot, (tuya_weather_time_t)7, &c, &loc, NULL) == OPRT_INVALID_PARAMETER);
-    CHECK(tuya_weather_get_forecast(&iot, 1, TUYA_WEATHER_TIME_LOCAL, NULL, &loc, NULL) == OPRT_INVALID_PARAMETER);
-    CHECK(tuya_weather_get_forecast(&iot, 0, TUYA_WEATHER_TIME_LOCAL, &f, &loc, NULL) == OPRT_INVALID_PARAMETER);
-    CHECK(tuya_weather_get_forecast(NULL, 1, TUYA_WEATHER_TIME_LOCAL, &f, &loc, NULL) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_current(NULL, TUYA_WEATHER_TIME_LOCAL, true, &current) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, true, NULL) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_current(&iot, (tuya_weather_time_t)7, true, &current) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_forecast(&iot, 1, TUYA_WEATHER_TIME_LOCAL, true, NULL) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_forecast(&iot, 0, TUYA_WEATHER_TIME_LOCAL, true, &forecast) == OPRT_INVALID_PARAMETER);
+    CHECK(tuya_weather_get_forecast(NULL, 1, TUYA_WEATHER_TIME_LOCAL, true, &forecast) == OPRT_INVALID_PARAMETER);
     CHECK(calls == before);
-    CHECK(f.day_count == 0);
+    CHECK(forecast.forecast.day_count == 0);
     return 0;
 }
 
 static int current_parses_every_field(void)
 {
     response(CURRENT_JSON);
-    tuya_weather_current_t c;
-    tuya_weather_location_t loc;
-    iot_atop_rejection_t rej;
-    memset(&rej, 0x5a, sizeof(rej));
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, &c, &loc, &rej) == OPRT_OK);
-    CHECK(rej.code[0] == '\0' && rej.msg[0] == '\0');
+    tuya_weather_current_response_t response = {0};
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, true, &response) == OPRT_OK);
+    const tuya_weather_current_t *c = &response.current;
+    const tuya_weather_location_t *loc = &response.location;
+    CHECK(response.rejection.code[0] == '\0' && response.rejection.msg[0] == '\0');
 
-    CHECK(c.present == UINT32_C(0x7FFFF));
-    CHECK(c.temperature == 9);
-    CHECK(c.real_feel == 6);
-    CHECK(c.humidity == 84);
-    CHECK(c.condition == TUYA_WEATHER_CONDITION_FOG);   /* arrived as the string "121" */
-    CHECK(c.pressure == 1023);
-    CHECK(c.uvi == 0);           /* 0 is a value, not an absence */
-    CHECK(c.wind_level == 3);
-    CHECK(strcmp(c.wind_speed, "3.9") == 0);
-    CHECK(strcmp(c.wind_dir, "W") == 0);
-    CHECK(strcmp(c.sunrise, "2026-12-07 22:40") == 0);
-    CHECK(strcmp(c.sunset, "2026-12-08 08:51") == 0);
-    CHECK(c.aqi == 23 && c.quality_level == 2 && c.pm25 == 16 && c.pm10 == 23);
-    CHECK(c.o3 == 53 && c.no2 == 19 && c.co == 0 && c.so2 == 6);
-    CHECK(c.expiration_minutes == 18);
+    CHECK(c->present == UINT32_C(0x7FFFF));
+    CHECK(c->temperature == 9);
+    CHECK(c->real_feel == 6);
+    CHECK(c->humidity == 84);
+    CHECK(c->condition == TUYA_WEATHER_CONDITION_FOG);   /* arrived as the string "121" */
+    CHECK(c->pressure == 1023);
+    CHECK(c->uvi == 0);           /* 0 is a value, not an absence */
+    CHECK(c->wind_level == 3);
+    CHECK(strcmp(c->wind_speed, "3.9") == 0);
+    CHECK(strcmp(c->wind_dir, "W") == 0);
+    CHECK(strcmp(c->sunrise, "2026-12-07 22:40") == 0);
+    CHECK(strcmp(c->sunset, "2026-12-08 08:51") == 0);
+    CHECK(c->aqi == 23 && c->quality_level == 2 && c->pm25 == 16 && c->pm10 == 23);
+    CHECK(c->o3 == 53 && c->no2 == 19 && c->co == 0 && c->so2 == 6);
+    CHECK(c->expiration_minutes == 18);
 
-    CHECK(loc.city[0] && loc.area[0] && loc.ad_region_code[0]);
-    CHECK(strcmp(loc.city, "上海") == 0);
-    CHECK(strcmp(loc.area, "黄浦区") == 0);
-    CHECK(strcmp(loc.ad_region_code, "310101") == 0);
+    CHECK(loc->city[0] && loc->area[0] && loc->ad_region_code[0]);
+    CHECK(strcmp(loc->city, "上海") == 0);
+    CHECK(strcmp(loc->area, "黄浦区") == 0);
+    CHECK(strcmp(loc->ad_region_code, "310101") == 0);
 
     /* Request shape: air quality rides along, one time modifier, no series. */
     CHECK(code_count() == 19 + 3 + 1);
@@ -168,11 +166,11 @@ static int current_parses_every_field(void)
 static int current_without_location_omits_codes(void)
 {
     response(CURRENT_JSON);
-    tuya_weather_current_t c;
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, &c, NULL, NULL) == OPRT_OK);
-    CHECK(c.temperature == 9);          /* the snapshot is still complete */
-    CHECK(c.present == UINT32_C(0x7FFFF));
-    /* A NULL location keeps the c.* codes off the wire entirely. */
+    tuya_weather_current_response_t response = {0};
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, false, &response) == OPRT_OK);
+    CHECK(response.current.temperature == 9);          /* the snapshot is still complete */
+    CHECK(response.current.present == UINT32_C(0x7FFFF));
+    /* include_location=false keeps the c.* codes off the wire entirely. */
     CHECK(!has_code("c.city") && !has_code("c.area") && !has_code("c.adRegionCode"));
     CHECK(code_count() == 19 + 1);
     return 0;
@@ -185,98 +183,97 @@ static int current_sparse_and_malformed(void)
     response("{\"data\":{\"w.temp\":\"nope\",\"w.humidity\":9.5,"
              "\"w.pressure\":1013,\"w.windDir\":\"NNWXNNWX\","
              "\"w.sunrise\":\"\",\"w.uvi\":\"3\"},\"expiration\":4}");
-    tuya_weather_current_t c;
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, &c, NULL, NULL) == OPRT_OK);
-    CHECK(!(c.present & TUYA_WEATHER_CURRENT_TEMPERATURE));
-    CHECK(!(c.present & TUYA_WEATHER_CURRENT_HUMIDITY));
-    CHECK(!(c.present & TUYA_WEATHER_CURRENT_WIND_DIR));
-    CHECK(!(c.present & TUYA_WEATHER_CURRENT_SUNRISE));
-    CHECK(c.present & TUYA_WEATHER_CURRENT_PRESSURE);
-    CHECK(c.pressure == 1013);
-    CHECK(c.present & TUYA_WEATHER_CURRENT_UVI);   /* numeric string accepted */
-    CHECK(c.uvi == 3);
-    CHECK(c.wind_dir[0] == '\0');
-    CHECK(c.expiration_minutes == 4);
+    tuya_weather_current_response_t response = {0};
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, false, &response) == OPRT_OK);
+    const tuya_weather_current_t *c = &response.current;
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_TEMPERATURE));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_HUMIDITY));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_WIND_DIR));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_SUNRISE));
+    CHECK(c->present & TUYA_WEATHER_CURRENT_PRESSURE);
+    CHECK(c->pressure == 1013);
+    CHECK(c->present & TUYA_WEATHER_CURRENT_UVI);   /* numeric string accepted */
+    CHECK(c->uvi == 3);
+    CHECK(c->wind_dir[0] == '\0');
+    CHECK(c->expiration_minutes == 4);
     CHECK(has_code("t.local") && !has_code("t.unix"));
     return 0;
 }
 
 static int empty_payload_is_invalid_result(void)
 {
-    tuya_weather_current_t c;
-    tuya_weather_forecast_t f;
-    tuya_weather_location_t loc;
+    tuya_weather_current_response_t current = {0};
+    tuya_weather_forecast_response_t forecast = {0};
 
     response("{\"data\":{},\"expiration\":5}");
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, &c, &loc, NULL) == OPRT_INVALID_RESULT);
-    CHECK(c.present == 0 && c.expiration_minutes == 0);
-    CHECK(loc.city[0] == '\0');
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, true, &current) == OPRT_INVALID_RESULT);
+    CHECK(current.current.present == 0 && current.current.expiration_minutes == 0);
+    CHECK(current.location.city[0] == '\0');
 
     response("{\"expiration\":5}");
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, &c, NULL, NULL) == OPRT_INVALID_RESULT);
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, false, &current) == OPRT_INVALID_RESULT);
 
     response("{\"data\":[]}");
-    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, &f, NULL, NULL) == OPRT_INVALID_RESULT);
-    CHECK(f.day_count == 0);
+    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, false, &forecast) == OPRT_INVALID_RESULT);
+    CHECK(forecast.forecast.day_count == 0);
 
     /* success == true with no result at all. */
     response(NULL);
-    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, &f, &loc, NULL) == OPRT_INVALID_RESULT);
-    CHECK(loc.city[0] == '\0');
+    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, true, &forecast) == OPRT_INVALID_RESULT);
+    CHECK(forecast.location.city[0] == '\0');
     return 0;
 }
 
 static int rejection_and_transport_errors(void)
 {
     response(CURRENT_JSON);
-    tuya_weather_current_t c;
-    tuya_weather_location_t loc;
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, &c, &loc, NULL) == OPRT_OK);
-    CHECK(c.temperature == 9);
+    tuya_weather_current_response_t current = {0};
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, true, &current) == OPRT_OK);
+    CHECK(current.current.temperature == 9);
 
-    iot_atop_rejection_t rej;
     response_rc = OPRT_ATOP_BUSINESS_ERROR;
     response_json = NULL;
-    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, &c, &loc, &rej) == OPRT_ATOP_BUSINESS_ERROR);
-    CHECK(strcmp(rej.code, "WEATHER_NOT_OPEN") == 0);
-    CHECK(c.present == 0 && c.temperature == 0);   /* no stale snapshot */
-    CHECK(loc.city[0] == '\0');
+    CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_GMT, true, &current) == OPRT_ATOP_BUSINESS_ERROR);
+    CHECK(strcmp(current.rejection.code, "WEATHER_NOT_OPEN") == 0);
+    CHECK(current.current.present == 0 && current.current.temperature == 0);
+    CHECK(current.location.city[0] == '\0');
 
     response_rc = OPRT_COMMUNICATION_ERROR;
-    tuya_weather_forecast_t f;
-    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, &f, NULL, NULL) == OPRT_COMMUNICATION_ERROR);
-    CHECK(f.day_count == 0);
+    tuya_weather_forecast_response_t forecast = {0};
+    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, false, &forecast) == OPRT_COMMUNICATION_ERROR);
+    CHECK(forecast.forecast.day_count == 0);
     return 0;
 }
 
 static int forecast_parses_days(void)
 {
     response(FORECAST_JSON);
-    tuya_weather_forecast_t f;
-    tuya_weather_location_t loc;
-    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, &f, &loc, NULL) == OPRT_OK);
+    tuya_weather_forecast_response_t response = {0};
+    CHECK(tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, true, &response) == OPRT_OK);
+    const tuya_weather_forecast_t *f = &response.forecast;
+    const tuya_weather_location_t *loc = &response.location;
 
-    CHECK(f.day_count == 3);
-    CHECK(f.expiration_minutes == 5);
-    CHECK(f.days[0].present & TUYA_WEATHER_DAY_TEMPERATURE);
-    CHECK(f.days[0].temperature == 10);
-    CHECK(f.days[0].condition == TUYA_WEATHER_CONDITION_SHOWER);
-    CHECK(f.days[0].pressure == 1022);
-    CHECK(f.days[0].present & TUYA_WEATHER_DAY_PRESSURE);
-    CHECK(strcmp(f.days[0].wind_dir, "NW") == 0);
-    CHECK(strcmp(f.days[0].sunrise, "2026-12-08 06:40") == 0);
+    CHECK(f->day_count == 3);
+    CHECK(f->expiration_minutes == 5);
+    CHECK(f->days[0].present & TUYA_WEATHER_DAY_TEMPERATURE);
+    CHECK(f->days[0].temperature == 10);
+    CHECK(f->days[0].condition == TUYA_WEATHER_CONDITION_SHOWER);
+    CHECK(f->days[0].pressure == 1022);
+    CHECK(f->days[0].present & TUYA_WEATHER_DAY_PRESSURE);
+    CHECK(strcmp(f->days[0].wind_dir, "NW") == 0);
+    CHECK(strcmp(f->days[0].sunrise, "2026-12-08 06:40") == 0);
 
     /* Sparse series: pressure was returned for index 0 only. */
-    CHECK(!(f.days[1].present & TUYA_WEATHER_DAY_PRESSURE));
-    CHECK(f.days[1].present & TUYA_WEATHER_DAY_TEMPERATURE);
-    CHECK(f.days[1].temperature == 9);
-    CHECK(strcmp(f.days[2].wind_dir, "NNW") == 0);
-    CHECK(strcmp(f.days[2].sunset, "2026-12-10 16:51") == 0);
-    CHECK(f.days[2].condition == TUYA_WEATHER_CONDITION_MOSTLY_CLEAR);
+    CHECK(!(f->days[1].present & TUYA_WEATHER_DAY_PRESSURE));
+    CHECK(f->days[1].present & TUYA_WEATHER_DAY_TEMPERATURE);
+    CHECK(f->days[1].temperature == 9);
+    CHECK(strcmp(f->days[2].wind_dir, "NNW") == 0);
+    CHECK(strcmp(f->days[2].sunset, "2026-12-10 16:51") == 0);
+    CHECK(f->days[2].condition == TUYA_WEATHER_CONDITION_MOSTLY_CLEAR);
 
     /* c.* is unaffected by w.date.N, so a forecast-only caller can still get it. */
-    CHECK(loc.city[0] && loc.area[0] && loc.ad_region_code[0]);
-    CHECK(strcmp(loc.city, "上海") == 0);
+    CHECK(loc->city[0] && loc->area[0] && loc->ad_region_code[0]);
+    CHECK(strcmp(loc->city, "上海") == 0);
 
     CHECK(has_code("w.date.3"));
     CHECK(has_code("w.thigh") && has_code("w.sunrise") && has_code("c.city"));
@@ -288,10 +285,11 @@ static int forecast_parses_days(void)
 static int forecast_clamps_days(void)
 {
     response(FORECAST_JSON);
-    tuya_weather_forecast_t f;
+    tuya_weather_forecast_response_t response = {0};
     CHECK(tuya_weather_get_forecast(&iot, TUYA_WEATHER_MAX_FORECAST_DAYS + 1,
-                                    TUYA_WEATHER_TIME_GMT, &f, NULL, NULL) == OPRT_OK);
-    CHECK(f.day_count == TUYA_WEATHER_MAX_FORECAST_DAYS);
+                                    TUYA_WEATHER_TIME_GMT, false, &response) == OPRT_OK);
+    const tuya_weather_forecast_t *f = &response.forecast;
+    CHECK(f->day_count == TUYA_WEATHER_MAX_FORECAST_DAYS);
     char date_code[16];
     snprintf(date_code, sizeof(date_code), "w.date.%u",
              (unsigned)TUYA_WEATHER_MAX_FORECAST_DAYS);
@@ -301,7 +299,7 @@ static int forecast_clamps_days(void)
 
     /* Days the cloud did not answer stay empty without failing the call. */
     for (unsigned i = 3; i < TUYA_WEATHER_MAX_FORECAST_DAYS; ++i) {
-        CHECK(f.days[i].present == 0);
+        CHECK(f->days[i].present == 0);
     }
     return 0;
 }
@@ -315,17 +313,17 @@ static int allocation_failures_release_everything(void)
     bool succeeded = false;
     for (int n = 0; n < 160; ++n) {
         fail_after = n;
-        tuya_weather_current_t c;
-        tuya_weather_location_t loc;
-        int rc = tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, &c, &loc, NULL);
+        tuya_weather_current_response_t current = {0};
+        int rc = tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, true, &current);
         fail_after = -1;
         CHECK(rc == OPRT_OK || rc == OPRT_MALLOC_FAILED || rc == OPRT_INVALID_RESULT);
         cJSON_Delete(request_body);
         request_body = NULL;
         CHECK(live == baseline);
         if (rc == OPRT_OK) {
-            CHECK(c.present == UINT32_C(0x7FFFF));
-            CHECK(loc.city[0] && loc.area[0] && loc.ad_region_code[0]);
+            CHECK(current.current.present == UINT32_C(0x7FFFF));
+            CHECK(current.location.city[0] && current.location.area[0] &&
+                  current.location.ad_region_code[0]);
             succeeded = true;
             break;
         }
@@ -337,8 +335,9 @@ static int allocation_failures_release_everything(void)
     response(FORECAST_JSON);
     for (int n = 0; n < 260; ++n) {
         fail_after = n;
-        tuya_weather_forecast_t f;
-        int rc = tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL, &f, NULL, NULL);
+        tuya_weather_forecast_response_t forecast = {0};
+        int rc = tuya_weather_get_forecast(&iot, 3, TUYA_WEATHER_TIME_LOCAL,
+                                           false, &forecast);
         fail_after = -1;
         CHECK(rc == OPRT_OK || rc == OPRT_MALLOC_FAILED || rc == OPRT_INVALID_RESULT);
         cJSON_Delete(request_body);

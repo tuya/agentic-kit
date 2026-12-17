@@ -184,32 +184,28 @@ int main(int argc, char **argv)
 
     /* Static storage: both snapshots are several KB and must not sit on an
      * embedded stack (the header says so). */
-    static tuya_weather_current_t  current;
-    static tuya_weather_forecast_t forecast;
-    tuya_weather_location_t        loc;
-    iot_atop_rejection_t           rej;
+    static tuya_weather_current_response_t current = {0};
+    static tuya_weather_forecast_response_t forecast = {0};
 
     int64_t t0 = demo_now_ms(client);
-    rc = tuya_weather_get_current(client, TUYA_WEATHER_TIME_GMT, &current, &loc, &rej);
+    rc = tuya_weather_get_current(client, TUYA_WEATHER_TIME_GMT, true, &current);
     long ms = (long)(demo_now_ms(client) - t0);
     if (rc == OPRT_OK) {
-        print_current(&current, &loc, ms);
+        print_current(&current.current, &current.location, ms);
     } else {
         printf("\n-- current conditions failed after %ld ms --\n", ms);
-        demo_print_rejection(rc, &rej);
+        demo_print_rejection(rc, &current.rejection);
     }
 
-    memset(&loc, 0, sizeof(loc));
-    memset(&rej, 0, sizeof(rej));
     t0 = demo_now_ms(client);
     rc = tuya_weather_get_forecast(client, (uint8_t)days, TUYA_WEATHER_TIME_LOCAL,
-                                   &forecast, &loc, &rej);
+                                   true, &forecast);
     ms = (long)(demo_now_ms(client) - t0);
     if (rc == OPRT_OK) {
-        print_forecast(&forecast, &loc, ms);
+        print_forecast(&forecast.forecast, &forecast.location, ms);
     } else {
         printf("\n-- forecast failed after %ld ms --\n", ms);
-        demo_print_rejection(rc, &rej);
+        demo_print_rejection(rc, &forecast.rejection);
     }
 
     demo_client_close(client);
