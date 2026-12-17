@@ -75,10 +75,22 @@ typedef struct {
 /** One `timezone` config response. server_utc is always present; the rule and
  *  its ack id accompany each other and are absent when nothing changed. */
 typedef struct {
-    int64_t server_utc;        /**< `time`: server clock in UTC epoch seconds, sampled when the cloud answered. Pair it with a monotonic reading to derive elapsed time; do not treat it as a live clock. */
-    char    ack_id[TUYA_DYNAMIC_CONFIG_ACK_ID_LEN]; /**< Empty => nothing new to acknowledge. Non-empty exactly when the timezone rule was sent. Pass it back via tuya_dynamic_config_time_ack(). */
-    bool    timezone_present;  /**< true when this response carried stdTimeZone/dstIntervals. false => the cloud omitted an unchanged config; keep the last one you stored. Not an error, and not "no timezone". */
-    tuya_dynamic_config_timezone_t timezone; /**< valid only when timezone_present is true */
+    /** `time`: server clock in UTC epoch seconds, sampled when the cloud
+     *  answered. Pair it with a monotonic reading to derive elapsed time; do
+     *  not treat it as a live clock. */
+    int64_t server_utc;
+
+    /** Empty => nothing new to acknowledge. Non-empty exactly when the timezone
+     *  rule was sent. Pass it back via tuya_dynamic_config_time_ack(). */
+    char ack_id[TUYA_DYNAMIC_CONFIG_ACK_ID_LEN];
+
+    /** true when this response carried stdTimeZone/dstIntervals. false => the
+     *  cloud omitted an unchanged config; keep the last one you stored. Not an
+     *  error, and not "no timezone". */
+    bool timezone_present;
+
+    /** valid only when timezone_present is true */
+    tuya_dynamic_config_timezone_t timezone;
 } tuya_dynamic_config_time_t;
 
 /* ------------------------------------------------------------------------- */
