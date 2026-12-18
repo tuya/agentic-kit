@@ -369,6 +369,7 @@ examples:
       for t in activate_demo scan_by_app_pair_demo scan_by_device_pair_demo \
                unbind_demo dp_management_demo ota_demo ota_confirm_demo \
                ai/role-management/role_management_demo \
+               biz-services/weather_demo biz-services/time_demo \
                udp_chat_demo udp_edu_camera_demo \
                text_chat_demo workflow_variables_demo edu_camera_demo \
                music_play_demo mcp_demo agent_trigger_demo mqtt_interrupt_demo; do
@@ -399,18 +400,19 @@ test:memory-leak:
       VG=modules/iot-client/test/run_valgrind_check.sh
       chmod +x "$VG"
       # Leak-check the pure (no-subprocess) binaries, grouped by module:
+      #   common         : string_utils_test
       #   pal            : pal_freertos_time_*_test, pal_posix_time_test
       #   rtc-tcp-client : tai_unit_tests, tai_log_level_zero_tests,
       #                    tai_log_module_zero_tests, tai_integration_tests,
       #                    workflow_variables_demo_test
       #   iot-client     : iot_cipher_test, iot_ai_ctrl_test
       #   tuya-ble       : tuya_ble_test
-      #   biz-client     : biz_ai_role_test (public ATOP boundary faked)
+      #   biz-client     : biz_ai_role_test, biz_weather_test, biz_dynamic_config_test (public ATOP boundary faked)
       # rtc-client is a prebuilt closed lib (headers + libstm.a) with no offline
       # test, so there is nothing to leak-check for it here. The mock-driven iot
       # tests are covered by the `test` job; under valgrind their Python
       # handshakes would time out.
-      for t in pal_freertos_time_16_1000_test pal_freertos_time_32_1000_test pal_freertos_time_32_100_test pal_freertos_time_32_128_test pal_freertos_time_32_2000_test pal_freertos_time_64_1000_test pal_posix_time_test biz_ai_role_test tai_unit_tests tai_log_level_zero_tests tai_log_module_zero_tests tai_integration_tests workflow_variables_demo_test iot_cipher_test iot_ai_ctrl_test tuya_ble_test; do
+      for t in string_utils_test pal_freertos_time_16_1000_test pal_freertos_time_32_1000_test pal_freertos_time_32_100_test pal_freertos_time_32_128_test pal_freertos_time_32_2000_test pal_freertos_time_64_1000_test pal_posix_time_test biz_ai_role_test biz_weather_test biz_dynamic_config_test tai_unit_tests tai_log_level_zero_tests tai_log_module_zero_tests tai_integration_tests workflow_variables_demo_test iot_cipher_test iot_ai_ctrl_test tuya_ble_test; do
         echo "==================== valgrind: ${t} ===================="
         "$VG" "./${CMAKE_BUILD_DIR}/${t}" 2>&1 | tee "valgrind-${t}.log"
         rc=${PIPESTATUS[0]}

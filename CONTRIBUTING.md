@@ -20,8 +20,8 @@ conventions, and domain language this project expects.
 - Branch from the default branch (`master`): `feature/…`, `fix/…`, `docs/…`,
   or `chore/…`.
 - Author code, comments, commit messages and PR/MR titles in **English**
-  (only exceptions: multilingual `docs-site/` content and Chinese prose in the
-  root `README.md`). Use [Conventional Commits](https://www.conventionalcommits.org/)
+  (only exceptions: multilingual `docs-site/` content and Chinese prose in
+  `README_zh.md`). Use [Conventional Commits](https://www.conventionalcommits.org/)
   with a module scope, e.g. `feat(iot-client): …`; mark breaking changes with `!`.
 - Validate before submitting, and report the commands and actual test counts:
   ```sh

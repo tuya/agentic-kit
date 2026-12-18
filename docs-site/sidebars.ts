@@ -62,6 +62,8 @@ const sidebars: SidebarsConfig = {
             'guides/tls-cert-verification',
             'guides/porting-to-new-platform',
             'guides/compile-time-knobs',
+            'guides/weather-service',
+            'guides/time-service',
           ],
         },
       ],

@@ -7,7 +7,9 @@ HTTP: editing templates creates and binds custom roles, edits omit unchanged
 fields, language/timbre lists use full language codes, and results have several
 known list envelopes. This knowledge belongs in shared named wrappers.
 
-Place these wrappers in `modules/biz-client`, above `iot_atop_call()`. Keep IoT
+Place these wrappers in `modules/biz-client`, above the public ATOP call
+(`iot_atop_call()`, and `iot_atop_call_json()` per
+[ADR 0002](0002-new-business-services-take-iot-client-directly.md)). Keep IoT
 activation, credentials and ATOP transport in iot-client, and Session/Event and
 media transport in rtc-tcp-client. A Business Client borrows an IoT Client and
 its PAL; callers never supply cloud secrets again.

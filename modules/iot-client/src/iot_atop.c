@@ -31,22 +31,56 @@ _Static_assert(IOT_ATOP_ERROR_CODE_LEN >= ATOP_ERROR_CODE_LEN,
 _Static_assert(IOT_ATOP_ERROR_MSG_LEN >= ATOP_ERROR_MSG_LEN,
                "public error_msg buffer must not truncate the envelope's");
 
-/* A generic call forwards the caller's body untouched, so the only thing worth
- * checking locally is that it is a JSON object at all. Catching a typo here
- * saves an HTTPS round trip, and the cloud's rejection reason for malformed
- * input is far less specific than "your JSON does not parse". */
-static int atop_body_is_json_object(const char *data)
+static int check_params(const iot_client_t *client, const char *api,
+                                  const char *version)
 {
-    /* require_null_terminated: plain cJSON_Parse() stops at the first complete
-     * value and would wave through "{}garbage" -- exactly the snprintf-slip
-     * class this check exists to catch locally. */
-    cJSON *root = cJSON_ParseWithOpts(data, NULL, 1);
-    if (root == NULL) {
+    if (!client || !client->pal) {
+        IOT_LOGE("iot_atop_call: client and PAL are required");
         return OPRT_INVALID_PARAMETER;
     }
-    bool is_object = cJSON_IsObject(root);
-    cJSON_Delete(root);
-    return is_object ? OPRT_OK : OPRT_INVALID_PARAMETER;
+    if (!api || !api[0] || !version || !version[0]) {
+        IOT_LOGE("iot_atop_call: api and version are required");
+        return OPRT_INVALID_PARAMETER;
+    }
+    if (!client->devid[0] || !client->secret_key[0]) {
+        IOT_LOGE("iot_atop_call: client has no device credentials yet");
+        return OPRT_UNINITIALIZED;
+    }
+    return OPRT_OK;
+}
+
+/* Sends a previously validated, serialized JSON object. The caller owns any
+ * object-shape validation: the text API parses once for compatibility, while
+ * the cJSON API already has an object and skips that redundant parse. */
+static int iot_atop_call_internal(iot_client_t *client, const char *api,
+                                  const char *version, const char *body,
+                                  uint32_t timestamp,
+                                  atop_base_response_t *response)
+{
+    char host[64] = {0};
+    uint16_t port = IOT_DEFAULT_PORT;
+    iot_client_resolve_atop_host(client, host, sizeof(host), &port);
+
+    atop_base_request_t atop_request = {
+        .path      = "/d.json",
+        .key       = client->secret_key,
+        .api       = api,
+        .version   = version,
+        .devid     = client->devid,
+        .timestamp = timestamp,
+        .data      = (void *)body,
+        .datalen   = strlen(body),
+        .host      = host[0] ? host : NULL,
+        .port      = port,
+        .cacert    = client->cacert,
+        .cert_bundle_attach = client->cert_bundle_attach,
+    };
+
+    int rc = atop_base_request(client->pal, &atop_request, response);
+    if (rc != OPRT_OK) {
+        IOT_LOGE("iot_atop_call(%s v%s) failed: %d", api, version, rc);
+    }
+    return rc;
 }
 
 int iot_atop_call(iot_client_t *client,
@@ -56,94 +90,95 @@ int iot_atop_call(iot_client_t *client,
     if (response == NULL) {
         return OPRT_INVALID_PARAMETER;
     }
-    /* Zero before any other validation: the header promises "zeroed on entry"
-     * and that iot_atop_response_free() is safe on every path -- an early
-     * return that skipped this would hand back stale (or stack-garbage)
-     * error_code/result for the caller to act on or free. */
+    /* Zero before any other validation: early returns must never leave stale
+     * cloud data for the caller to inspect or free. */
     memset(response, 0, sizeof(*response));
-
-    if (client == NULL || client->pal == NULL || request == NULL) {
-        return OPRT_INVALID_PARAMETER;
-    }
-    if (request->api == NULL || request->api[0] == '\0' ||
-        request->version == NULL || request->version[0] == '\0') {
-        IOT_LOGE("iot_atop_call: api and version are required");
+    if (request == NULL) {
         return OPRT_INVALID_PARAMETER;
     }
 
-    /* Activated devices only: this path signs with devid + secret_key.
-     * Activation uses uuid + authkey and stays behind on-boarding. */
-    if (client->devid[0] == '\0' || client->secret_key[0] == '\0') {
-        IOT_LOGE("iot_atop_call: client has no device credentials yet");
-        return OPRT_UNINITIALIZED;
+    int rc = check_params(client, request->api, request->version);
+    if (rc != OPRT_OK) {
+        return rc;
     }
-
     const char *body = (request->data != NULL && request->data[0] != '\0')
                            ? request->data
                            : "{}";
-    int rt = atop_body_is_json_object(body);
-    if (rt != OPRT_OK) {
-        IOT_LOGE("iot_atop_call: data is not a JSON object");
-        return rt;
-    }
-
-    char host[64] = {0};
-    uint16_t port = IOT_DEFAULT_PORT;
-    iot_client_resolve_atop_host(client, host, sizeof(host), &port);
-
-    atop_base_request_t atop_request = {
-        .path      = "/d.json",
-        .key       = client->secret_key,
-        .api       = request->api,
-        .version   = request->version,
-        .devid     = client->devid,
-        .timestamp = (uint32_t)(client->pal->wal_clock_time() / 1000U),
-        .data      = (void *)body,
-        .datalen   = strlen(body),
-        .host      = host[0] ? host : NULL,
-        .port      = port,
-        .cacert    = client->cacert,
-        .cert_bundle_attach = client->cert_bundle_attach,
-    };
-
+    uint32_t timestamp = (uint32_t)(client->pal->wal_clock_time() / 1000U);
     atop_base_response_t atop_response = {0};
-    rt = atop_base_request(client->pal, &atop_request, &atop_response);
-
-    /* Carry the cloud's verdict back on every path. For a generic call this is
-     * the whole point: the caller knows what its interface can reject on, and
-     * the SDK does not. */
+    rc = iot_atop_call_internal(client, request->api, request->version, body,
+                                timestamp, &atop_response);
+    response->server_time = atop_response.t;
     snprintf(response->error_code, sizeof(response->error_code), "%s",
              atop_response.error_code);
     snprintf(response->error_msg, sizeof(response->error_msg), "%s",
              atop_response.error_msg);
-    response->server_time = atop_response.t;
-
-    if (rt != OPRT_OK) {
-        IOT_LOGE("iot_atop_call(%s v%s) failed: %d", request->api,
-                  request->version, rt);
-        atop_base_response_free(client->pal, &atop_response);
-        return rt;
-    }
-
-    /* An absent result and a JSON null result both mean "nothing to report":
-     * response->result stays NULL and the caller sees OPRT_OK. Without the
-     * IsNull check a {"result":null} envelope would come back as the
-     * four-character string "null", which the header explicitly rules out. */
-    if (atop_response.result != NULL && !cJSON_IsNull(atop_response.result)) {
-        /* The printed string is already pal-owned -- cJSON's hooks are the pal
-         * allocator (cJSON_InitHooks in iot_init), and no successful response
-         * can precede iot_init(): the AES-GCM nonce needs rng_bytes(), which
-         * fails closed until rng_init() runs inside that same function. Same
-         * reasoning as iot_dp_dump_json (iot_dp.c). */
+    if (rc == OPRT_OK && atop_response.result && !cJSON_IsNull(atop_response.result)) {
         response->result = cJSON_PrintUnformatted(atop_response.result);
-        if (response->result == NULL) {
-            atop_base_response_free(client->pal, &atop_response);
-            return OPRT_MALLOC_FAILED;
-        }
+        if (!response->result) rc = OPRT_MALLOC_FAILED;
+    }
+    atop_base_response_free(client->pal, &atop_response);
+    return rc;
+}
+
+int iot_atop_call_json(iot_client_t *client, const char *api, const char *version,
+                       cJSON *data, iot_atop_json_response_t *response)
+{
+    if (!response) {
+        cJSON_Delete(data);
+        return OPRT_INVALID_PARAMETER;
+    }
+    memset(response, 0, sizeof(*response));
+    int rc = check_params(client, api, version);
+    if (rc != OPRT_OK) {
+        cJSON_Delete(data);
+        return rc;
+    }
+    if (!data) {
+        data = cJSON_CreateObject();
+        if (!data) return OPRT_MALLOC_FAILED;
+    }
+    if (!cJSON_IsObject(data)) {
+        cJSON_Delete(data);
+        return OPRT_INVALID_PARAMETER;
     }
 
+    /* The cloud requires the data timestamp to equal the signed URL timestamp.
+     * Source both from this one PAL read so a second-boundary rollover cannot
+     * produce two different values. */
+    uint32_t utc_sec = (uint32_t)(client->pal->wal_clock_time() / 1000U);
+    cJSON_DeleteItemFromObjectCaseSensitive(data, "t");
+    if (!cJSON_AddNumberToObject(data, "t", (double)utc_sec)) {
+        cJSON_Delete(data);
+        return OPRT_MALLOC_FAILED;
+    }
+
+    char *json_data = cJSON_PrintUnformatted(data);
+    cJSON_Delete(data);
+    if (!json_data) return OPRT_MALLOC_FAILED;
+
+    atop_base_response_t atop_response = {0};
+    rc = iot_atop_call_internal(client, api, version, json_data, utc_sec, &atop_response);
+    cJSON_free(json_data);
+
+    response->server_time = atop_response.t;
+    snprintf(response->error_code, sizeof(response->error_code), "%s",
+             atop_response.error_code);
+    snprintf(response->error_msg, sizeof(response->error_msg), "%s",
+             atop_response.error_msg);
+    if (rc == OPRT_OK && atop_response.result && !cJSON_IsNull(atop_response.result)) {
+        response->result = atop_response.result;
+        atop_response.result = NULL;
+    }
     atop_base_response_free(client->pal, &atop_response);
-    return OPRT_OK;
+    return rc;
+}
+
+void iot_atop_json_response_free(iot_atop_json_response_t *response)
+{
+    if (!response) return;
+    cJSON_Delete(response->result);
+    memset(response, 0, sizeof(*response));
 }
 
 void iot_atop_response_free(iot_client_t *client, iot_atop_response_t *response)

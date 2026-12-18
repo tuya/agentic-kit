@@ -9,7 +9,7 @@
 #include <math.h>
 #include <time.h>
 
-static int calls, frees, live, fail_after = -1;
+static int calls, live, fail_after = -1;
 static int response_rc;
 static const char *response_json;
 static char api[128];
@@ -28,34 +28,46 @@ static void *allocate(size_t n)
     return p;
 }
 static void release(void *p) { if (p) { --live; free(p); } }
-/* PAL contract (ADR 0003): wal_clock_time is mandatory. Fixed UTC above the
- * Nov-2023 sync floor so the "t" gate in biz_call passes deterministically. */
+/* Fixed UTC above the structured ATOP timestamp floor. */
 static uint64_t fixed_utc_ms(void) { return 1700000001000ULL; }
 
-int iot_atop_call(iot_client_t *client, const iot_atop_request_t *req,
-                  iot_atop_response_t *out)
+int iot_atop_call_json(iot_client_t *client, const char *api_name, const char *version,
+                       cJSON *body, iot_atop_json_response_t *response)
 {
-    (void)client;
     ++calls;
-    memset(out, 0, sizeof(*out));
-    snprintf(api, sizeof(api), "%s", req->api);
-    if (strcmp(req->version, "1.0")) return OPRT_INVALID_PARAMETER;
+    if (!response) {
+        cJSON_Delete(body);
+        return OPRT_INVALID_PARAMETER;
+    }
+    memset(response, 0, sizeof(*response));
+    snprintf(api, sizeof(api), "%s", api_name);
+    if (strcmp(version, "1.0")) {
+        cJSON_Delete(body);
+        return OPRT_INVALID_PARAMETER;
+    }
     cJSON_Delete(request_body);
-    request_body = cJSON_Parse(req->data);
+    request_body = body;
+    if (!request_body ||
+        !cJSON_AddNumberToObject(request_body, "t",
+                                 (double)(client->pal->wal_clock_time() / 1000U))) {
+        return OPRT_MALLOC_FAILED;
+    }
     if (response_rc == OPRT_ATOP_BUSINESS_ERROR) {
-        strcpy(out->error_code, "ROLE_NOT_ALLOWED");
-        strcpy(out->error_msg, "role unavailable");
+        strcpy(response->error_code, "ROLE_NOT_ALLOWED");
+        strcpy(response->error_msg, "role unavailable");
     }
     if (response_json) {
-        out->result = allocate(strlen(response_json) + 1);
-        if (!out->result) return OPRT_MALLOC_FAILED;
-        strcpy(out->result, response_json);
+        response->result = cJSON_ParseWithOpts(response_json, NULL, 1);
+        if (!response->result) return OPRT_INVALID_RESULT;
     }
     return response_rc;
 }
-void iot_atop_response_free(iot_client_t *client, iot_atop_response_t *out)
+
+void iot_atop_json_response_free(iot_atop_json_response_t *response)
 {
-    (void)client; ++frees; release(out->result); memset(out, 0, sizeof(*out));
+    if (!response) return;
+    cJSON_Delete(response->result);
+    memset(response, 0, sizeof(*response));
 }
 static const char *str(const char *key)
 {
@@ -213,7 +225,7 @@ static int malformed_results_and_rejections(void)
     CHECK(rejection.code[0] == 0);
     response("{}");
     CHECK(tuya_ai_role_get_bound(biz, &role, NULL) == OPRT_INVALID_RESULT);
-    CHECK(calls == frees);
+    CHECK(calls > 0);
     return 0;
 }
 

@@ -78,13 +78,36 @@ void tuya_ai_timbre_list_free(tuya_biz_client_t *ctx, tuya_ai_timbre_list_t *out
     if (ctx && out) { ctx->pal->free(out->items); memset(out, 0, sizeof(*out)); }
 }
 
+static int role_call(tuya_biz_client_t *ctx, const char *api, cJSON *body,
+                     cJSON **result, iot_atop_rejection_t *err)
+{
+    *result = NULL;
+    iot_atop_json_response_t response = {0};
+    int rc = iot_atop_call_json(ctx->iot, api, "1.0", body, &response);
+    if (err) {
+        snprintf(err->code, sizeof(err->code), "%s", response.error_code);
+        snprintf(err->msg, sizeof(err->msg), "%s", response.error_msg);
+    }
+    if (rc == OPRT_OK) {
+        *result = response.result;
+        response.result = NULL;
+    }
+    iot_atop_json_response_free(&response);
+    if (rc == OPRT_OK && (!*result || cJSON_IsNull(*result) || cJSON_IsFalse(*result))) {
+        cJSON_Delete(*result);
+        *result = NULL;
+        return OPRT_INVALID_RESULT;
+    }
+    return rc;
+}
+
 int tuya_ai_role_get_bound(tuya_biz_client_t *ctx, tuya_ai_role_t *out, iot_atop_rejection_t *err)
 {
     int rc = biz_prepare(ctx, err);
     if (out) memset(out, 0, sizeof(*out));
     if (rc || !out) return OPRT_INVALID_PARAMETER;
     cJSON *root = NULL;
-    rc = biz_call(ctx, ROLE_API "get-bind-role", biz_query_body(ctx), &root, err);
+    rc = role_call(ctx, ROLE_API "get-bind-role", biz_query_body(ctx), &root, err);
     if (!rc) {
         rc = parse_role(root, out, -1);
         if (rc) memset(out, 0, sizeof(*out));
@@ -108,7 +131,7 @@ static int roles_query(tuya_biz_client_t *ctx, const char *api, cJSON *body,
                         int type, tuya_ai_role_list_t *out, iot_atop_rejection_t *err)
 {
     cJSON *root = NULL;
-    int rc = biz_call(ctx, api, body, &root, err);
+    int rc = role_call(ctx, api, body, &root, err);
     if (rc) return rc;
     const cJSON *array = list_array(root);
     size_t n = array ? (size_t)cJSON_GetArraySize(array) : 0;
@@ -153,7 +176,7 @@ int tuya_ai_role_list_custom(tuya_biz_client_t *ctx, int page, int size,
 static int mutate(tuya_biz_client_t *ctx, const char *api, cJSON *body, iot_atop_rejection_t *err)
 {
     cJSON *root = NULL;
-    int rc = biz_call(ctx, api, body, &root, err);
+    int rc = role_call(ctx, api, body, &root, err);
     cJSON_Delete(root);
     return rc;
 }
@@ -163,7 +186,7 @@ int tuya_ai_role_bind(tuya_biz_client_t *ctx, tuya_ai_role_type_t type,
 {
     int rc = biz_prepare(ctx, err);
     if (rc || (type != TUYA_AI_ROLE_CUSTOM && type != TUYA_AI_ROLE_TEMPLATE) ||
-        !biz_valid_string(id, TUYA_AI_ROLE_ID_LEN)) return OPRT_INVALID_PARAMETER;
+        !ak_string_is_nonempty_bounded(id, TUYA_AI_ROLE_ID_LEN)) return OPRT_INVALID_PARAMETER;
     cJSON *body = cJSON_CreateObject();
     if (!body || !cJSON_AddStringToObject(body, "roleId", id) ||
         !cJSON_AddNumberToObject(body, "bindRoleType", type)) {
@@ -175,7 +198,7 @@ int tuya_ai_role_bind(tuya_biz_client_t *ctx, tuya_ai_role_type_t type,
 int tuya_ai_role_delete_custom(tuya_biz_client_t *ctx, const char *id, iot_atop_rejection_t *err)
 {
     int rc = biz_prepare(ctx, err);
-    if (rc || !biz_valid_string(id, TUYA_AI_ROLE_ID_LEN)) return OPRT_INVALID_PARAMETER;
+    if (rc || !ak_string_is_nonempty_bounded(id, TUYA_AI_ROLE_ID_LEN)) return OPRT_INVALID_PARAMETER;
     cJSON *body = cJSON_CreateObject();
     if (!body || !cJSON_AddStringToObject(body, "roleId", id)) {
         cJSON_Delete(body); return OPRT_MALLOC_FAILED;
@@ -186,9 +209,9 @@ int tuya_ai_role_delete_custom(tuya_biz_client_t *ctx, const char *id, iot_atop_
 static bool valid_edit(const tuya_ai_role_edit_t *edit)
 {
     return edit && (edit->name || edit->lang_code || edit->timbre_id || edit->set_speed) &&
-        (!edit->name || biz_valid_string(edit->name, TUYA_AI_ROLE_NAME_LEN)) &&
-        (!edit->lang_code || biz_valid_string(edit->lang_code, TUYA_AI_ROLE_LANG_LEN)) &&
-        (!edit->timbre_id || biz_valid_string(edit->timbre_id, TUYA_AI_ROLE_ID_LEN)) &&
+        (!edit->name || ak_string_is_nonempty_bounded(edit->name, TUYA_AI_ROLE_NAME_LEN)) &&
+        (!edit->lang_code || ak_string_is_nonempty_bounded(edit->lang_code, TUYA_AI_ROLE_LANG_LEN)) &&
+        (!edit->timbre_id || ak_string_is_nonempty_bounded(edit->timbre_id, TUYA_AI_ROLE_ID_LEN)) &&
         (!edit->set_speed || (isfinite(edit->speed) && edit->speed > 0));
 }
 
@@ -217,16 +240,16 @@ int tuya_ai_role_apply_edit(tuya_biz_client_t *ctx, const tuya_ai_role_t *cur,
 {
     int rc = biz_prepare(ctx, err);
     if (out_id) out_id[0] = '\0';
-    if (rc || !out_id || !cur || !biz_valid_string(cur->role_id, sizeof(cur->role_id)) ||
+    if (rc || !out_id || !cur || !ak_string_is_nonempty_bounded(cur->role_id, sizeof(cur->role_id)) ||
         (cur->type != TUYA_AI_ROLE_TEMPLATE && cur->type != TUYA_AI_ROLE_CUSTOM) ||
         !valid_edit(edit)) return OPRT_INVALID_PARAMETER;
     bool create = cur->type == TUYA_AI_ROLE_TEMPLATE;
     cJSON *root = NULL;
-    rc = biz_call(ctx, create ? ROLE_API "custom-role.create-from-template" : ROLE_API "custom-role.update",
+    rc = role_call(ctx, create ? ROLE_API "custom-role.create-from-template" : ROLE_API "custom-role.update",
                   edit_body(cur->role_id, edit, create), &root, err);
     if (!rc) {
         if (create) {
-            if (!cJSON_IsString(root) || !biz_valid_string(root->valuestring, TUYA_AI_ROLE_ID_LEN))
+            if (!cJSON_IsString(root) || !ak_string_is_nonempty_bounded(root->valuestring, TUYA_AI_ROLE_ID_LEN))
                 rc = OPRT_INVALID_RESULT;
             else strcpy(out_id, root->valuestring);
         } else strcpy(out_id, cur->role_id);
@@ -242,7 +265,7 @@ int tuya_ai_role_list_languages(tuya_biz_client_t *ctx, tuya_ai_language_list_t 
     if (out) memset(out, 0, sizeof(*out));
     if (rc || !out) return OPRT_INVALID_PARAMETER;
     cJSON *root = NULL;
-    rc = biz_call(ctx, "thing.ai.agent.config.languages.list", biz_query_body(ctx), &root, err);
+    rc = role_call(ctx, "thing.ai.agent.config.languages.list", biz_query_body(ctx), &root, err);
     if (rc) return rc;
     const cJSON *array = list_array(root);
     size_t n = array ? (size_t)cJSON_GetArraySize(array) : 0;
@@ -301,13 +324,13 @@ int tuya_ai_role_list_timbres(tuya_biz_client_t *ctx, const char *lang, int page
     int rc = biz_prepare(ctx, err);
     if (out) memset(out, 0, sizeof(*out));
     if (rc || !out || page < 1 || size < 1 ||
-        (lang && !biz_valid_string(lang, TUYA_AI_ROLE_LANG_LEN))) return OPRT_INVALID_PARAMETER;
+        (lang && !ak_string_is_nonempty_bounded(lang, TUYA_AI_ROLE_LANG_LEN))) return OPRT_INVALID_PARAMETER;
     cJSON *body = paged_body(ctx, page, size);
     if (body && lang && !cJSON_AddStringToObject(body, "lang", lang)) {
         cJSON_Delete(body); return OPRT_MALLOC_FAILED;
     }
     cJSON *root = NULL;
-    rc = biz_call(ctx, "thing.ai.timbre.market.page", body, &root, err);
+    rc = role_call(ctx, "thing.ai.timbre.market.page", body, &root, err);
     if (rc) return rc;
     const cJSON *array = list_array(root);
     size_t n = array ? (size_t)cJSON_GetArraySize(array) : 0;

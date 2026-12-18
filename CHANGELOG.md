@@ -12,15 +12,27 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 
 ### Added
 
+- biz-client — weather service: `tuya_weather_get_current()` and `tuya_weather_get_forecast()` wrap `thing.weather.get` v2.0 (GitLab MR pending).
+    - One ATOP request per call: current mode answers unsuffixed codes plus air quality, forecast mode answers a `.0..N-1` series where index 0 is today.
+    - Location is an optional out-parameter on both calls; passing NULL leaves the `c.*` codes out of the request entirely.
+    - `TUYA_WEATHER_MAX_FORECAST_DAYS` (7) sizes the forecast snapshot at build time.
+    - An empty `result.data` — which the cloud also returns for a code it does not recognise — is reported as `OPRT_INVALID_RESULT`.
+- biz-client — dynamic configuration: `tuya_dynamic_config_time_get()` and `tuya_dynamic_config_time_ack()` wrap `tuya.device.dynamic.config.get` / `.ack` v2.0 for the `timezone` type (GitLab MR pending).
+    - The get returns the server UTC reference, the timezone/DST rule and an `ack_id`; the ack tells the cloud the rule is stored, so it stops re-sending an unchanged rule for up to a month.
+    - The cloud sends the rule incrementally, so `timezone_present` can be false on success — keep the last stored rule rather than treating it as an error, and there is nothing to acknowledge.
+    - Acknowledge only after persisting: the module keeps no state and the PAL has no storage, so persistence belongs to the application. A failed ack is not fatal; the cloud offers the rule again until its pending window closes.
+    - `TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS` (4) sizes the DST-window array at build time; extra windows are clamped to the nearest with a warning.
 - iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
 - Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
   - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.
 - Examples — `tokenless_activate_demo` runs OpenSDK Activation on macOS and other POSIX hosts (GitLab MR !15).
   - Pass `pre` after the region to use pre-production.
   - Pass an IANA time zone ID after the environment to include it in Activation.
+- iot-client — `iot_atop_call_json()` takes a cJSON request object, sets the body `t` timestamp, and returns a parsed result (GitLab MR pending).
+  - Both the body `t` and the signed URL timestamp come from one PAL UTC read, as the cloud requires them to match.
 - iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
   - Complete `PUBACK` packets in the current receive batch are handled before pending publishes expire.
-- iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR pending).
+- iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR !9).
 - docs — manual contribution workflow for GitLab 17.8.7: contribution guidelines, PR/MR templates and a GitLab-to-GitHub sync runbook (GitLab MR !5).
 - ci — GitLab pipeline mirrors the GitHub checks (sanitizers, POSIX examples) and adds the valgrind leak, CodeScan and gitleaks secret-detection gates (GitLab MR !5).
   - External contributions must pass the CodeScan gate; `BLOCK_ON_VULN=false` switches it to report-only.
@@ -29,7 +41,9 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 - iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).
   - `iot_client_get_binding_status()` reuses an existing client's endpoint and TLS settings.
 - Examples — `unbind_demo` checks cloud binding status before client initialization/reconnect and after a removal notice (#44).
+- docs — docs-site guides for the weather service and the time reference, with English mirrors (GitLab MR !14).
 - Examples — `activate_demo --release` prints cloud binding status before and after reset (#44).
+- Examples — `biz-services/weather_demo` and `time_demo` demonstrate the weather and time APIs over plain HTTPS, without device activation (GitLab MR !14).
 
 ### Changed
 
@@ -42,6 +56,7 @@ New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](C
 - iot-client — cloud signing and DP timestamps use `wal_clock_time()` directly, converting UTC milliseconds to seconds (#45).
 - iot-client, rtc-tcp-client — ATOP signing, non-empty DP reports and `tai_connect()` warn when PAL UTC is unavailable instead of silently sending zero timestamps (#45).
 - rtc-tcp-client — media and Ping timestamps use PAL UTC milliseconds instead of monotonic time (#45).
+- biz-client — typed services send requests even when the PAL UTC clock is unavailable instead of failing with `OPRT_UNINITIALIZED` (GitLab MR !14).
 
 ### Fixed
 
