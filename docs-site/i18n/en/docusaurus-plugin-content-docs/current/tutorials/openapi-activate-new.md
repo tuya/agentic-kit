@@ -1,16 +1,16 @@
 ---
-title: OpenAPI Provisioning (New)
-sidebar_label: OpenAPI Provisioning (New)
+title: OpenAPI Provisioning
+sidebar_label: OpenAPI Provisioning
 sidebar_position: 7
 ---
 
-# OpenAPI Provisioning (New)
+# OpenAPI Provisioning
 
 :::tip
-You need to subscribe to the Cloud-based Device Activation Service and create a cloud project with **Support cloud activation** selected. First follow [Create an App and Cloud Project](../guides/create-cloud-project.md) and complete only the first 4 steps: subscribe to the Cloud-based Device Activation Service, open Cloud Project Management, create a cloud project with **Support cloud activation** selected, and obtain the Client ID and Client Secret. You do not need to create an App.
+You need to subscribe to the Cloud-based Device Activation Service and create a cloud project with the Device enrollment method set to **Support cloud activation**. First follow [Create an App and Cloud Project](../guides/create-cloud-project.md) and complete only the first 4 steps: subscribe to the Cloud-based Device Activation Service, open Cloud Project Management, select **Support cloud activation** as the Device enrollment method when creating the cloud project, and obtain the Client ID and Client Secret. You do not need to create an App.
 :::
 
-This page introduces two ways to provision devices through the Tuya OpenAPI. **You do not need to create an App or link an App to the cloud project.**
+This page introduces two ways to provision devices through the Tuya OpenAPI, **neither of which depends on the Tuya App**.
 The first two provisioning methods both require users to install and use the Tuya App to complete QR-code provisioning. However, in some scenarios,
 device manufacturers may:
 
@@ -19,29 +19,29 @@ device manufacturers may:
 
 In these cases, you can provision devices through the Tuya OpenAPI:
 
-- **Method 1: Get a Provisioning Token** — for developers without a mature IoT platform whose devices are already flashed with a Tuya authorization code. The server calls the OpenAPI to obtain a Provisioning Token and passes it to the device, which calls `iot_client_init_on_boarding_with_token()` to complete Activation.
-- **Method 2: Direct Cloud Activation** — for developers who already have an IoT platform and device connection/authentication system, with authorization codes managed by their own platform and no flashed Tuya authorization code on the device. The server calls the OpenAPI to activate the device directly and delivers the returned `device_id`, `local_key`, `sec_key`, and other credentials to the device, which connects to the Tuya cloud directly.
+- **Method 1: Get a Provisioning Token** — devices are already flashed with an authorization code. The server calls the OpenAPI to obtain a Provisioning Token and passes it to the device, which completes Activation with the Tuya cloud.
+- **Method 2: Direct Cloud Activation** — devices need no flashed authorization code; this suits developers who already have an IoT platform and device connection/authentication system, with authorization codes managed by their own platform. The server calls the OpenAPI to activate the device directly and delivers the returned `device_id`, `local_key`, `sec_key`, and other credentials to the device, which connects to the Tuya cloud directly.
 
 ## Method 1: Get a Provisioning Token {#方式一获取配网token}
 
 ### Suitable scenarios {#方式一适用选型场景}
 
-- The customer has no mature IoT platform or user system and does not want to create and manage users in the Tuya cloud;
-- Devices are already flashed with a Tuya authorization code at the factory, and the device firmware already integrates this SDK;
-- The server only needs one OpenAPI call to obtain a Provisioning Token, then passes the Token to the device by any means (serial port, Bluetooth, HTTP, etc.); the device calls `iot_client_init_on_boarding_with_token()` to complete Activation.
+- Devices are already flashed with an authorization code at the factory;
+- No need to create and manage users in the Tuya cloud;
+- The developer's server only needs one OpenAPI call to obtain a Provisioning Token, then passes the Token to the device by any means (serial port, Bluetooth, HTTP, etc.); the device calls `iot_client_init_on_boarding_with_token()` to complete Activation.
 
 ### Flow {#方式一流程}
 
 ```
-[Server / script]                               [Device]
-    |  1. POST /v2.0/cloud/thing/device/open-sdk/token
-    |     (obtain token, secret, region, expire_time)
-    |                                               |
-    |  2. Concatenate {region}{token}{secret}       |
-    |     Pass to device via serial/BLE/HTTP ------>|
-    |                                               |
-    |                          3. iot_client_init_on_boarding_with_token()
-    |                             (activate the device with the token)
+[Server / script]                                     [Device]
+    |  1. POST /v2.0/cloud/thing/device/open-sdk/token   |
+    |     (obtain token, secret, region, expire_time)    |
+    |                                                    |
+    |  2. Concatenate {region}{token}{secret}            |
+    |     Pass to device ------------------------------->|
+    |                                                    |
+    |                              3. iot_client_init_on_boarding_with_token()
+    |                                 (activate the device with the token)
 ```
 
 ### API parameters and response {#方式一api参数与返回}
@@ -95,21 +95,22 @@ The device-side `iot_client_init_on_boarding_with_token()` automatically parses 
 
 ### Suitable scenarios {#方式二适用选型场景}
 
-- The customer already has a mature IoT platform and device connection/authentication system; device identity and authorization codes are managed by its own platform, so devices do not need a flashed Tuya authorization code;
-- Activation timing, retries, reactivation, and business logic should be fully controlled by the customer;
-- Devices only need to receive `device_id`, `local_key`, `sec_key`, and other credentials from the customer's own platform and connect directly to the Tuya cloud; no extra activation request is made from the device.
+- Devices need no flashed authorization code; the developer already has a mature IoT platform and device connection/authentication system, with device identity and authorization codes managed by the developer's own platform.
+- Activation timing, retries, reactivation, and business logic should be fully controlled and managed by the developer's own platform.
+- Devices only need to receive `device_id`, `local_key`, `sec_key`, and other credentials from their own platform and connect directly to the Tuya cloud; no extra activation request is made from the device.
+- No need to create and manage users in the Tuya cloud.
 
 ### Flow {#方式二流程}
 
 ```
-[Server / script]                               [Device]
+[Server / script]                                     [Device]
     |  1. Compute sign with uuid / authKey stored on the platform
-    |                                               |
-    |  2. POST /v2.0/cloud/thing/device/open-sdk/active
+    |                                                    |
+    |  2. POST /v2.0/cloud/thing/device/open-sdk/active  |
     |     (obtain device_id, local_key, sec_key, schema, region)
-    |                                               |
-    |     3. Deliver credentials via own channel -->|
-    |                                               |
+    |                                                    |
+    |     3. Deliver credentials via own channel ------->|
+    |                                                    |
     |                          4. iot_client_init() connects to the Tuya cloud directly (TODO: this script will be added later)
 ```
 
@@ -124,7 +125,7 @@ Request parameters (body):
 | `uuid` | string | Yes | Device UUID |
 | `product_key` | string | Yes | Product ID (PID) |
 | `sdk_full_ver` | string | Yes | Device SDK version, e.g. `agentic-kit_0.5.0` |
-| `sign` | string | Yes | Signature: `HMAC_SHA256(uuid + "|" + time, authKey).toUpperCase()`, result in uppercase |
+| `sign` | string | Yes | Signature: `HMAC_SHA256(uuid\|time, authKey).toUpperCase()`, result in uppercase; see the [signature algorithm examples](../guides/sign-algorithm-demo.md) |
 | `time` | long | Yes | 13-digit millisecond timestamp; the `time` used in the `sign` signature |
 | `device_id` | string | No | ⚠️ Note: required when the device UUID has already been activated and no device reset has been performed; reactivation must pass it, otherwise the API returns an "already activated" error (error code: 2605) |
 | `soft_ver` | string | No | Firmware version; defaults to `1.0.0` |
@@ -178,11 +179,11 @@ Response example:
 
 ### Sign calculation example {#方式二sign计算示例}
 
-The string to sign is `<uuid> + "|" + <time>`, keyed by the device's `authKey`, using HMAC-SHA256 and output as uppercase; `time` is a 13-digit millisecond timestamp. `tuya_openapi.py open-sdk-active` already computes this signature internally; see [Running the examples](#方式二运行示例) for usage. In a real product, compute the signature on the customer cloud and never deliver `authKey` to devices.
+The signature parameter format is `uuid|time`, keyed by the device's `authKey`, using HMAC-SHA256 and output as uppercase; `time` is a 13-digit millisecond timestamp. See the [signature algorithm examples](../guides/sign-algorithm-demo.md) for runnable samples in Python, Java, Go, and Node.js. `tuya_openapi.py open-sdk-active` already computes this signature internally; see [Running the examples](#方式二运行示例) for usage. In a real product, compute the signature on the developer's own cloud and never deliver `authKey` to devices.
 
 ### Reactivation {#重新激活}
 
-- **Reactivation**: if the device UUID was previously activated and has not been reset, calling the activation API again must pass the previous `device_id`, otherwise the API returns an "already activated" error. After a device reset, activating again counts as first activation and `device_id` is not required.
+- **Reactivation**: if the device UUID was previously activated and has not been reset, calling the activation API again must pass the previous `device_id`, otherwise the API returns an "already activated" error (error code: 2605). After a device reset, activating again counts as first activation and `device_id` is not required.
 
 ## Device Reset (Restore Factory Defaults) {#设备重置恢复出厂设置}
 
@@ -272,7 +273,7 @@ export TUYA_BASE_URL="https://openapi.tuyacn.com"
 #    TODO: this script will be added later ./build/activate-cloud-active-demo.sh
 
 # Or run step by step
-# 1. Customer cloud calls the cloud activation API; the script computes
+# 1. The developer's cloud calls the cloud activation API; the script computes
 #    sign = HMAC_SHA256(uuid|time, authKey) internally
 python3 ./build/tuya_openapi.py open-sdk-active \
     --uuid <uuid> --authkey <authkey> \
@@ -286,7 +287,7 @@ python3 ./build/tuya_openapi.py open-sdk-active \
 ```
 
 ## Notes {#注意事项}
-- OpenAPI provisioning requires the developer to first subscribe to the **Cloud-based Device Activation Service** and select **Support cloud activation** in the cloud project.
+- OpenAPI provisioning requires the developer to first subscribe to the **Cloud-based Device Activation Service** and set the project's Device enrollment method to **Support cloud activation**.
 - The Provisioning Token has a validity period; complete device Activation before it expires. You can poll for the result with `tuya_openapi.py pairing-result --poll` (`--timeout` defaults to 100 seconds).
 - `tuya_openapi.py` is implemented with the Python standard library and requires no extra dependencies.
 - In a real product, OpenAPI calls should be made in the manufacturer's own backend service; **do not expose the Access Secret on the client or the device**.
