@@ -1,41 +1,40 @@
 # Tuya Agentic-kit
 
-[English](README_en.md)
+English | [中文](README_zh.md)
 
-智能硬件接入 Tuya AI 平台的多模态端侧 SDK，支持语音对话、图片理解/生成、设备侧 MCP。
+Multimodal device-side SDK for connecting smart hardware to the Tuya AI platform. Supports voice chat, image understanding/generation, and device-side MCP.
 
-## 特性
+## Features
 
-- 语音/文本对话，低延迟
-- 图片理解与生成
-- 设备侧 MCP（Model Context Protocol）支持
-- 设备数据点（DP）管理：schema 校验、本地缓存、批量上报、下行回调、状态持久化
-- OTA 固件升级：云端协议（版本上报 / 升级检查 / 状态回报），下载与烧录由应用负责
-- 芯片和操作系统无关：macOS、Linux、FreeRTOS (ESP32)、MIPS、ARM
-- 全球化部署，支持多数据中心区域
+- Voice/text conversation with low latency
+- Image understanding and generation
+- Device-side MCP (Model Context Protocol) support
+- Device data point (DP) management: schema validation, local cache, batch reporting, downlink callbacks, state persistence
+- OTA firmware upgrade: cloud protocol (version report / upgrade check / status report); download and flash owned by the application
+- Platform and chip agnostic: macOS, Linux, FreeRTOS (ESP32), MIPS, ARM
+- Global deployment with multiple data center regions
 
-## SDK 模块
+## SDK Modules
 
-| 模块 | 头文件 | 说明 |
-|------|--------|------|
-| RTC TCP Client | `tuya_ai.h` | tRTC(tuya自研RTC协议) TCP 实现，开源实现，PAL 可移植 |
-| RTC Client | `stm_open.h` | tRTC(tuya自研RTC协议) UDP 实现，预编译静态库形式 |
-| IoT Client | `iot_client.h`、`iot_dp.h`、`iot_ota.h` | 设备激活、MQTT 连接、会话令牌获取；数据点（DP）管理（schema 校验 / 缓存 / 上下行 / 持久化）；OTA 固件升级（云端协议） |
-| Business Client | `tuya_biz_client.h`、`tuya_ai_role.h` | 设备侧云端业务 API：AI 角色查询、切换、编辑、删除，以及语言和音色查询；复用 IoT ATOP，PAL 可移植 |
-| Tuya BLE | `tuya_ble_prov.h` | BLE 蓝牙配网（ESP-IDF） |
+| Module | Header | Description |
+|--------|--------|-------------|
+| RTC TCP Client | `tuya_ai.h` | tRTC (Tuya RTC protocol), TCP implementation, fully open sourced with PAL portability |
+| RTC Client | `stm_open.h` | tRTC (Tuya RTC protocol), UDP implementation, pre-compiled static library |
+| IoT Client | `iot_client.h`, `iot_dp.h`, `iot_ota.h` | Device activation, MQTT, session token; Data Point (DP) management (schema validation / cache / up- & downlink / persistence); OTA firmware upgrade (cloud protocol) |
+| Tuya BLE | `tuya_ble_prov.h` | BLE provisioning (ESP-IDF) |
+| Business Client | `tuya_biz_client.h`, `tuya_ai_role.h` | Typed cloud business APIs: AI role queries, selection, editing and deletion, plus language/timbre queries; uses public IoT ATOP and PAL |
 
-## 环境要求
+## Prerequisites
 
-| 工具 | 版本 | macOS | Linux (Debian/Ubuntu) |
-|------|------|-------|----------------------|
+| Tool | Version | macOS | Linux (Debian/Ubuntu) |
+|------|---------|-------|----------------------|
 | CMake | >= 3.20 | `brew install cmake` | `apt install cmake` |
 
-Bundled 依赖（mbedTLS、cJSON、coreHTTP、coreMQTT）会自动编译，无需单独安装。
+Bundled dependencies (mbedTLS, cJSON, coreHTTP, coreMQTT) are built automatically.
 
-## 编译
+## Build
 
 ```sh
-
 git clone https://github.com/tuya/agentic-kit.git
 cd agentic-kit
 
@@ -44,85 +43,61 @@ git submodule update --init --recursive
 mkdir -p build && cd build
 cmake .. && make
 ```
+## Run Examples
 
-## 运行示例
-
-编译 POSIX 平台示例（示例是独立工程，请使用单独的构建目录，避免与上面 SDK 构建的 `build/` 缓存冲突）：
+Build the posix examples (a standalone project — use a separate build directory so it does not clash with the SDK's `build/` cache above):
 
 ```sh
 cmake -S examples/posix -B build-examples
 cmake --build build-examples
 ```
 
-运行：
+Then run:
 
 ```sh
-# 语音/文本聊天（RTC TCP Client）
+# Voice/text chat (RTC TCP Client)
 ./build-examples/text_chat_demo
 
-# 设备扫码配网
+# Device scan QR pairing
 ./build-examples/scan_by_device_pair_demo
 
-# App 扫码配网
+# App scan QR pairing
 ./build-examples/scan_by_app_pair_demo
 
-# 设备数据点（DP）管理
+# Device data point (DP) management
 ./build-examples/dp_management_demo
 
-# OTA 固件升级（云端协议）
+# OTA firmware upgrade (cloud protocol)
 ./build-examples/ota_demo
 ```
 
-## 版本与发布
+## Contributing
 
-SDK 版本定义在 `modules/iot-client/src/iot_internal.h` 的 `SDK_VERSION` 宏中，有两种状态（类似 maven 的 release / `-SNAPSHOT`）：
+This repository accepts both GitHub PRs and GitLab MRs. Final review and merging happen in GitLab;
+maintainers manually sync merged branches and release tags to GitHub. See the
+[development guidelines](CONTRIBUTING.md) and
+[manual sync runbook](docs/development/manual-contribution-sync.md).
+Code and build constraints are documented in [AGENTS.md](AGENTS.md).
 
-- `agentic-kit_X.Y.Z` — 已发布状态（该值对应 `vX.Y.Z` 标签）
-- `agentic-kit_X.Y.Z-dev` — 开发周期状态
-
-使用 `tools/bump_version` 在两种状态间切换：
-
-```sh
-tools/bump_version show                              # 查看当前版本与状态
-tools/bump_version next [--major|--minor|--patch]    # 开始下一开发周期（默认 --patch）
-tools/bump_version release                           # 发布：去掉 -dev 后缀
-```
-
-发布流程（脚本只改版本号，其余步骤手动完成）：
-
-1. 运行 `tools/bump_version release`（发布前版本应为 `X.Y.Z-dev`）
-2. 通过 GitLab MR 评审合并头文件和 `CHANGELOG.md` 改动
-3. 从已验证的发布提交创建 `git tag -a vX.Y.Z`，并推送标签到 `origin`
-4. 在 GitLab 上创建 Release，并手工同步指定发布标签到 GitHub
-5. 通过新 MR 运行 `tools/bump_version next` 开始下一开发周期
-
-完整流程见[开发规范（英文）](CONTRIBUTING.md#changelog-and-releases)。
-
-## 参与开发
-
-采用模式 A：GitHub PR 与 GitLab MR 均可贡献，统一在 GitLab 评审合并，再手工同步到 GitHub。
-详见[开发规范（英文）](CONTRIBUTING.md)与[同步操作手册（英文）](docs/development/manual-contribution-sync.md)。
-代码与构建约束见 [AGENTS.md](AGENTS.md)。
-
-## 项目结构
+## Project Structure
 
 ```
 modules/
-  rtc-tcp-client/     # tRTC(tuya自研RTC协议) TCP 实现（开源）
-  rtc-client/         # tRTC(tuya自研RTC协议) UDP 实现（预编译库）
-  iot-client/         # 设备激活、MQTT、token、数据点（DP）管理
-  tuya-ble/           # BLE 配网模块
+  rtc-tcp-client/     # tRTC TCP implementation (open source)
+  rtc-client/         # tRTC UDP implementation (pre-compiled libs)
+  iot-client/         # Device activation, MQTT, token, Data Point (DP) management
+  tuya-ble/           # BLE provisioning
 examples/
-  posix/              # macOS/Linux 示例
-  esp-idf/            # ESP32 示例
-pal/                  # 平台抽象层
-common/               # 公共工具代码
-third_party/          # 第三方库
-docs-site/            # 文档站点
+  posix/              # macOS/Linux examples
+  esp-idf/            # ESP32 examples
+pal/                  # Platform Abstraction Layer
+common/               # Shared utilities and logging
+third_party/          # Bundled third-party libraries
+docs-site/            # Documentation website
 ```
 
-## 许可证
+## License
 
-本项目整体基于 [Apache License 2.0](LICENSE) 开源。
+This project is licensed under the [Apache License 2.0](LICENSE).
 
-**例外**：`modules/rtc-client/` 模块**不开源**，其中的预编译静态库（`libstm.a`）及配套头文件为 Tuya Inc. 专有资产。客户可自由使用、复制、修改、合并、发布、分发该模块，包括嵌入到硬件产品中（无论是否结合 agentic-kit 使用），唯一限制是**不得对预编译库进行逆向工程、反编译或反汇编**。详见 [modules/rtc-client/LICENSE](modules/rtc-client/LICENSE)。
+**Exception**: The `modules/rtc-client/` module is **not open source**. The pre-compiled static libraries (`libstm.a`) and accompanying header files are proprietary assets of Tuya Inc. Clients are free to use, copy, modify, merge, publish, and distribute this module, including embedding it in hardware products (whether or not combined with agentic-kit). The **sole restriction** is that clients may **not** reverse engineer, decompile, or disassemble the pre-compiled libraries. See [modules/rtc-client/LICENSE](modules/rtc-client/LICENSE) for details.

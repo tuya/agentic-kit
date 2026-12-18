@@ -81,8 +81,8 @@ This policy does not imply repository settings, CI isolation or metadata migrati
 **Language:** Author all repository content in English, including identifiers, code comments
 (inline, block, Doxygen/API, TODO/FIXME), docstrings, documentation, examples, scripts,
 build/CI instructions, diagnostics, tests, commit messages and PR/MR review text.
-`docs-site/` supports multilingual content. Root `README.md` uses Chinese prose, while
-`README_en.md` uses English; module/example documentation remains English. The Chinese root
+`docs-site/` supports multilingual content. Root `README.md` uses English prose, while
+`README_zh.md` uses Chinese; module/example documentation remains English. The Chinese root
 README may use Chinese explanatory comments in documentation examples and directory listings.
 Comments in actual source, test, build and script files outside `docs-site/` remain English.
 This is not an ASCII-only rule and must not alter Unicode/protocol data semantics.

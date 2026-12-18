@@ -39,7 +39,7 @@
 
 - [ ] This MR's title and every commit subject and body, including the merge commit message, are in English, including for docs-site/ and README.md changes.
 - [ ] The change follows AGENTS.md and the relevant module's CONTEXT.md.
-- [ ] Authored text follows the language policy, including Chinese explanations in root README.md examples and directory listings; comments in actual source, test, build and script files outside docs-site/ remain English.
+- [ ] Authored text follows the language policy, including Chinese explanations in `README_zh.md` examples and directory listings; comments in actual source, test, build and script files outside docs-site/ remain English.
 - [ ] Validation appropriate to the impact is complete, and required CI jobs match the latest commit SHA.
 - [ ] H matches the current source head, and the current target B is an ancestor of H.
 - [ ] External code was validated in isolation; the MR recognizes a valid GitLab pipeline for H, without using privileged parent-project runners.
