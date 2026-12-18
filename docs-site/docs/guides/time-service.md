@@ -173,7 +173,7 @@ void sync_time(iot_client_t *iot)
 
     int rc = tuya_dynamic_config_time_get(iot, &ref, &rej);
     if (rc != OPRT_OK) {
-        log_warn("time sync failed: %d %s", rej.code, rej.msg ? rej.msg : "");
+        log_warn("time sync failed: rc=%d code=%s msg=%s", rc, rej.code, rej.msg);
         return;
     }
 

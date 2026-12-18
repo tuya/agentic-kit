@@ -138,7 +138,9 @@ void refresh_weather(iot_client_t *iot)
     if (tuya_weather_get_forecast(iot, 1, TUYA_WEATHER_TIME_LOCAL,
                                   false, &s_forecast) == OPRT_OK &&
         s_forecast.forecast.day_count > 0 &&
-        (s_forecast.forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
+        (s_forecast.forecast.days[0].present &
+         (TUYA_WEATHER_DAY_HIGH | TUYA_WEATHER_DAY_LOW)) ==
+            (TUYA_WEATHER_DAY_HIGH | TUYA_WEATHER_DAY_LOW)) {
         ui_set_high_low(s_forecast.forecast.days[0].high,
                         s_forecast.forecast.days[0].low);
     }
@@ -157,7 +159,7 @@ target_compile_definitions(your_app PRIVATE TUYA_WEATHER_MAX_FORECAST_DAYS=3)
 
 取值 1～7，越界会直接编译失败。注意这个宏要作用在**编译 `biz-client` 的目标**上，只写在应用源文件里不起作用。
 
-字符串字段容量同样可调（`TUYA_WEATHER_CITY_LEN`、`TUYA_WEATHER_SUN_LEN` 等），默认值已经覆盖常见场景。
+字符串字段容量（`TUYA_WEATHER_CITY_LEN`、`TUYA_WEATHER_SUN_LEN` 等）是在 `tuya_weather.h` 中定义的固定上限，默认值已经覆盖常见场景；超长值会按缺失处理而不会截断。
 
 ## 刷新策略 {#refresh}
 

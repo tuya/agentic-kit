@@ -252,10 +252,12 @@ int tuya_dynamic_config_time_get(iot_client_t *client,
                         &out->server_utc)) {
             rc = OPRT_INVALID_RESULT;
         } else {
-            take_ack_id(entry, out->ack_id, sizeof(out->ack_id));
             const cJSON *config = cJSON_GetObjectItemCaseSensitive(entry, "config");
             if (cJSON_IsObject(config)) {
                 out->timezone_present = parse_timezone(config, &out->timezone);
+            }
+            if (out->timezone_present) {
+                take_ack_id(entry, out->ack_id, sizeof(out->ack_id));
             }
         }
     }

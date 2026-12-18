@@ -211,7 +211,7 @@ static int malformed_timezone_leaves_rule_absent(void)
     CHECK(tuya_dynamic_config_time_get(&iot, &s, NULL) == OPRT_OK);
     CHECK(s.server_utc == 1795156835);
     CHECK(!s.timezone_present);
-    CHECK(strcmp(s.ack_id, "0-0") == 0);   /* reported; the app just stores nothing */
+    CHECK(s.ack_id[0] == '\0');            /* dropped with the unparsed rule */
 
     /* stdTimeZone out of the real offset range is rejected too. */
     response(ENTRY("{\"config\":{\"stdTimeZone\":\"+15:00\"},\"time\":1795156835}"));

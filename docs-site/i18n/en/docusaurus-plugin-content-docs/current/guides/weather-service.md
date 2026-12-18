@@ -138,7 +138,9 @@ void refresh_weather(iot_client_t *iot)
     if (tuya_weather_get_forecast(iot, 1, TUYA_WEATHER_TIME_LOCAL,
                                   false, &s_forecast) == OPRT_OK &&
         s_forecast.forecast.day_count > 0 &&
-        (s_forecast.forecast.days[0].present & TUYA_WEATHER_DAY_HIGH)) {
+        (s_forecast.forecast.days[0].present &
+         (TUYA_WEATHER_DAY_HIGH | TUYA_WEATHER_DAY_LOW)) ==
+            (TUYA_WEATHER_DAY_HIGH | TUYA_WEATHER_DAY_LOW)) {
         ui_set_high_low(s_forecast.forecast.days[0].high,
                         s_forecast.forecast.days[0].low);
     }
@@ -157,7 +159,7 @@ target_compile_definitions(your_app PRIVATE TUYA_WEATHER_MAX_FORECAST_DAYS=3)
 
 The range is 1 to 7; an out-of-range value fails the build. The definition must apply to the target that **compiles `biz-client`**; putting it only in an application source file has no effect.
 
-String capacities (`TUYA_WEATHER_CITY_LEN`, `TUYA_WEATHER_SUN_LEN` and others) are adjustable the same way, and the defaults cover common cases.
+String capacities (`TUYA_WEATHER_CITY_LEN`, `TUYA_WEATHER_SUN_LEN`, and others) are fixed compile-time constants in `tuya_weather.h` sized for common cases; values that exceed them are treated as absent rather than truncated.
 
 ## Refresh policy {#refresh}
 

@@ -182,7 +182,10 @@ static int current_sparse_and_malformed(void)
      * the snapshot still parses, and an absent code logs nothing. */
     response("{\"data\":{\"w.temp\":\"nope\",\"w.humidity\":9.5,"
              "\"w.pressure\":1013,\"w.windDir\":\"NNWXNNWX\","
-             "\"w.sunrise\":\"\",\"w.uvi\":\"3\"},\"expiration\":4}");
+             "\"w.sunrise\":\"\",\"w.uvi\":\"3\","
+             "\"w.aqi\":\"99999999999999999999\","
+             "\"w.co\":\"-99999999999999999999\","
+             "\"w.pm25\":\"2147483648\"},\"expiration\":4}");
     tuya_weather_current_response_t response = {0};
     CHECK(tuya_weather_get_current(&iot, TUYA_WEATHER_TIME_LOCAL, false, &response) == OPRT_OK);
     const tuya_weather_current_t *c = &response.current;
@@ -190,6 +193,9 @@ static int current_sparse_and_malformed(void)
     CHECK(!(c->present & TUYA_WEATHER_CURRENT_HUMIDITY));
     CHECK(!(c->present & TUYA_WEATHER_CURRENT_WIND_DIR));
     CHECK(!(c->present & TUYA_WEATHER_CURRENT_SUNRISE));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_AQI));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_CO));
+    CHECK(!(c->present & TUYA_WEATHER_CURRENT_PM25));
     CHECK(c->present & TUYA_WEATHER_CURRENT_PRESSURE);
     CHECK(c->pressure == 1013);
     CHECK(c->present & TUYA_WEATHER_CURRENT_UVI);   /* numeric string accepted */

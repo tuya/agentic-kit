@@ -125,7 +125,7 @@ static void acknowledge(const iot_client_t *client,
                         const tuya_dynamic_config_time_t *ref)
 {
     printf("\n-- acknowledging --\n");
-    if (ref->ack_id[0] == '\0') {
+    if (!ref->timezone_present || ref->ack_id[0] == '\0') {
         printf("  ack                   nothing new to acknowledge\n");
         return;
     }

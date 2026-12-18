@@ -19,6 +19,7 @@
 #include "iot_atop.h"
 #include "log.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -147,8 +148,10 @@ static bool take_int(const cJSON *data, const char *key, int32_t *out)
     /* w.conditionNum arrives as a string ("121"); accept it anywhere. */
     if (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) {
         char *end = NULL;
+        errno = 0;
         long parsed = strtol(v->valuestring, &end, 10);
-        if (end && *end == '\0' && parsed >= INT32_MIN && parsed <= INT32_MAX) {
+        if (errno == 0 && end != v->valuestring && *end == '\0' &&
+            parsed >= INT32_MIN && parsed <= INT32_MAX) {
             *out = (int32_t)parsed;
             return true;
         }

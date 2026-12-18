@@ -131,8 +131,8 @@ void demo_print_rejection(int rc, const iot_atop_rejection_t *rejection)
         printf("  rejected by the cloud: %s (%s)\n", rejection->code,
                rejection->msg[0] ? rejection->msg : "no message");
     } else if (rc == OPRT_UNINITIALIZED) {
-        printf("  OPRT_UNINITIALIZED (%d): no credentials, or the PAL UTC clock "
-               "is before 2023-11-14 | see the README's clock note.\n", rc);
+        printf("  OPRT_UNINITIALIZED (%d): client has no device credentials "
+               "(devid / secret_key).\n", rc);
     } else {
         printf("  failed: OPRT %d\n", rc);
     }
