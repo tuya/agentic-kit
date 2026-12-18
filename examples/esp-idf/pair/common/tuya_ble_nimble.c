@@ -23,6 +23,7 @@
 
 static const char *TAG = "tuya_ble";
 
+#define TUYA_BLE_HAL_LOGD(fmt, ...) ESP_LOGD(TAG, fmt, ##__VA_ARGS__)
 #define TUYA_BLE_HAL_LOGI(fmt, ...) ESP_LOGI(TAG, fmt, ##__VA_ARGS__)
 #define TUYA_BLE_HAL_LOGW(fmt, ...) ESP_LOGW(TAG, fmt, ##__VA_ARGS__)
 #define TUYA_BLE_HAL_LOGE(fmt, ...) ESP_LOGE(TAG, fmt, ##__VA_ARGS__)

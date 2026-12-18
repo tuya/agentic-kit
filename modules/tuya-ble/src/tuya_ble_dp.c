@@ -261,7 +261,7 @@ static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
                                             payload, (uint16_t)(prefix + len));
     if (!rc) {
         state->dp_report_sn = report_sn;
-        TUYA_BLE_HAL_LOGI("[DP] report sent: cmd=0x%04X sn=%lu tlv=%u bytes%s",
+        TUYA_BLE_HAL_LOGD("[DP] report sent: cmd=0x%04X sn=%lu tlv=%u bytes%s",
                           with_time ? DP_CMD_REPORT_TIME : DP_CMD_REPORT,
                           (unsigned long)report_sn, (unsigned)len,
                           query_response ? " (query response)" : "");
@@ -329,7 +329,7 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
             TUYA_BLE_HAL_LOGW("[DP] write too short: %u bytes", (unsigned)len);
             return -1;
         }
-        TUYA_BLE_HAL_LOGI("[DP] write: pkt_ver=%u sn=%lu, %u-byte TLV",
+        TUYA_BLE_HAL_LOGD("[DP] write: pkt_ver=%u sn=%lu, %u-byte TLV",
                           data[0], (unsigned long)read_unsigned(data + 1, 4),
                           (unsigned)(len - 5));
         TUYA_BLE_HAL_HEXDUMP(data + 5, len - 5 > 32 ? 32 : len - 5);
@@ -349,12 +349,12 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
         } else {
             TUYA_BLE_HAL_LOGW("[DP] write rejected: dp_write callback declined");
         }
-        TUYA_BLE_HAL_LOGI("[DP] write ACK: ret=%u (0 = accepted)", response[5]);
+        TUYA_BLE_HAL_LOGD("[DP] write ACK: ret=%u (0 = accepted)", response[5]);
         return tuya_ble_prov_send_frame(state, cmd, response, sizeof(response),
                                          TUYA_BLE_ENCRYPTION_MODE_KEY_15);
     }
     if (cmd == DP_CMD_QUERY) {
-        TUYA_BLE_HAL_LOGI("[DP] query: %u id(s) (0 bytes = all)", (unsigned)len);
+        TUYA_BLE_HAL_LOGD("[DP] query: %u id(s) (0 bytes = all)", (unsigned)len);
         if (len) TUYA_BLE_HAL_HEXDUMP(data, len > 32 ? 32 : len);
         uint8_t response = 1;
         if (query_ids_valid(data, len)) {
@@ -364,7 +364,7 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
         } else if (state->cfg.dp_query(data, len, state->cfg.dp_ctx) == 0) {
             response = 0;
         }
-        TUYA_BLE_HAL_LOGI("[DP] query ACK: ret=%u (0 = accepted)", response);
+        TUYA_BLE_HAL_LOGD("[DP] query ACK: ret=%u (0 = accepted)", response);
         return tuya_ble_prov_send_frame(state, cmd, &response, 1,
                                          TUYA_BLE_ENCRYPTION_MODE_KEY_15);
     }

@@ -127,7 +127,7 @@ target_compile_definitions(my_sdk_target PRIVATE
 
 需要按模块区分级别时（比如 iot-client 只要 info、rtc-tcp-client 要 debug），用**每模块上限**：`AGENTIC_KIT_IOT_LOG_LEVEL`、`AGENTIC_KIT_TAI_LOG_LEVEL`、`AGENTIC_KIT_TUYA_BLE_LOG_LEVEL`，默认都等于全局上限，且**只能把单个模块再压低**——有效上限 = 两者取小，设得比全局高没有效果（超出部分会在模块的 config 文件里被钳回全局值，块级门控看到的就是有效上限）。它们门控在各自模块词汇表的定义处（`IOT_LOG*` / `TAI_LOG*` / `TUYA_BLE_HAL_LOG*`，外加 rtc-tcp-client 的包日志格式化器），与全局上限走同一条覆盖捡起通道。
 
-上面那个"iot 只要 info、rtc 要 debug"就是：全局保持默认 4，再加一行 `-DAGENTIC_KIT_IOT_LOG_LEVEL=3`。注意上限按**行实际输出的级别**判断：tuya-ble 的 `TUYA_BLE_HAL_LOGI` 派发在 debug，想保留它得给 4 而不是 3。
+上面那个"iot 只要 info、rtc 要 debug"就是：全局保持默认 4，再加一行 `-DAGENTIC_KIT_IOT_LOG_LEVEL=3`。
 
 因此日志量是构建决策：量产固件用 `-DAGENTIC_KIT_LOG_LEVEL=2` 编译，error + warn 之外的一切（代码与字符串）都不进镜像；开发构建保持默认 4 拿到全部日志。运行时层已整体移除（`log_set_level()`/`log_get_level()`/`tai_set_log_level()` 均已删除），级别不再有第二个开关。
 
@@ -190,7 +190,7 @@ void my_sink(log_level_t level, const char *fmt, ...)
 |------|------|---------|
 | `AGENTIC_KIT_IOT_LOG_LEVEL` | = `AGENTIC_KIT_LOG_LEVEL` | 只压低 iot-client 一个模块（只降不升，见上文"日志"节） |
 | `AGENTIC_KIT_TAI_LOG_LEVEL` | = `AGENTIC_KIT_LOG_LEVEL` | 只压低 rtc-tcp-client；低于 3 时连包日志格式化器一起去掉 |
-| `AGENTIC_KIT_TUYA_BLE_LOG_LEVEL` | = `AGENTIC_KIT_LOG_LEVEL` | 只压低 tuya-ble；`TUYA_BLE_HAL_LOGI` 派发在 debug，保留它需 4 |
+| `AGENTIC_KIT_TUYA_BLE_LOG_LEVEL` | = `AGENTIC_KIT_LOG_LEVEL` | 只压低 tuya-ble 一个模块（3 保留 info，4 含 debug / hexdump） |
 
 ### iot-client：MQTT {#iot-client-mqtt}
 
@@ -263,7 +263,7 @@ void my_sink(log_level_t level, const char *fmt, ...)
 
 ## 这些名字故意不在 config 文件里 {#这些名字故意不在-config-文件里}
 
-- **`TUYA_BLE_HAL_LOGI/LOGW/LOGE/HEXDUMP`** —— 定义在 `modules/tuya-ble/include/tuya_ble_prov.h`，是该公开头文件的端口绑定契约，由端口在包含前覆盖。
+- **`TUYA_BLE_HAL_LOGD/LOGI/LOGW/LOGE/HEXDUMP`** —— 定义在 `modules/tuya-ble/include/tuya_ble_prov.h`，是该公开头文件的端口绑定契约，由端口在包含前覆盖。
 - **`TUYA_BLE_RX_BUF_SIZE` / `TUYA_BLE_TX_BUF_SIZE` / `TUYA_BLE_TX_QUEUE_DEPTH`** —— 同样在 `tuya_ble_prov.h`，但原因不同：它们决定公共结构体 `tuya_ble_prov_state_t` 的布局，端口按它们设定自己的缓冲尺寸，属于端口 API 的一部分；改它们改的是端口要跟着重编、重定尺寸的结构体布局（该头文件本身声明布局不保证 ABI 稳定），不是构建配置项。tuya-ble 的编译期配置项因此只有一个——模块日志上限 `AGENTIC_KIT_TUYA_BLE_LOG_LEVEL`，按上述命名约定落在 `modules/tuya-ble/include/tuya_ble_config_defaults.h`（几何/布局常量的完整说明见 `tuya_ble_prov.h` 的头注释）。
 - **`IOT_SDK_SW_VER` / `PV` / `BV` 与区域 ATOP 域名** —— `modules/iot-client/src/iot_internal.h`，发版管理的值，不是构建配置项（内部头，与配置项分家，不走覆盖机制）。
 - **coreMQTT / coreHTTP 日志路由** —— `common/core_mqtt_config.h`、`common/core_http_config.h`；路由后的日志行同样过 `AGENTIC_KIT_LOG_LEVEL` 闸门，无需单独调整。

@@ -313,7 +313,7 @@ static int send_frame_with_ack(tuya_ble_prov_state_t *state, uint16_t cmd,
     frame[BLE_FRAME_HEADER_LEN + data_len] = (crc >> 8) & 0xFF;
     frame[BLE_FRAME_HEADER_LEN + data_len + 1] = crc & 0xFF;
 
-    TUYA_BLE_HAL_LOGI("[TX] sn=%lu ack_sn=%lu cmd=0x%04X, data_len=%d, encrypt=0x%02X",
+    TUYA_BLE_HAL_LOGD("[TX] sn=%lu ack_sn=%lu cmd=0x%04X, data_len=%d, encrypt=0x%02X",
                       (unsigned long)send_sn, (unsigned long)ack_sn,
                       cmd, data_len, encrypt_mode);
 
@@ -440,7 +440,7 @@ int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
     payload[5] = (uint8_t)(len >> 8);
     payload[6] = (uint8_t)len;
     memcpy(payload + 7, audio, len);
-    TUYA_BLE_HAL_LOGI("[PROTO] Voice frame: sn=%u format=%u %u bytes%s",
+    TUYA_BLE_HAL_LOGD("[PROTO] Voice frame: sn=%u format=%u %u bytes%s",
                       sn, format, len, need_response ? " (response wanted)" : "");
     return send_frame_with_ack(state, FRM_VOICE_DATA, payload, (uint16_t)(len + 7),
                                 ENCRYPTION_MODE_KEY_15, 0);
@@ -452,7 +452,7 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
      * the module ceiling compiles it out. */
     (void)data;
     (void)data_len;
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_QRY_DEV_INFO_REQ, data_len=%d (pkt_len=%u)",
+    TUYA_BLE_HAL_LOGD("[PROTO] FRM_QRY_DEV_INFO_REQ, data_len=%d (pkt_len=%u)",
                       data_len, state->peer_pkt_len);
     TUYA_BLE_HAL_HEXDUMP(data, data_len > 32 ? 32 : data_len);
 
@@ -485,7 +485,7 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
     int reg_key_ret = generate_register_key((const uint8_t *)state->cfg.auth_key,
                                             state->server_rand, &resp[14]);
     if (reg_key_ret != 0) return;
-    TUYA_BLE_HAL_LOGI("[PROTO] register_key ret=%d", reg_key_ret);
+    TUYA_BLE_HAL_LOGD("[PROTO] register_key ret=%d", reg_key_ret);
 
     resp[52] = (state->cfg.comm_ability >> 8) & 0xFF;
     resp[53] = state->cfg.comm_ability & 0xFF;
@@ -512,7 +512,7 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
     resp[payload_len++] = 0x08;
     payload_len = payload_len + 0x08;
     uint16_t pkt_len = state->peer_pkt_len;
-    TUYA_BLE_HAL_LOGI("[PROTO] pkt_len=%d", pkt_len);
+    TUYA_BLE_HAL_LOGD("[PROTO] pkt_len=%d", pkt_len);
 
     if (pkt_len < 256) {
         resp[payload_len++] = 1;
@@ -529,11 +529,11 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, const uint8_t *dat
         resp[payload_len++] = COMBOS_FLAG_WIFI_LIST | COMBOS_FLAG_NCFG_STAT;
     }
 
-    TUYA_BLE_HAL_LOGI("[PROTO] DevInfo response, %d bytes", payload_len);
+    TUYA_BLE_HAL_LOGD("[PROTO] DevInfo response, %d bytes", payload_len);
     state->handshake_ready = tuya_ble_send(state, FRM_QRY_DEV_INFO_REQ, resp,
                                           payload_len, is_bound(state) ? ENCRYPTION_MODE_KEY_14 : ENCRYPTION_MODE_KEY_11) == 0;
     state->handshake_bound = state->handshake_ready && is_bound(state);
-    TUYA_BLE_HAL_LOGI("[PROTO] handshake_ready=%d", state->handshake_ready);
+    TUYA_BLE_HAL_LOGD("[PROTO] handshake_ready=%d", state->handshake_ready);
 }
 
 /* v4.4 single-mode binding: BLE ID[16], legacy login[6], virtual ID[22],
@@ -608,7 +608,7 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
 
     /* Field diagnostics: the virtual ID is public identity (it also rides
      * the persisted JSON); the login/secret credentials stay redacted. */
-    TUYA_BLE_HAL_LOGI("[PROTO] Pair binding fields: vID=%.*s beacon_len=%u "
+    TUYA_BLE_HAL_LOGD("[PROTO] Pair binding fields: vID=%.*s beacon_len=%u "
                       "login[16]+secret[16] present (values redacted)",
                       (int)dev_id_len, (const char *)&data[22], (unsigned)beacon_len);
 
@@ -661,12 +661,12 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
             }
             net_key = &data[off];
         }
-        TUYA_BLE_HAL_LOGI("[PROTO] Pair v4.8 tail: app_flag_len=%u app_flag=0x%04X "
+        TUYA_BLE_HAL_LOGD("[PROTO] Pair v4.8 tail: app_flag_len=%u app_flag=0x%04X "
                           "dp_transport=%u mesh(node_id=%u, net_key=%u bytes)",
                           app_flag_len, app_flag, state->app_dp_transport ? 1u : 0u,
                           (unsigned)node_id_len, (unsigned)net_key_len);
     } else {
-        TUYA_BLE_HAL_LOGI("[PROTO] Pair v4.4 body ends at verify (no v4.8 tail)");
+        TUYA_BLE_HAL_LOGD("[PROTO] Pair v4.4 body ends at verify (no v4.8 tail)");
     }
 
     char dev_id[23] = {0};
@@ -707,7 +707,7 @@ static void handle_pair_req(tuya_ble_prov_state_t *state, const uint8_t *data, u
 {
     /* Pair forms: 16 bytes = BLE ID only; 82/98 = v4.4 credential
      * binding; longer carries the v4.8 AppFlag/mesh tail. */
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_PAIR_REQ, data_len=%d (%s)", data_len,
+    TUYA_BLE_HAL_LOGD("[PROTO] FRM_PAIR_REQ, data_len=%d (%s)", data_len,
                       data_len <= TUYA_BLE_ID_LEN ? "BLE ID pair" :
                       data_len <= 98 ? "v4.4 credential binding" : "extended binding");
 
@@ -852,7 +852,7 @@ static void commit_wifi_credentials(tuya_ble_prov_state_t *state,
  * unanswered stalls App flows that wait on this query. */
 static void handle_bt_dev_info_req(tuya_ble_prov_state_t *state)
 {
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_BT_DEV_INFO_REQ");
+    TUYA_BLE_HAL_LOGD("[PROTO] FRM_BT_DEV_INFO_REQ");
 
     tuya_ble_bt_info_t info = {0};
     uint8_t resp[11 + TUYA_BLE_BT_NAME_MAX_LEN] = {1};
@@ -904,7 +904,7 @@ static void handle_passthrough(tuya_ble_prov_state_t *state,
 static void handle_voice_control(tuya_ble_prov_state_t *state, const uint8_t *data,
                                  uint16_t data_len)
 {
-    TUYA_BLE_HAL_LOGI("[PROTO] FRM_VOICE_ASSISTANT_CTRL (%d bytes)", data_len);
+    TUYA_BLE_HAL_LOGD("[PROTO] FRM_VOICE_ASSISTANT_CTRL (%d bytes)", data_len);
 
     if (!state->cfg.voice_control) {
         TUYA_BLE_HAL_LOGW("[PROTO] Voice control without a callback");
@@ -1009,7 +1009,7 @@ static void handle_direct_wifi_credentials(tuya_ble_prov_state_t *state,
 void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t packet_len)
 {
     if (state->unbind_pending) return;
-    TUYA_BLE_HAL_LOGI("[RX] packet_len=%d", packet_len);
+    TUYA_BLE_HAL_LOGD("[RX] packet_len=%d", packet_len);
 
     if (packet_len < 2) {
         TUYA_BLE_HAL_LOGW("[RX] Packet too short (%u)", packet_len);
@@ -1017,7 +1017,7 @@ void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t
     }
 
     uint8_t encrypt_mode = packet[0];
-    TUYA_BLE_HAL_LOGI("[RX] encrypt_mode=0x%02X", encrypt_mode);
+    TUYA_BLE_HAL_LOGD("[RX] encrypt_mode=0x%02X", encrypt_mode);
     if (encrypt_mode != ENCRYPTION_MODE_NONE) {
         TUYA_BLE_HAL_HEXDUMP(packet, packet_len > 64 ? 64 : packet_len);
     }
@@ -1108,7 +1108,7 @@ void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t
      * length. */
     size_t exact_len = crc_offset + BLE_FRAME_CRC_LEN;
     if (frame_len != exact_len) {
-        TUYA_BLE_HAL_LOGI("[RX] Frame %u bytes, buffer %u (padding ignored)",
+        TUYA_BLE_HAL_LOGD("[RX] Frame %u bytes, buffer %u (padding ignored)",
                           (unsigned)exact_len, (unsigned)frame_len);
     }
     uint16_t recv_crc = (frame[crc_offset] << 8) | frame[crc_offset + 1];
@@ -1123,7 +1123,7 @@ void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t
         TUYA_BLE_HAL_HEXDUMP(frame, exact_len > 64 ? 64 : exact_len);
     }
 
-    TUYA_BLE_HAL_LOGI("[RX] SN=%lu, CMD=0x%04X, LEN=%d, CRC=OK",
+    TUYA_BLE_HAL_LOGD("[RX] SN=%lu, CMD=0x%04X, LEN=%d, CRC=OK",
                       (unsigned long)sn, cmd, data_len);
 
     /* Only validated, authorized Frames may commit counters or key material. */
@@ -1201,7 +1201,7 @@ void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t
          * [Version][Sn:2][Type][Flag][Status]; frames are sent with the
          * response-skipping bit, so log the reply and stay quiet. */
         if (data_len >= 6) {
-            TUYA_BLE_HAL_LOGI("[PROTO] Voice frame reply: sn=%u status=%u",
+            TUYA_BLE_HAL_LOGD("[PROTO] Voice frame reply: sn=%u status=%u",
                               (unsigned)((data[1] << 8) | data[2]), data[5]);
         }
         break;
@@ -1307,7 +1307,7 @@ static int build_adv_data(tuya_ble_prov_state_t *state)
                        &state->rsp_data[state->rsp_len]) != 0) return -1;
     state->rsp_len += TUYA_BLE_ID_LEN;
 
-    TUYA_BLE_HAL_LOGI("UUID raw: %s (len=%d, compressed=%d)", state->cfg.uuid,
+    TUYA_BLE_HAL_LOGD("UUID raw: %s (len=%d, compressed=%d)", state->cfg.uuid,
                       (int)strlen(state->cfg.uuid), state->is_id_comp);
 
 
@@ -1318,7 +1318,7 @@ static int build_adv_data(tuya_ble_prov_state_t *state)
     memcpy(&state->rsp_data[state->rsp_len], state->cfg.device_name, name_len);
     state->rsp_len += name_len;
 
-    TUYA_BLE_HAL_LOGI("adv_data (%d bytes), rsp_data (%d bytes)", state->adv_len, state->rsp_len);
+    TUYA_BLE_HAL_LOGD("adv_data (%d bytes), rsp_data (%d bytes)", state->adv_len, state->rsp_len);
     return 0;
 }
 

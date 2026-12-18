@@ -86,20 +86,24 @@ typedef int (*tuya_ble_wifi_scan_request_fn)(uint16_t cnt, const char *ccode,
 
 void tuya_ble_hal_random(uint8_t *buf, size_t len);
 
+#ifndef TUYA_BLE_HAL_LOGD
+#define TUYA_BLE_HAL_LOGD(fmt, ...) ((void)0)
+#endif
+
 #ifndef TUYA_BLE_HAL_LOGI
-#define TUYA_BLE_HAL_LOGI(fmt, ...)
+#define TUYA_BLE_HAL_LOGI(fmt, ...) ((void)0)
 #endif
 
 #ifndef TUYA_BLE_HAL_LOGW
-#define TUYA_BLE_HAL_LOGW(fmt, ...)
+#define TUYA_BLE_HAL_LOGW(fmt, ...) ((void)0)
 #endif
 
 #ifndef TUYA_BLE_HAL_LOGE
-#define TUYA_BLE_HAL_LOGE(fmt, ...)
+#define TUYA_BLE_HAL_LOGE(fmt, ...) ((void)0)
 #endif
 
 #ifndef TUYA_BLE_HAL_HEXDUMP
-#define TUYA_BLE_HAL_HEXDUMP(buf, len)
+#define TUYA_BLE_HAL_HEXDUMP(buf, len) ((void)0)
 #endif
 
 typedef struct {

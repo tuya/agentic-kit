@@ -68,7 +68,7 @@ int tuya_ble_prov_on_data(tuya_ble_prov_state_t *state, const uint8_t *raw, uint
         state->rx_total_len = total;
         state->rx_next_subpkg = 0;
         state->rx_started_ms = state->now_ms;
-        TUYA_BLE_HAL_LOGI("[TRSMITR] RX start: total=%lu ver=%u seq=%u",
+        TUYA_BLE_HAL_LOGD("[TRSMITR] RX start: total=%lu ver=%u seq=%u",
                           (unsigned long)total, ver_seq >> 4, ver_seq & 0x0F);
     }
     /* Continuations have no version/sequence byte (TuyaOpen Trsmitr). */
@@ -95,14 +95,14 @@ int tuya_ble_prov_on_data(tuya_ble_prov_state_t *state, const uint8_t *raw, uint
     state->rx_len += len - offset;
     state->rx_next_subpkg++;
     if (state->rx_len == state->rx_total_len) {
-        TUYA_BLE_HAL_LOGI("[TRSMITR] RX complete, %u bytes in %lu subpkg(s)",
+        TUYA_BLE_HAL_LOGD("[TRSMITR] RX complete, %u bytes in %lu subpkg(s)",
                           state->rx_len, (unsigned long)state->rx_next_subpkg);
         tuya_ble_recv(state, state->rx_buf, state->rx_len);
         state->rx_len = 0;
         state->rx_total_len = 0;
         state->rx_next_subpkg = 0;
     } else {
-        TUYA_BLE_HAL_LOGI("[TRSMITR] Partial %u/%lu",
+        TUYA_BLE_HAL_LOGD("[TRSMITR] Partial %u/%lu",
                           state->rx_len, (unsigned long)state->rx_total_len);
     }
     return 0;
@@ -140,7 +140,7 @@ int tuya_ble_prov_tx_ready(tuya_ble_prov_state_t *state)
         size_t count = total - state->tx_offset;
         if (count > budget - offset) count = budget - offset;
         memcpy(out + offset, state->tx_queue[state->tx_head] + state->tx_offset, count);
-        TUYA_BLE_HAL_LOGI("[TRSMITR] TX subpkg=%lu, %u+%u bytes (total=%lu)",
+        TUYA_BLE_HAL_LOGD("[TRSMITR] TX subpkg=%lu, %u+%u bytes (total=%lu)",
                           (unsigned long)state->tx_subpkg, (unsigned)offset,
                           (unsigned)count, (unsigned long)total);
         int rc = state->cfg.send_fn(out, offset + count, state->cfg.send_ctx);
@@ -152,7 +152,7 @@ int tuya_ble_prov_tx_ready(tuya_ble_prov_state_t *state)
         state->tx_offset += count;
         state->tx_subpkg++;
         if (state->tx_offset == total) {
-            TUYA_BLE_HAL_LOGI("[TRSMITR] TX complete, %lu bytes in %lu subpkg(s)",
+            TUYA_BLE_HAL_LOGD("[TRSMITR] TX complete, %lu bytes in %lu subpkg(s)",
                               (unsigned long)total,
                               (unsigned long)state->tx_subpkg);
             memset(state->tx_queue[state->tx_head], 0, total);

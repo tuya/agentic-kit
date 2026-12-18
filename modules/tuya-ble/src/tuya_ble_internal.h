@@ -22,27 +22,31 @@
  * facade: every module diagnostic carries the "[ble] " prefix. The
  * ceiling is min(AGENTIC_KIT_LOG_LEVEL, AGENTIC_KIT_TUYA_BLE_LOG_LEVEL):
  * the SDK-wide gate applies once in log.h, and the module knob (default =
- * that) only lowers this module further -- never raises. The ceiling
- * applies at the level a line actually emits at, so LOGI (dispatched at
- * debug) needs 4, not 3. */
+ * that) only lowers this module further -- never raises. */
+#undef TUYA_BLE_HAL_LOGD
 #undef TUYA_BLE_HAL_LOGI
 #undef TUYA_BLE_HAL_LOGW
 #undef TUYA_BLE_HAL_LOGE
 #undef TUYA_BLE_HAL_HEXDUMP
 #if AGENTIC_KIT_TUYA_BLE_LOG_LEVEL >= 4
-#define TUYA_BLE_HAL_LOGI(fmt, ...) log_tag_debug("ble", fmt, ##__VA_ARGS__)
+#define TUYA_BLE_HAL_LOGD(fmt, ...) log_tag_debug("ble", fmt, ##__VA_ARGS__)
 #else
-#define TUYA_BLE_HAL_LOGI(fmt, ...)
+#define TUYA_BLE_HAL_LOGD(fmt, ...) ((void)0)
+#endif
+#if AGENTIC_KIT_TUYA_BLE_LOG_LEVEL >= 3
+#define TUYA_BLE_HAL_LOGI(fmt, ...) log_tag_info("ble",  fmt, ##__VA_ARGS__)
+#else
+#define TUYA_BLE_HAL_LOGI(fmt, ...) ((void)0)
 #endif
 #if AGENTIC_KIT_TUYA_BLE_LOG_LEVEL >= 2
 #define TUYA_BLE_HAL_LOGW(fmt, ...) log_tag_warn("ble",  fmt, ##__VA_ARGS__)
 #else
-#define TUYA_BLE_HAL_LOGW(fmt, ...)
+#define TUYA_BLE_HAL_LOGW(fmt, ...) ((void)0)
 #endif
 #if AGENTIC_KIT_TUYA_BLE_LOG_LEVEL >= 1
 #define TUYA_BLE_HAL_LOGE(fmt, ...) log_tag_error("ble", fmt, ##__VA_ARGS__)
 #else
-#define TUYA_BLE_HAL_LOGE(fmt, ...)
+#define TUYA_BLE_HAL_LOGE(fmt, ...) ((void)0)
 #endif
 /* HEXDUMP formats every byte before dispatching; below the ceiling
  * the whole body and its arguments are compiled out. */
