@@ -257,12 +257,12 @@ static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
     }
     memcpy(payload + prefix, tlv, len);
     int rc = tuya_ble_prov_send_report_frame(state,
-                                            with_time ? DP_CMD_REPORT_TIME : DP_CMD_REPORT,
+                                            with_time ? TUYA_BLE_CMD_DP_REPORT_TIME : TUYA_BLE_CMD_DP_REPORT,
                                             payload, (uint16_t)(prefix + len));
     if (!rc) {
         state->dp_report_sn = report_sn;
         TUYA_BLE_HAL_LOGD("[DP] report sent: cmd=0x%04X sn=%lu tlv=%u bytes%s",
-                          with_time ? DP_CMD_REPORT_TIME : DP_CMD_REPORT,
+                          with_time ? TUYA_BLE_CMD_DP_REPORT_TIME : TUYA_BLE_CMD_DP_REPORT,
                           (unsigned long)report_sn, (unsigned)len,
                           query_response ? " (query response)" : "");
     }
@@ -316,7 +316,7 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                           : "null data");
         return -1;
     }
-    if (cmd == DP_CMD_REPORT || cmd == DP_CMD_REPORT_TIME) return 0;
+    if (cmd == TUYA_BLE_CMD_DP_REPORT || cmd == TUYA_BLE_CMD_DP_REPORT_TIME) return 0;
     /* Do not admit application work if its immediate ACK has no queue slot. */
     if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH || state->sn == UINT32_MAX ||
         !state->cfg.send_fn) {
@@ -324,7 +324,7 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                           cmd, (unsigned)state->tx_count, TUYA_BLE_TX_QUEUE_DEPTH);
         return -1;
     }
-    if (cmd == DP_CMD_WRITE) {
+    if (cmd == TUYA_BLE_CMD_DP_WRITE) {
         if (len < 5) {
             TUYA_BLE_HAL_LOGW("[DP] write too short: %u bytes", (unsigned)len);
             return -1;
@@ -353,7 +353,7 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
         return tuya_ble_prov_send_frame(state, cmd, response, sizeof(response),
                                          TUYA_BLE_ENCRYPTION_MODE_KEY_15);
     }
-    if (cmd == DP_CMD_QUERY) {
+    if (cmd == TUYA_BLE_CMD_DP_QUERY) {
         TUYA_BLE_HAL_LOGD("[DP] query: %u id(s) (0 bytes = all)", (unsigned)len);
         if (len) TUYA_BLE_HAL_HEXDUMP(data, len > 32 ? 32 : len);
         uint8_t response = 1;

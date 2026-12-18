@@ -22,7 +22,7 @@ static int send_json(tuya_ble_prov_state_t *state, uint16_t subcmd,
     payload[2] = (uint8_t)(subcmd >> 8);
     payload[3] = (uint8_t)subcmd;
     memcpy(payload + 4, json, len);
-    return tuya_ble_prov_send_frame(state, TUYA_BLE_FRM_BIGDATA_UPLINK_RSP,
+    return tuya_ble_prov_send_frame(state, TUYA_BLE_CMD_BIGDATA_UPLINK,
                                     payload, (uint16_t)(4 + len),
                                     TUYA_BLE_ENCRYPTION_MODE_KEY_12);
 }

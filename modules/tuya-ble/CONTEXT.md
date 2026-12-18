@@ -236,7 +236,7 @@ _Avoid_: Frame SN, WiFi scan token, synchronization primitive.
 
 **Frame**:
 The plaintext protocol unit: a 12-byte header (`sn`, `ack_sn`, `cmd`, `data_len`) + payload
-+ 2-byte CRC16. The unit a `cmd` (`FRM_*`) operates on.
++ 2-byte CRC16. The unit a `cmd` (`TUYA_BLE_CMD_*`) operates on.
 _Avoid_: packet (the encrypted wrapper), segment, message.
 
 **Packet**:

@@ -1,6 +1,7 @@
 #ifndef TUYA_BLE_INTERNAL_H
 #define TUYA_BLE_INTERNAL_H
 #include "tuya_ble_prov.h"
+#include "tuya_ble_bigdata.h"
 #include "log.h"
 
 /* tuya-ble's build-time knobs live in include/tuya_ble_config_defaults.h
@@ -12,11 +13,23 @@
 
 #include "tuya_ble_config_defaults.h"
 
-/* DP Frame commands shared by authorization, dispatch and reporting. */
-#define DP_CMD_QUERY       0x0003
-#define DP_CMD_WRITE       0x0027
-#define DP_CMD_REPORT      0x8006
-#define DP_CMD_REPORT_TIME 0x8007
+/* BLE Frame command IDs (big-data 0x801E/0x801F live in tuya_ble_bigdata.h). */
+#define TUYA_BLE_CMD_DEV_INFO             0x0000
+#define TUYA_BLE_CMD_PAIR                 0x0001
+#define TUYA_BLE_CMD_DP_QUERY             0x0003
+#define TUYA_BLE_CMD_UNBIND               0x0005
+#define TUYA_BLE_CMD_DEVICE_RESET         0x0006
+#define TUYA_BLE_CMD_DATA_PASSTHROUGH     0x001D
+#define TUYA_BLE_CMD_NET_STAT             0x001E
+#define TUYA_BLE_CMD_DIRECT_CREDS         0x0021
+#define TUYA_BLE_CMD_DP_WRITE             0x0027
+#define TUYA_BLE_CMD_BT_DEV_INFO          0x0060
+#define TUYA_BLE_CMD_VOICE_DATA           0x0091
+#define TUYA_BLE_CMD_VOICE_CTRL           0x0094
+#define TUYA_BLE_CMD_DP_REPORT            0x8006
+#define TUYA_BLE_CMD_DP_REPORT_TIME       0x8007
+#define TUYA_BLE_CMD_TRANSPARENT_DOWNLINK 0x801B
+#define TUYA_BLE_CMD_TRANSPARENT_UPLINK   0x801C
 
 /* Shared SDK-internal binding of the HAL log macros onto the global log
  * facade: every module diagnostic carries the "[ble] " prefix. The
