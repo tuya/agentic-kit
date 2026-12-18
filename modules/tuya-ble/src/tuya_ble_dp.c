@@ -70,41 +70,69 @@ static bool mark_dp_id_seen(uint8_t *seen, uint8_t id)
     return true;
 }
 
+int tuya_ble_dp_next(const uint8_t *tlv, size_t len, size_t *offset,
+                     tuya_ble_dp_tlv_t *out)
+{
+    if (!tlv || !offset || !out || *offset > len) return -1;
+    if (*offset == len) return 0;
+    if (len - *offset < 4) return -1;
+
+    uint8_t id = tlv[*offset];
+    uint8_t type = tlv[*offset + 1];
+    size_t value_len = read_u16(tlv + *offset + 2);
+    if (!id || value_len > len - *offset - 4) return -1;
+
+    const uint8_t *raw = tlv + *offset + 4;
+    memset(out, 0, sizeof(*out));
+    out->id = id;
+    out->type = type;
+    out->len = (uint16_t)value_len;
+    out->raw = raw;
+
+    switch (type) {
+    case TUYA_BLE_DP_TYPE_RAW:
+    case TUYA_BLE_DP_TYPE_STRING:
+        break;
+    case TUYA_BLE_DP_TYPE_BOOL:
+        if (value_len != 1 || raw[0] > 1) return -1;
+        out->scalar.boolean = raw[0] != 0;
+        break;
+    case TUYA_BLE_DP_TYPE_VALUE: {
+        if (value_len != 4) return -1;
+        uint32_t scalar = read_unsigned(raw, 4);
+        /* Avoid an implementation-defined uint32_t -> int32_t cast. */
+        int64_t signed_value = scalar;
+        if (scalar & UINT32_C(0x80000000)) signed_value -= INT64_C(0x100000000);
+        out->scalar.value = (int32_t)signed_value;
+        break;
+    }
+    case TUYA_BLE_DP_TYPE_ENUM:
+    case TUYA_BLE_DP_TYPE_BITMAP:
+        if (value_len != 1 && value_len != 2 && value_len != 4) return -1;
+        out->scalar.u32 = read_unsigned(raw, value_len);
+        break;
+    default:
+        return -1;
+    }
+
+    *offset += 4 + value_len;
+    return 1;
+}
+
 int tuya_ble_dp_validate(const uint8_t *tlv, size_t len)
 {
     uint8_t seen[32] = {0};
     if (!tlv || !len) return -1;
 
     size_t offset = 0;
-    while (offset < len) {
-        if (len - offset < 4) return -1;
-        uint8_t id = tlv[offset];
-        unsigned type = tlv[offset + 1];
-        size_t value_len = read_u16(tlv + offset + 2);
-        if (value_len > len - offset - 4 || !mark_dp_id_seen(seen, id)) return -1;
-        const uint8_t *value = tlv + offset + 4;
-        switch (type) {
-        case TUYA_BLE_DP_TYPE_RAW:
-            break;
-        case TUYA_BLE_DP_TYPE_BOOL:
-            if (value_len != 1 || value[0] > 1) return -1;
-            break;
-        case TUYA_BLE_DP_TYPE_VALUE:
-            if (value_len != 4) return -1;
-            break;
-        case TUYA_BLE_DP_TYPE_STRING:
-            if (utf8_without_nul(value, value_len)) return -1;
-            break;
-        case TUYA_BLE_DP_TYPE_ENUM:
-        case TUYA_BLE_DP_TYPE_BITMAP:
-            if (value_len != 1 && value_len != 2 && value_len != 4) return -1;
-            break;
-        default:
-            return -1;
-        }
-        offset += 4 + value_len;
+    tuya_ble_dp_tlv_t item;
+    int step;
+    while ((step = tuya_ble_dp_next(tlv, len, &offset, &item)) == 1) {
+        if (!mark_dp_id_seen(seen, item.id)) return -1;
+        if (item.type == TUYA_BLE_DP_TYPE_STRING &&
+            utf8_without_nul(item.raw, item.len)) return -1;
     }
-    return 0;
+    return step == 0 ? 0 : -1;
 }
 
 typedef struct {
@@ -171,38 +199,31 @@ int tuya_ble_dp_to_json(const uint8_t *tlv, size_t len,
 
     json_writer_t writer = {.out = out, .cap = cap};
     if (append(&writer, "{", 1)) goto fail;
-    for (size_t offset = 0; offset < len;) {
-        unsigned id = tlv[offset];
-        unsigned type = tlv[offset + 1];
-        size_t value_len = read_u16(tlv + offset + 2);
-        const uint8_t *value = tlv + offset + 4;
+    size_t offset = 0;
+    tuya_ble_dp_tlv_t item;
+    for (bool first = true; tuya_ble_dp_next(tlv, len, &offset, &item) == 1; first = false) {
         char key[8];
-        int count = snprintf(key, sizeof(key), "%s\"%u\":", offset ? "," : "", id);
+        int count = snprintf(key, sizeof(key), "%s\"%u\":", first ? "" : ",", item.id);
         if (count < 0 || (size_t)count >= sizeof(key) ||
             append(&writer, key, (size_t)count)) goto fail;
 
-        if (type == TUYA_BLE_DP_TYPE_RAW) {
-            if (append_base64(&writer, value, value_len)) goto fail;
-        } else if (type == TUYA_BLE_DP_TYPE_STRING) {
-            if (append_string(&writer, value, value_len)) goto fail;
-        } else if (type == TUYA_BLE_DP_TYPE_BOOL) {
-            const char *boolean = value[0] ? "true" : "false";
-            if (append(&writer, boolean, value[0] ? 4 : 5)) goto fail;
+        if (item.type == TUYA_BLE_DP_TYPE_RAW) {
+            if (append_base64(&writer, item.raw, item.len)) goto fail;
+        } else if (item.type == TUYA_BLE_DP_TYPE_STRING) {
+            if (append_string(&writer, item.raw, item.len)) goto fail;
+        } else if (item.type == TUYA_BLE_DP_TYPE_BOOL) {
+            const char *boolean = item.scalar.boolean ? "true" : "false";
+            if (append(&writer, boolean, item.scalar.boolean ? 4 : 5)) goto fail;
         } else {
-            uint32_t scalar = read_unsigned(value, value_len);
             char number[16];
-            if (type == TUYA_BLE_DP_TYPE_VALUE) {
-                /* Avoid an implementation-defined uint32_t -> int32_t cast. */
-                int64_t signed_value = scalar;
-                if (scalar & UINT32_C(0x80000000)) signed_value -= INT64_C(0x100000000);
-                count = snprintf(number, sizeof(number), "%" PRId64, signed_value);
+            if (item.type == TUYA_BLE_DP_TYPE_VALUE) {
+                count = snprintf(number, sizeof(number), "%" PRId32, item.scalar.value);
             } else {
-                count = snprintf(number, sizeof(number), "%" PRIu32, scalar);
+                count = snprintf(number, sizeof(number), "%" PRIu32, item.scalar.u32);
             }
             if (count < 0 || (size_t)count >= sizeof(number) ||
                 append(&writer, number, (size_t)count)) goto fail;
         }
-        offset += 4 + value_len;
     }
     if (append(&writer, "}", 1)) goto fail;
     *written = writer.used;
@@ -211,11 +232,6 @@ int tuya_ble_dp_to_json(const uint8_t *tlv, size_t len,
 fail:
     out[0] = '\0';
     return -1;
-}
-
-static int authorized(const tuya_ble_prov_state_t *state)
-{
-    return state && state->cfg.local_key && state->authenticated && state->paired;
 }
 
 static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
@@ -227,7 +243,7 @@ static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
     size_t plaintext_cap = ((TUYA_BLE_TX_BUF_SIZE - DP_PACKET_OVERHEAD) / 16) * 16;
     if (target != TUYA_BLE_DP_REPORT_CLOUD_AND_PANEL && target != TUYA_BLE_DP_REPORT_PANEL_ONLY)
         return -1;
-    if (!authorized(state)) {
+    if (!tuya_ble_prov_is_bound_session_ready(state)) {
         TUYA_BLE_HAL_LOGW("[DP] report dropped: not authorized (paired=%d authed=%d)",
                           state ? state->paired : 0, state ? state->authenticated : 0);
         return -1;
@@ -309,7 +325,7 @@ static int query_ids_valid(const uint8_t *ids, size_t count)
 int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                          const uint8_t *data, uint16_t len)
 {
-    if (!authorized(state) || (len && !data)) {
+    if (!tuya_ble_prov_is_bound_session_ready(state) || (len && !data)) {
         TUYA_BLE_HAL_LOGW("[DP] cmd=0x%04X len=%u dropped: %s", cmd, (unsigned)len,
                           state == NULL ? "null state"
                           : !state->authenticated || !state->paired ? "not authorized"

@@ -351,6 +351,10 @@ void tuya_ble_prov_get_read_payload(const tuya_ble_prov_state_t *state,
 /* Compatibility status setter; true never grants cryptographic authorization. */
 void tuya_ble_prov_set_paired(tuya_ble_prov_state_t *state, bool paired);
 
+/* True when the state is bound, cryptographically authenticated and paired
+ * on the current bound-form handshake (KEY_15), and not pending unbind. */
+bool tuya_ble_prov_is_bound_session_ready(const tuya_ble_prov_state_t *state);
+
 /* Single-mode binding: copy the NUL-terminated 16-byte Activation
  * credentials into the state and switch it to the bound form in-session --
  * the advertisement becomes the bound form and only KEY_14/KEY_15 Frames

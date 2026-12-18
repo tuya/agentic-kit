@@ -40,7 +40,7 @@ idf.py flash monitor
 ## ESP-IDF 绑定与本地控制 {#binding}
 
 1. 在涂鸦 App 中扫描并添加设备。设备保存凭据和固件 schema 标识后记录 `Accepted BLE Activation credentials`。App 收到 Pairing 应答后完成绑定。
-2. 在 App 面板切换布尔型 DP 7。固件按 schema 校验并提交，随后通过 BLE 上报状态。可以从 SDK 日志核对 `[DP] write ACK: ret=0`。写入只读 DP、枚举越界或 TLV 类型与 schema 不符都会拒绝整批。
+2. 在 App 面板切换布尔型 DP 7。固件按 schema 校验并提交，随后调用 `tuya_ble_dp_report_to()`，传入 `TUYA_BLE_DP_REPORT_PANEL_ONLY`，仅向 App 面板上报状态。可以从 SDK 日志核对 `[DP] write ACK: ret=0`。写入只读 DP、枚举越界或 TLV 类型与 schema 不符都会拒绝整批。
 3. 重启设备。串口日志 `Started BLE-only activation example (bound)` 表示固件已从 NVS 恢复绑定。用 App 重新连接并查询 DP 7，核对已保存的开关状态。旧版示例只保存过凭据，升级后第一次启动使用 schema 默认值。
 4. 在已连接的 App 中解绑或重置设备。固件先保存解绑标记，再发送 ACK。日志显示 `Unbound and cleared local DP state`。断开后恢复未绑定广播，下次重启显示 `(unbound)`。重启遇到解绑标记会继续清理。
 
@@ -79,11 +79,11 @@ cmake --build build-examples --target ble_only_activate -j 4
 (cd build-examples && ./ble_only_activate)
 ```
 
-不传参数或将首参设为 `-` 都会进入离线模式。成功时日志包含 `DP write panel report verified` 和 `DP query ACK and panel response verified`，表示已验证 DP 7 的写入上报和查询回复。示例也验证枚举越界、写入只读 DP 和 TLV 类型不匹配的批次被拒绝。当前工作目录会生成保存凭据的 `ble-only-device-state.json`。再次运行会重新执行绑定并覆盖该文件。
+不传参数或将首参设为 `-` 都会进入离线模式。看到 `DP write dp7=true committed and ACKed (0x0027, KEY_15)`，表示设备已在本地提交 DP 7 的写入，模拟 App 已收到 ACK。后续日志包含 `DP write panel report verified` 和 `DP query ACK and panel response verified`，表示已验证 DP 7 的写入上报和查询回复。示例也验证枚举越界、写入只读 DP 和 TLV 类型不匹配的批次被拒绝。当前工作目录会生成保存凭据的 `ble-only-device-state.json`。再次运行会重新执行绑定并覆盖该文件。
 
 ## POSIX 云端激活 {#posix-cloud}
 
-使用有效的配网 Token 和已授权的测试设备。Token 格式为 `{region}{token}{secret}`，获取方法见 [OpenAPI 配网教程](./openapi-activate.md#token-格式)。参数顺序为 `token`、`uuid`、`authkey`、`product_key`。
+使用有效的配网 Token 和已授权的测试设备。传入 Token 时，若省略第四个参数 `product_key`，默认产品 ID 为 `5gkeobhit9sd6odu`。使用本教程的产品时，请显式传入 `judaytxe`。Token 格式为 `{region}{token}{secret}`，获取方法见 [OpenAPI 配网教程](./openapi-activate.md#token-格式)。参数顺序为 `token`、`uuid`、`authkey`、`product_key`。
 
 将 `TOKEN`、`DEVICE_UUID`、`AUTH_KEY` 和 `PRODUCT_KEY` 设为对应的值，然后在仓库根目录运行。
 

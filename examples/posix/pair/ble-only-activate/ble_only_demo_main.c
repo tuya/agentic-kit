@@ -1,12 +1,12 @@
 /**
  * @file ble_only_demo_main.c
- * @brief Entry point for the BLE-only provisioning demo.
+ * @brief Entry point for the BLE-only Activation and Bound control demo.
  *
  * Usage:
  *   ./ble_only_activate [token] [uuid] [authkey] [product_key]
  *
  * With a token the demo first performs the App-assisted cloud activation
- * (the registration a real App triggers for a WiFi-less device) and delivers
+ * (the cloud Activation a real App triggers for a WiFi-less device) and delivers
  * the real Activation information over the loopback BLE link. Without one it
  * runs offline with a synthetic payload -- the full BLE wire flow, no cloud.
  */
@@ -31,7 +31,7 @@ int main(int argc, char *argv[])
     const char *default_product = token ? DEFAULT_PRODUCT_KEY : DEFAULT_OFFLINE_PRODUCT_ID;
     const char *product_key = argc > 4 ? argv[4] : default_product;
 
-    printf("=== BLE-only provisioning demo (App-assisted activation) ===\n");
+    printf("=== BLE-only Activation demo (App-assisted binding) ===\n");
     printf("Cloud leg  : %s\n", token ? "real (token supplied)" : "offline dry run");
     printf("UUID       : %s\n", uuid);
     printf("Product key: %s\n\n", product_key);

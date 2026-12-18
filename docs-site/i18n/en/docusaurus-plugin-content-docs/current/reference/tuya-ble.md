@@ -91,8 +91,9 @@ Activation delivery (`0x001B`) is currently unsupported.
 - To replace installed credentials, stop the port, discard old queued work,
   and reinitialize.
 
-The application can also call `tuya_ble_prov_bind()` or `tuya_ble_prov_unbind()`
-explicitly. App Unbind (`0x0005`) and Device reset (`0x0006`) require a paired bound
+The application can also call `tuya_ble_prov_bind()`, `tuya_ble_prov_unbind()`,
+or `tuya_ble_prov_is_bound_session_ready()` explicitly (the readiness helper checks
+whether the bound KEY_15 session is authenticated, paired, and not pending unbind). App Unbind (`0x0005`) and Device reset (`0x0006`) require a paired bound
 session and an `unbound` callback. Once the success ACK (`0x00`) drains, the SDK
 drops the session credentials, restores unbound advertising, and calls the
 application to clear persistence.
@@ -103,8 +104,10 @@ fails or the link drops. On reboot, the application finishes clearing the marker
 
 ## DP TLV and conversion {#dp-format}
 
-Public header `tuya_ble_dp.h` provides `tuya_ble_dp_validate()` and
-`tuya_ble_dp_to_json()`. A batch contains entries encoded as
+Public header `tuya_ble_dp.h` provides `tuya_ble_dp_validate()`,
+`tuya_ble_dp_next()`, and `tuya_ble_dp_to_json()`. `tuya_ble_dp_next()` iterates a
+validated TLV batch entry by entry and decodes big-endian scalars (including
+signed `int32_t` values) without manual offset or sign-extension code. A batch contains entries encoded as
 `[DPID:1][type:1][length:2][value:length]`, with a big-endian length. DP IDs must be
 nonzero and unique within a batch. The whole batch is validated before conversion or callbacks.
 

@@ -1,10 +1,10 @@
 /**
  * @file ble_only_demo.c
- * @brief BLE-only provisioning with App-assisted activation, in one process.
+ * @brief BLE-only Activation and Bound control with App-assisted binding, in one process.
  *
  * Flow (see ble_only_demo.h for the big picture):
  *  1. Cloud leg (token mode): activate the device on the cloud with its own
- *     uuid/authkey -- the registration a real App triggers -- and harvest
+ *     uuid/authkey -- the cloud Activation a real App triggers -- and harvest
  *     devid / local_key / secret_key.
  *  2. BLE leg, "App" side driving the device state machine over loopback:
  *     unbound device-info handshake (KEY_11) -> extended Pairing (KEY_12)
@@ -453,6 +453,6 @@ int demo_ble_only_run(const char *token,
     iot_client_deinit(peer.local_client);
     if (rc != 0) return rc;
 
-    STEP("BLE-only provisioning complete: bound local control works with no WiFi radio");
+    STEP("BLE-only Activation complete: Bound control works with no WiFi radio");
     return 0;
 }

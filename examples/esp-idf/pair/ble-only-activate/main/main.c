@@ -8,6 +8,7 @@
 #include "ble_only_product.h"
 #include "ble_only_reports.h"
 #include "pal.h"
+#include "tuya_ble_dp.h"
 #include "tuya_ble_nimble.h"
 
 static const char *const TAG = "ble_only";
@@ -91,6 +92,12 @@ static int on_dp_write(const uint8_t *tlv, size_t len, void *ctx)
     if (rc != OPRT_OK) {
         ESP_LOGW(TAG, "Rejected local DP batch (%d)", rc);
         return -1;
+    }
+    tuya_ble_dp_tlv_t item;
+    for (size_t pos = 0; tuya_ble_dp_next(tlv, len, &pos, &item) == 1;) {
+        if (item.id == 7 && item.type == TUYA_BLE_DP_TYPE_BOOL) {
+            ESP_LOGI(TAG, "DP 7 is %s", item.scalar.boolean ? "on" : "off");
+        }
     }
     ble_only_mark_dp_changed(p);
     return 0;

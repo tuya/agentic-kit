@@ -40,7 +40,7 @@ If multiple serial ports are present, add `-p <port>` before `flash` to select t
 ## ESP-IDF binding and local control {#binding}
 
 1. Scan for the device and add it in the Tuya App. The device logs `Accepted BLE Activation credentials` after saving the credentials and firmware schema identity. The App completes binding when it receives the Pairing ACK.
-2. Toggle the panel control for boolean DP 7. The firmware checks the schema, commits the write, and reports the state to the panel over BLE. Check for `[DP] write ACK: ret=0` in SDK logs. A read-only write, out-of-range enum, or mismatched wire type rejects the entire batch.
+2. Toggle the panel control for boolean DP 7. The firmware checks the schema, commits the write, and calls `tuya_ble_dp_report_to()` with `TUYA_BLE_DP_REPORT_PANEL_ONLY` to update only the App panel. Check for `[DP] write ACK: ret=0` in SDK logs. A read-only write, out-of-range enum, or mismatched wire type rejects the entire batch.
 3. Reboot the device and look for `Started BLE-only activation example (bound)`. Reconnect and query DP 7 to verify the saved switch state. An upgrade from the credential-only example starts with schema defaults.
 4. Unbind or reset the device in the connected App. The firmware saves a removal marker before sending the ACK and logs `Unbound and cleared local DP state` when it clears the local state. The device resumes unbound advertising after disconnect and shows `(unbound)` on the next boot. It finishes clearing any removal marker found on boot.
 
@@ -79,11 +79,11 @@ cmake --build build-examples --target ble_only_activate -j 4
 (cd build-examples && ./ble_only_activate)
 ```
 
-Omit the arguments or pass `-` as the first argument to run offline. The log entries `DP write panel report verified` and `DP query ACK and panel response verified` confirm the write report and query response for DP 7. The demo also checks that out-of-range, read-only, and mistyped writes are rejected. The program writes `ble-only-device-state.json` with the credentials in the working directory. Each run binds again and overwrites the file.
+Omit the arguments or pass `-` as the first argument to run offline. The message `DP write dp7=true committed and ACKed (0x0027, KEY_15)` confirms that the device committed the write locally and the simulated App received the ACK. The subsequent log entries `DP write panel report verified` and `DP query ACK and panel response verified` confirm the write report and query response for DP 7. The demo also checks that out-of-range, read-only, and mistyped writes are rejected. The program writes `ble-only-device-state.json` with the credentials in the working directory. Each run binds again and overwrites the file.
 
 ## POSIX cloud Activation {#posix-cloud}
 
-Use a valid Provisioning token and an authorized test device. The token format is `{region}{token}{secret}`. See the [OpenAPI Provisioning tutorial](./openapi-activate.md#token-格式) for how to obtain it. The positional arguments are `token`, `uuid`, `authkey`, and `product_key`.
+Use a valid Provisioning token and an authorized test device. With a token, the product ID defaults to `5gkeobhit9sd6odu` if you omit the fourth argument (`product_key`). Pass `judaytxe` explicitly for the product in this tutorial. The token format is `{region}{token}{secret}`. See the [OpenAPI Provisioning tutorial](./openapi-activate.md#token-格式) for how to obtain it. The positional arguments are `token`, `uuid`, `authkey`, and `product_key`.
 
 Set `TOKEN`, `DEVICE_UUID`, `AUTH_KEY`, and `PRODUCT_KEY`, then run from the repository root.
 

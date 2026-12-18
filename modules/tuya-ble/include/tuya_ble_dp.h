@@ -17,6 +17,28 @@ extern "C" {
 #define TUYA_BLE_DP_TYPE_ENUM   4
 #define TUYA_BLE_DP_TYPE_BITMAP 5
 
+/* Decoded DP TLV entry returned by tuya_ble_dp_next(). raw borrows the caller's
+ * TLV buffer for the lifetime of that buffer. */
+typedef struct {
+    uint8_t id;
+    uint8_t type;
+    uint16_t len;
+    const uint8_t *raw;
+    union {
+        bool boolean;
+        int32_t value;
+        uint32_t u32; /* enum or bitmap */
+    } scalar;
+} tuya_ble_dp_tlv_t;
+
+/* Decode the next entry from a TLV buffer at *offset and advance *offset past
+ * it. Checks entry framing, non-zero ID, and scalar byte lengths (big-endian;
+ * signed two's-complement int32 for TUYA_BLE_DP_TYPE_VALUE). Call
+ * tuya_ble_dp_validate() first to enforce batch-wide uniqueness and UTF-8.
+ * Returns 1 when an entry is decoded, 0 at end of buffer, or -1 if malformed. */
+int tuya_ble_dp_next(const uint8_t *tlv, size_t len, size_t *offset,
+                     tuya_ble_dp_tlv_t *out);
+
 /* Validate a complete, nonempty batch before accepting any of its DPs.
  * Strings must be valid UTF-8 without embedded NUL. Empty raw/string values
  * are supported. Returns 0 on success, -1 on invalid input. */

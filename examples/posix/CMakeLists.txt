@@ -86,7 +86,7 @@ configure_file(pair/api-activate/tuya_openapi.py
                "${CMAKE_CURRENT_BINARY_DIR}/tuya_openapi.py" COPYONLY)
 
 # -- pair / ble-only-activate ------------------------------------------------
-# BLE single-point (WiFi-less) provisioning: App-assisted cloud activation
+# BLE single-point (WiFi-less) Activation: App-assisted cloud Activation
 # plus extended Pairing over an in-process BLE loopback.
 add_executable(ble_only_activate
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/ble-only-activate/ble_only_demo.c"

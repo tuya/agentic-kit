@@ -1691,6 +1691,68 @@ static int bind_api_validation(void)
     return 0;
 }
 
+static int bound_session_ready_helper(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key15[16];
+    CHECK(!tuya_ble_prov_is_bound_session_ready(NULL));
+    CHECK(setup(&state, &peer, 0) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    CHECK(setup(&state, &peer, 1) == 0);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    CHECK(handshake(&state, &peer, key15) == 0);
+    CHECK(tuya_ble_prov_is_bound_session_ready(&state));
+    state.unbind_pending = true;
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    state.unbind_pending = false;
+    tuya_ble_prov_close(&state);
+    CHECK(!tuya_ble_prov_is_bound_session_ready(&state));
+    return 0;
+}
+
+static int dp_next_decodes_and_rejects_malformed(void)
+{
+    static const uint8_t batch[] = {
+        1, TUYA_BLE_DP_TYPE_BOOL,   0, 1, 1,
+        2, TUYA_BLE_DP_TYPE_VALUE,  0, 4, 0x80, 0x00, 0x00, 0x00, /* INT32_MIN */
+        3, TUYA_BLE_DP_TYPE_STRING, 0, 2, 'o', 'k',
+        4, TUYA_BLE_DP_TYPE_ENUM,   0, 2, 0x01, 0x02,
+        5, TUYA_BLE_DP_TYPE_RAW,    0, 2, 0xDE, 0xAD,
+        6, TUYA_BLE_DP_TYPE_BITMAP, 0, 4, 0x00, 0x01, 0x02, 0x03,
+    };
+    size_t offset = 0;
+    tuya_ble_dp_tlv_t item;
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 1 && item.type == TUYA_BLE_DP_TYPE_BOOL && item.scalar.boolean);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 2 && item.type == TUYA_BLE_DP_TYPE_VALUE && item.scalar.value == INT32_MIN);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 3 && item.type == TUYA_BLE_DP_TYPE_STRING && item.len == 2 && memcmp(item.raw, "ok", 2) == 0);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 4 && item.type == TUYA_BLE_DP_TYPE_ENUM && item.scalar.u32 == 0x0102u);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 5 && item.type == TUYA_BLE_DP_TYPE_RAW && item.len == 2 && item.raw[0] == 0xDE && item.raw[1] == 0xAD);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 1);
+    CHECK(item.id == 6 && item.type == TUYA_BLE_DP_TYPE_BITMAP && item.scalar.u32 == 0x00010203u);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &offset, &item) == 0 && offset == sizeof(batch));
+
+    size_t bad_off = sizeof(batch) + 1;
+    CHECK(tuya_ble_dp_next(NULL, 1, &offset, &item) == -1);
+    CHECK(tuya_ble_dp_next(batch, sizeof(batch), &bad_off, &item) == -1);
+    static const uint8_t zero_id[] = {0, TUYA_BLE_DP_TYPE_BOOL, 0, 1, 1};
+    static const uint8_t bad_bool[] = {1, TUYA_BLE_DP_TYPE_BOOL, 0, 1, 2};
+    static const uint8_t bad_val[] = {1, TUYA_BLE_DP_TYPE_VALUE, 0, 2, 0, 1};
+    static const uint8_t bad_enum[] = {1, TUYA_BLE_DP_TYPE_ENUM, 0, 3, 0, 0, 1};
+    static const uint8_t trunc_hdr[] = {1, TUYA_BLE_DP_TYPE_BOOL, 0};
+    offset = 0; CHECK(tuya_ble_dp_next(zero_id, sizeof(zero_id), &offset, &item) == -1);
+    offset = 0; CHECK(tuya_ble_dp_next(bad_bool, sizeof(bad_bool), &offset, &item) == -1);
+    offset = 0; CHECK(tuya_ble_dp_next(bad_val, sizeof(bad_val), &offset, &item) == -1);
+    offset = 0; CHECK(tuya_ble_dp_next(bad_enum, sizeof(bad_enum), &offset, &item) == -1);
+    offset = 0; CHECK(tuya_ble_dp_next(trunc_hdr, sizeof(trunc_hdr), &offset, &item) == -1);
+    return 0;
+}
+
 int test_control(void)
 {
     unsigned passed = 0;
@@ -1727,6 +1789,8 @@ int test_control(void)
     RUN(unbind_restores_unbound_form);
     RUN(unbind_durable_prepare);
     RUN(bind_api_validation);
+    RUN(bound_session_ready_helper);
+    RUN(dp_next_decodes_and_rejects_malformed);
     RUN(passthrough_roundtrip);
     RUN(passthrough_is_gated_and_bounded);
     RUN(passthrough_backpressure_copies_payloads);

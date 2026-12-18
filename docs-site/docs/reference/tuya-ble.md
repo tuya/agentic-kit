@@ -75,14 +75,15 @@ BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，固件�
 - SDK 将 KEY_12 应答入队，再复制和安装凭据。App 可在同一连接上继续使用 KEY_15。
 - 替换已绑定凭据时，先停用端口并清理旧请求，然后重新初始化。
 
-`tuya_ble_prov_bind()` 和 `tuya_ble_prov_unbind()` 可由应用主动调用。App 发出的
+`tuya_ble_prov_bind()`、`tuya_ble_prov_unbind()` 与 `tuya_ble_prov_is_bound_session_ready()` 可由应用主动调用（后者检查当前已绑定连接是否已完成 KEY_15 握手与配对且未处于待解绑状态）。App 发出的
 解绑（`0x0005`）与设备重置（`0x0006`）需要已绑定、已配对的会话和 `unbound` 回调。
 成功 ACK（`0x00`）排空后 SDK 清除会话凭据并重建广播，再通知应用清除持久化凭据。
 应用可注册 `prepare_unbind(unbound_ctx)`，在发送 ACK 前保存解绑标记。回调失败时返回失败 ACK，设备保持绑定。标记保存成功后，即使 ACK 发送失败或连接中断，SDK 也会完成本地解绑，应用应在重启时补做持久化清理。
 
 ## DP TLV 与转换 {#dp-format}
 
-公共头 `tuya_ble_dp.h` 提供 `tuya_ble_dp_validate()` 和 `tuya_ble_dp_to_json()`。
+公共头 `tuya_ble_dp.h` 提供 `tuya_ble_dp_validate()`、`tuya_ble_dp_next()` 和 `tuya_ble_dp_to_json()`。
+`tuya_ble_dp_next()` 按条目迭代已校验的 TLV 批次并解码大端标量，避免调用方手写 TLV 偏移和有符号扩展。
 一个批次由若干 `[DPID:1][type:1][length:2][value:length]` 组成，长度采用大端。
 DPID 必须非零且批次内不重复；转换与回调前均校验整个批次。
 

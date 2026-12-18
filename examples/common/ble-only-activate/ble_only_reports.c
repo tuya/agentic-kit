@@ -24,9 +24,9 @@ int ble_only_reports_apply_write(ble_only_reports_t *reports, iot_client_t *clie
 {
     int rc = ble_only_apply_dps(client, tlv, len);
     if (rc != OPRT_OK) return rc;
-    for (size_t pos = 0; pos < len;) {
-        mark_dp(reports->writes, tlv[pos]);
-        pos += 4 + ((size_t)tlv[pos + 2] << 8) + tlv[pos + 3];
+    tuya_ble_dp_tlv_t item;
+    for (size_t pos = 0; tuya_ble_dp_next(tlv, len, &pos, &item) == 1;) {
+        mark_dp(reports->writes, item.id);
     }
     return OPRT_OK;
 }
@@ -87,8 +87,7 @@ static bool sync_session(ble_only_reports_t *reports, const tuya_ble_prov_state_
         ble_only_reports_clear(reports);
         reports->connection_generation = state->connection_generation;
     }
-    return state->authenticated && state->paired && state->handshake_bound &&
-           state->cfg.local_key && !state->unbind_pending;
+    return tuya_ble_prov_is_bound_session_ready(state);
 }
 
 void ble_only_reports_poll(ble_only_reports_t *reports, iot_client_t *client,

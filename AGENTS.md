@@ -212,12 +212,10 @@ ordinary changes.
 ### iot-client — credentials, config, transport
 
 - **Forward on-boarding configuration through `iot_client_on_board()`.** All three Activation
-  entry points build their `iot_client_config_t` there. A field only read by client
+  entry points build their `iot_client_config_t` there; a field only read by client
   initialization stays 0/NULL/false on Activation even when it works when restarting with
-  persisted credentials.
-- **An on-boarding config field needs forwarding in `iot_client_on_board()`.** Token and QR
-  code Activation share one mapping into `iot_client_config_t`. When adding a cloud option,
-  check that mapping, `iot_client_install_activation()` and `iot_client_start_cloud()`.
+  persisted credentials. When adding a cloud option, check that mapping,
+  `iot_client_install_activation()`, and `iot_client_start_cloud()`.
 - **`secret_key` authenticates, `local_key` decrypts.** MQTT's password is an MD5 of
   `secret_key`; every payload is AES-GCM'd with the first 16 bytes of `local_key`. A wrong or
   truncated `local_key` leaves a fully connected, completely deaf client: CONNECT, SUBACK and
