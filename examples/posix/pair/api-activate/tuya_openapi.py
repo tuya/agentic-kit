@@ -175,9 +175,42 @@ def cmd_pairing_result(client, args):
         print(json.dumps(resp, indent=2, ensure_ascii=False))
 
 
+def cmd_open_sdk_token(client, args):
+    body = {}
+    if args.time_zone_id:
+        body["time_zone_id"] = args.time_zone_id
+
+    resp = client.request("POST", "/v2.0/cloud/thing/device/open-sdk/token", body=body)
+    print(json.dumps(resp, indent=2, ensure_ascii=False))
+
+
+def cmd_open_sdk_active(client, args):
+    timestamp = str(int(time.time() * 1000))
+    sign = client._hmac_sha256(args.authkey, f"{args.uuid}|{timestamp}")
+
+    body = {
+        "uuid": args.uuid,
+        "product_key": args.product_key,
+        "sdk_full_ver": args.sdk_full_ver,
+        "sign": sign,
+        "time": int(timestamp),
+    }
+    if args.soft_ver:
+        body["soft_ver"] = args.soft_ver
+    if args.device_id:
+        body["device_id"] = args.device_id
+    if args.time_zone_id:
+        body["time_zone_id"] = args.time_zone_id
+    if args.ip:
+        body["ip"] = args.ip
+
+    resp = client.request("POST", "/v2.0/cloud/thing/device/open-sdk/active", body=body)
+    print(json.dumps(resp, indent=2, ensure_ascii=False))
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="Tuya OpenAPI CLI for user sync and device pairing"
+        description="Tuya OpenAPI CLI for user sync, device pairing, and cloud activation"
     )
     parser.add_argument("--client-id", default=os.environ.get("TUYA_CLIENT_ID"),
                         help="Highway client ID (env: TUYA_CLIENT_ID)")
@@ -217,6 +250,32 @@ def main():
     p_result.add_argument("--timeout", type=int, default=100,
                           help="Poll timeout in seconds (default: 100)")
 
+    # open-sdk-token
+    p_osdk_token = sub.add_parser(
+        "open-sdk-token", help="Get an OpenSDK device activation token"
+    )
+    p_osdk_token.add_argument("--time-zone-id", default=None,
+                              help="Timezone, e.g. Asia/Shanghai")
+
+    # open-sdk-active
+    p_osdk_active = sub.add_parser(
+        "open-sdk-active", help="Activate an OpenSDK device from the cloud"
+    )
+    p_osdk_active.add_argument("--uuid", required=True, help="Device UUID")
+    p_osdk_active.add_argument("--authkey", required=True,
+                               help="Device auth key used to sign the request")
+    p_osdk_active.add_argument("--product-key", required=True, help="Product ID (PID)")
+    p_osdk_active.add_argument("--sdk-full-ver", required=True,
+                               help="Device SDK version, e.g. agentic-kit_0.5.0")
+    p_osdk_active.add_argument("--soft-ver", default=None,
+                               help="Firmware version (default: 1.0.0)")
+    p_osdk_active.add_argument("--device-id", default=None,
+                               help="Previous device ID when reactivating")
+    p_osdk_active.add_argument("--time-zone-id", default=None,
+                               help="Timezone, e.g. Asia/Shanghai")
+    p_osdk_active.add_argument("--ip", default=None,
+                               help="Device IP address (optional)")
+
     args = parser.parse_args()
 
     if not args.client_id or not args.secret:
@@ -232,6 +291,10 @@ def main():
         cmd_pairing_token(client, args)
     elif args.command == "pairing-result":
         cmd_pairing_result(client, args)
+    elif args.command == "open-sdk-token":
+        cmd_open_sdk_token(client, args)
+    elif args.command == "open-sdk-active":
+        cmd_open_sdk_active(client, args)
 
 
 if __name__ == "__main__":

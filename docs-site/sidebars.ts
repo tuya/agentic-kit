@@ -18,6 +18,7 @@ const sidebars: SidebarsConfig = {
             'tutorials/scan-by-device',
             'tutorials/scan-by-app',
             'tutorials/openapi-activate',
+            'tutorials/openapi-activate-new',
             'tutorials/pair-by-ble',
           ],
         },

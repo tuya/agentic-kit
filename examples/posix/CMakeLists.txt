@@ -72,6 +72,9 @@ add_custom_command(TARGET activate_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate/activate-demo.sh"
         "$<TARGET_FILE_DIR:activate_demo>/activate-demo.sh"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate/activate-cloud-token-demo.sh"
+        "$<TARGET_FILE_DIR:activate_demo>/activate-cloud-token-demo.sh"
 )
 
 # -- pair / tokenless-activate -----------------------------------------------
