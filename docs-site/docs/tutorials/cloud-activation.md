@@ -43,7 +43,7 @@ Python 用云项目密钥获取 OpenAPI 的 `access_token`。出厂 Auth Key 用
 
 `cloud-activate` 调用 `POST /v2.0/cloud/thing/device/open-sdk/active`。脚本使用设备 Auth Key 对 `uuid|time` 做 HMAC-SHA256，签名转为大写十六进制，`time` 为 Unix 毫秒时间戳。[激活 OpenSDK 设备](https://developer.tuya.com/cn/docs/cloud/4db62e17a7?id=Kg6wiibrgkawz)
 
-`--output` 在激活成功后创建仅文件所有者可访问的凭据文件。保存成功后，用该文件[加载凭据并连接 MQTT](#use-saved-credentials)。
+`--output` 在激活成功后创建仅文件所有者可访问的凭据文件，并输出保存路径。重新激活已激活且尚未重置的设备时，在命令中添加 `--device-id "上次激活的设备 ID"`。保存成功后，用该文件[加载凭据并连接 MQTT](#use-saved-credentials)。
 
 ```sh
 python3 build-examples/tuya_openapi.py cloud-activate --uuid "DEVICE_UUID" --product-key "PRODUCT_PID" --sdk-full-ver "SDK_FULL_VERSION" --time-zone-id "Asia/Shanghai" --output build-examples/activation.json
@@ -53,10 +53,10 @@ python3 build-examples/tuya_openapi.py cloud-activate --uuid "DEVICE_UUID" --pro
 
 `activation-token` 调用 `POST /v2.0/cloud/thing/device/open-sdk/token`，输出 SDK 所需的 `{region}{token}{secret}`。令牌有效期为 300 秒。[获取 OpenSDK 设备激活令牌](https://developer.tuya.com/cn/docs/cloud/026dc1f98c?id=Kg6wii0ipiltz)
 
-整行运行以下命令。管道两侧使用同一个 `DEVICE_UUID`。交互运行时，Python 先提示输入尚未提供的云项目凭据，C 示例收到令牌后再提示输入出厂 Auth Key。自动化运行时，将 `TUYA_DEVICE_AUTH_KEY` 提供给 C 示例进程。设备在尝试连接 MQTT 前保存凭据和 schema，并打印文件对应的区域码。
+整行运行以下命令。交互运行时，Python 先提示输入尚未提供的云项目凭据，C 示例收到令牌后再提示输入出厂 Auth Key。自动化运行时，将 `TUYA_DEVICE_AUTH_KEY` 提供给 C 示例进程。设备在尝试连接 MQTT 前保存凭据和 schema，并打印文件对应的区域码。
 
 ```sh
-python3 build-examples/tuya_openapi.py activation-token --uuid "DEVICE_UUID" --time-zone-id "Asia/Shanghai" | ./build-examples/cloud_activation_demo token "CA_PEM_PATH" "DEVICE_UUID" "PRODUCT_PID" build-examples/token-activation.json
+python3 build-examples/tuya_openapi.py activation-token --time-zone-id "Asia/Shanghai" | ./build-examples/cloud_activation_demo token "CA_PEM_PATH" "DEVICE_UUID" "PRODUCT_PID" build-examples/token-activation.json
 ```
 
 ## 加载凭据并连接 MQTT {#use-saved-credentials}

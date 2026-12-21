@@ -263,12 +263,12 @@ export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
 # 1. Obtain a Provisioning Token; prints the concatenated {region}{token}{secret}
 python3 build-examples/tuya_openapi.py activation-token \
-    --uuid "<uuid>" --time-zone-id "Asia/Shanghai"
+    --time-zone-id "Asia/Shanghai"
 
 # 2. The device activates with the Provisioning Token (the token is piped in;
 #    the factory Auth Key is prompted for when TUYA_DEVICE_AUTH_KEY is unset)
 python3 build-examples/tuya_openapi.py activation-token \
-    --uuid "<uuid>" --time-zone-id "Asia/Shanghai" \
+    --time-zone-id "Asia/Shanghai" \
     | ./build-examples/cloud_activation_demo token <ca.pem> <uuid> <product_key> \
         build-examples/token-activation.json
 ```
@@ -283,10 +283,12 @@ export TUYA_BASE_URL="https://openapi.tuyacn.com"
 # 1. Activate on the cloud and save the credentials (the script computes
 #    sign = HMAC_SHA256(uuid|time, authKey) internally; the factory Auth Key
 #    is prompted for when TUYA_DEVICE_AUTH_KEY is unset)
+#    For reactivation, add: --device-id "<previous_device_id>"
 python3 build-examples/tuya_openapi.py cloud-activate \
     --uuid "<uuid>" --product-key "<product_key>" \
     --sdk-full-ver "<sdk_full_ver>" --time-zone-id "Asia/Shanghai" \
     --output build-examples/activation.json
+# On success: Saved Activation result to <absolute_path>
 
 # 2. The device loads the credentials and connects directly with iot_client_init()
 ./build-examples/cloud_activation_demo init <region> <ca.pem> build-examples/activation.json

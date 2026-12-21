@@ -43,7 +43,7 @@ Replace `CA_PEM_PATH` with the path to a PEM CA file that can verify the Tuya TL
 
 `cloud-activate` calls `POST /v2.0/cloud/thing/device/open-sdk/active`. It signs `uuid|time` with the factory Auth Key using HMAC-SHA256, sends the signature in uppercase hexadecimal, and uses Unix milliseconds for `time`. [Activate an OpenSDK device](https://developer.tuya.com/cn/docs/cloud/4db62e17a7?id=Kg6wiibrgkawz)
 
-`--output` creates an owner-only credential file after successful Activation. Once the file is saved, [load the credentials and connect to MQTT](#use-saved-credentials).
+`--output` creates an owner-only credential file after successful Activation and prints its saved path. To reactivate a device that was previously activated but not reset, add `--device-id "the device ID from the previous Activation"`. Once the file is saved, [load the credentials and connect to MQTT](#use-saved-credentials).
 
 ```sh
 python3 build-examples/tuya_openapi.py cloud-activate --uuid "DEVICE_UUID" --product-key "PRODUCT_PID" --sdk-full-ver "SDK_FULL_VERSION" --time-zone-id "Asia/Shanghai" --output build-examples/activation.json
@@ -53,10 +53,10 @@ python3 build-examples/tuya_openapi.py cloud-activate --uuid "DEVICE_UUID" --pro
 
 `activation-token` calls `POST /v2.0/cloud/thing/device/open-sdk/token` and prints `{region}{token}{secret}`, the format expected by the SDK. The token is valid for 300 seconds. [Get an OpenSDK device Activation token](https://developer.tuya.com/cn/docs/cloud/026dc1f98c?id=Kg6wii0ipiltz)
 
-Run the entire command on one line. Use the same `DEVICE_UUID` on both sides of the pipe. In an interactive terminal, Python prompts for any missing cloud project credentials first, and the C example prompts for the factory Auth Key after receiving the token. For automation, provide `TUYA_DEVICE_AUTH_KEY` to the C process. The device saves its credentials and schema before attempting to connect to MQTT, and prints the region for that file.
+Run the entire command on one line. In an interactive terminal, Python prompts for any missing cloud project credentials first, and the C example prompts for the factory Auth Key after receiving the token. For automation, provide `TUYA_DEVICE_AUTH_KEY` to the C process. The device saves its credentials and schema before attempting to connect to MQTT, and prints the region for that file.
 
 ```sh
-python3 build-examples/tuya_openapi.py activation-token --uuid "DEVICE_UUID" --time-zone-id "Asia/Shanghai" | ./build-examples/cloud_activation_demo token "CA_PEM_PATH" "DEVICE_UUID" "PRODUCT_PID" build-examples/token-activation.json
+python3 build-examples/tuya_openapi.py activation-token --time-zone-id "Asia/Shanghai" | ./build-examples/cloud_activation_demo token "CA_PEM_PATH" "DEVICE_UUID" "PRODUCT_PID" build-examples/token-activation.json
 ```
 
 ## Load credentials and connect to MQTT {#use-saved-credentials}

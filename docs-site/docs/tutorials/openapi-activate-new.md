@@ -263,12 +263,12 @@ export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
 # 1. 获取配网 Token，直接输出拼接好的 {region}{token}{secret}
 python3 build-examples/tuya_openapi.py activation-token \
-    --uuid "<uuid>" --time-zone-id "Asia/Shanghai"
+    --time-zone-id "Asia/Shanghai"
 
 # 2. 设备端使用配网 Token 激活（管道传递 Token，
 #    出厂 Auth Key 未设置时提示输入，也可用 TUYA_DEVICE_AUTH_KEY）
 python3 build-examples/tuya_openapi.py activation-token \
-    --uuid "<uuid>" --time-zone-id "Asia/Shanghai" \
+    --time-zone-id "Asia/Shanghai" \
     | ./build-examples/cloud_activation_demo token <ca.pem> <uuid> <product_key> \
         build-examples/token-activation.json
 ```
@@ -282,10 +282,12 @@ export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
 # 1. 云端直接激活并保存凭据（脚本内部按 HMAC_SHA256(uuid|time, authKey) 计算 sign，
 #    出厂 Auth Key 未设置时提示输入，也可用 TUYA_DEVICE_AUTH_KEY）
+#    重新激活时，在以下命令中添加：--device-id "<previous_device_id>"
 python3 build-examples/tuya_openapi.py cloud-activate \
     --uuid "<uuid>" --product-key "<product_key>" \
     --sdk-full-ver "<sdk_full_ver>" --time-zone-id "Asia/Shanghai" \
     --output build-examples/activation.json
+# 成功后输出：Saved Activation result to <absolute_path>
 
 # 2. 设备端加载凭据，用 iot_client_init() 直连
 ./build-examples/cloud_activation_demo init <region> <ca.pem> build-examples/activation.json

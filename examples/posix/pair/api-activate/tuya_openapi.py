@@ -240,12 +240,13 @@ def cmd_cloud_activate(client, args):
             os.fsync(temporary.fileno())
         # Publish the complete private file without replacing a concurrent writer's result.
         os.link(temporary.name, path)
+        print(f"Saved Activation result to {path}")
     finally:
         os.unlink(temporary.name)
 
 
 def cmd_activation_token(client, args):
-    body = {"uuid": args.uuid, "time_zone_id": args.time_zone_id}
+    body = {"time_zone_id": args.time_zone_id}
     response = client.request("POST", "/v2.0/cloud/thing/device/open-sdk/token", body=body)
     result = activation_result(response)
     region, token, secret = (result.get(key) for key in ("region", "token", "secret"))
@@ -367,7 +368,6 @@ def main():
     p_activate.add_argument("--output", help="Save the result to a new private JSON file")
 
     p_token = sub.add_parser("activation-token", help="Issue an OpenSDK Activation token for the device")
-    p_token.add_argument("--uuid", required=True)
     p_token.add_argument("--time-zone-id", required=True)
 
     args = parser.parse_args()
