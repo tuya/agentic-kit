@@ -179,7 +179,7 @@ Response example:
 
 ### Sign calculation example {#方式二sign计算示例}
 
-The signature parameter format is `uuid|time`, keyed by the device's `authKey`, using HMAC-SHA256 and output as uppercase; `time` is a 13-digit millisecond timestamp. See the [signature algorithm examples](../guides/sign-algorithm-demo.md) for runnable samples in Python, Java, Go, and Node.js. `tuya_openapi.py open-sdk-active` already computes this signature internally; see [Running the examples](#方式二运行示例) for usage. In a real product, compute the signature on the developer's own cloud and never deliver `authKey` to devices.
+For the signing method, see the [signature algorithm examples](../guides/sign-algorithm-demo.md). `tuya_openapi.py cloud-activate` already computes this signature internally; see [Running the examples](#方式二运行示例) for usage. In a real product, compute the signature on the developer's own cloud and never deliver `authKey` to devices.
 
 ### Reactivation {#重新激活}
 
@@ -219,6 +219,7 @@ device_id, local_key, sec_key, schema, etc. saved by Method 2) and return to the
 | `TUYA_CLIENT_ID` | Tuya IoT Platform Access ID | `xwm........` |
 | `TUYA_CLIENT_SECRET` | Tuya IoT Platform Access Secret | `95f13d4a616d407a...` |
 | `TUYA_BASE_URL` | OpenAPI endpoint | `https://openapi.tuyacn.com` |
+| `TUYA_DEVICE_AUTH_KEY` | Device factory Auth Key (optional; the script prompts for it when unset) | `<authkey>` |
 
 `TUYA_BASE_URL` for each data center:
 
@@ -231,7 +232,14 @@ device_id, local_key, sec_key, schema, etc. saved by Method 2) and return to the
 
 ## Running the examples {#运行示例}
 
-`tuya_openapi.py` lives in `examples/posix/pair/api-activate/` and is copied next to the `activate_demo` binary at build time.
+The examples live in `examples/posix/pair/api-activate/`; after the build, `tuya_openapi.py` and the example binaries are all in `build-examples/`:
+
+```sh
+cmake -S examples/posix -B build-examples
+cmake --build build-examples --target activate_demo cloud_activation_demo
+```
+
+`<ca.pem>` is the path to the PEM CA file used to verify the Tuya cloud TLS certificate; see [TLS certificate verification](../guides/tls-cert-verification.md).
 
 ### Method 1: Get a Provisioning Token {#方式一运行示例}
 
@@ -240,27 +248,17 @@ export TUYA_CLIENT_ID="your_client_id"
 export TUYA_CLIENT_SECRET="your_secret"
 export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
-# One-shot script
-./build/activate-cloud-token-demo.sh
+# 1. Obtain a Provisioning Token; prints the concatenated {region}{token}{secret}
+python3 build-examples/tuya_openapi.py activation-token \
+    --uuid "<uuid>" --time-zone-id "Asia/Shanghai"
 
-# Or run step by step
-# 1. Obtain a Provisioning Token (prints token / secret / region / expire_time)
-python3 ./build/tuya_openapi.py open-sdk-token --time-zone-id "Asia/Shanghai"
-
-# 2. Device activates with the Provisioning Token; concatenate the complete $PAIRING_TOKEN: {region}{token}{secret}
-#    e.g. region=AY, token=H73H8u7A, secret=p4pX -> AYH73H8u7Ap4pX
-./build/activate_demo "$PAIRING_TOKEN" <uuid> <authkey> <product_key>
-
-# Unbind after activation and print binding status before and after the reset
-./build/activate_demo "$PAIRING_TOKEN" <uuid> <authkey> <product_key> --release
+# 2. The device activates with the Provisioning Token (the token is piped in;
+#    the factory Auth Key is prompted for when TUYA_DEVICE_AUTH_KEY is unset)
+python3 build-examples/tuya_openapi.py activation-token \
+    --uuid "<uuid>" --time-zone-id "Asia/Shanghai" \
+    | ./build-examples/cloud_activation_demo token <ca.pem> <uuid> <product_key> \
+        build-examples/token-activation.json
 ```
-
-`--release` queries cloud binding status before and after `iot_client_reset()`, printing
-`enable` (still bound), `reset` (unbound), or `reset_factory` (factory reset requested).
-A failed query prints its error code. After unbinding, the cloud may reject the old device
-credentials; the demo reports that query failure as returned. The final query calls
-`iot_get_binding_status()` with credentials saved before reset destroyed the original client.
-It does not create another client.
 
 ### Method 2: Direct Cloud Activation {#方式二运行示例}
 
@@ -269,21 +267,16 @@ export TUYA_CLIENT_ID="your_client_id"
 export TUYA_CLIENT_SECRET="your_secret"
 export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
-# One-shot script
-#    TODO: this script will be added later ./build/activate-cloud-active-demo.sh
+# 1. Activate on the cloud and save the credentials (the script computes
+#    sign = HMAC_SHA256(uuid|time, authKey) internally; the factory Auth Key
+#    is prompted for when TUYA_DEVICE_AUTH_KEY is unset)
+python3 build-examples/tuya_openapi.py cloud-activate \
+    --uuid "<uuid>" --product-key "<product_key>" \
+    --sdk-full-ver "<sdk_full_ver>" --time-zone-id "Asia/Shanghai" \
+    --output build-examples/activation.json
 
-# Or run step by step
-# 1. The developer's cloud calls the cloud activation API; the script computes
-#    sign = HMAC_SHA256(uuid|time, authKey) internally
-python3 ./build/tuya_openapi.py open-sdk-active \
-    --uuid <uuid> --authkey <authkey> \
-    --product-key <product_key> --sdk-full-ver <sdk_full_ver> \
-    --time-zone-id "Asia/Shanghai"
-
-# 2. Deliver and persist the returned device_id / local_key / sec_key / region / schema / schema_id
-#    to the device, which connects directly with iot_client_init()
-#    Device-side reference
-#    TODO: this script will be added later ./build/dp_management_demo <device_id> <sec_key> <local_key> <schema_id>
+# 2. The device loads the credentials and connects directly with iot_client_init()
+./build-examples/cloud_activation_demo init <region> <ca.pem> build-examples/activation.json
 ```
 
 ## Notes {#注意事项}

@@ -179,7 +179,7 @@ sidebar_position: 7
 
 ### sign 计算示例 {#方式二sign计算示例}
 
-签名方式参考： [签名算法示例](../guides/sign-algorithm-demo.md)。`tuya_openapi.py open-sdk-active` 已内置该签名计算，具体使用方式见[运行示例](#方式二运行示例)。实际产品中应在开发者自己的云端完成签名，不要将 `authKey` 下发到设备。
+签名方式参考： [签名算法示例](../guides/sign-algorithm-demo.md)。`tuya_openapi.py cloud-activate` 已内置该签名计算，具体使用方式见[运行示例](#方式二运行示例)。实际产品中应在开发者自己的云端完成签名，不要将 `authKey` 下发到设备。
 
 ### 重新激活 {#重新激活}
 
@@ -219,6 +219,7 @@ device_id、local_key、sec_key、schema 等），重新进入待配网状态。
 | `TUYA_CLIENT_ID` | 涂鸦 IoT 平台的 Access ID | `xwm........` |
 | `TUYA_CLIENT_SECRET` | 涂鸦 IoT 平台的 Access Secret | `95f13d4a616d407a...` |
 | `TUYA_BASE_URL` | OpenAPI 地址 | `https://openapi.tuyacn.com` |
+| `TUYA_DEVICE_AUTH_KEY` | 设备出厂 Auth Key（可选，未设置时脚本会提示输入） | `<authkey>` |
 
 不同数据中心对应的 `TUYA_BASE_URL`：
 
@@ -231,7 +232,14 @@ device_id、local_key、sec_key、schema 等），重新进入待配网状态。
 
 ## 运行示例 {#运行示例}
 
-`tuya_openapi.py` 位于 `examples/posix/pair/api-activate/`，构建后拷贝到 `activate_demo` 同目录。
+示例位于 `examples/posix/pair/api-activate/`，构建后 `tuya_openapi.py` 和示例二进制都位于 `build-examples/` 目录下：
+
+```sh
+cmake -S examples/posix -B build-examples
+cmake --build build-examples --target activate_demo cloud_activation_demo
+```
+
+`<ca.pem>` 为用于验证涂鸦云 TLS 证书的 CA 证书路径，参见 [TLS 证书验证](../guides/tls-cert-verification.md)。
 
 ### 方式一：获取配网 Token {#方式一运行示例}
 
@@ -240,26 +248,17 @@ export TUYA_CLIENT_ID="your_client_id"
 export TUYA_CLIENT_SECRET="your_secret"
 export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
-# 一键脚本
-./build/activate-cloud-token-demo.sh
+# 1. 获取配网 Token，直接输出拼接好的 {region}{token}{secret}
+python3 build-examples/tuya_openapi.py activation-token \
+    --uuid "<uuid>" --time-zone-id "Asia/Shanghai"
 
-# 或分步执行
-# 1. 获取配网 Token（输出 token / secret / region / expire_time）
-python3 ./build/tuya_openapi.py open-sdk-token --time-zone-id "Asia/Shanghai"
-
-# 2. 设备端使用配网 Token 激活，拼接完整 $PAIRING_TOKEN：{region}{token}{secret}
-#    例如 region=AY、token=H73H8u7A、secret=p4pX -> AYH73H8u7Ap4pX
-./build/activate_demo "$PAIRING_TOKEN" <uuid> <authkey> <product_key>
-
-# 激活后主动解绑，并查询、输出解绑前后的绑定状态
-./build/activate_demo "$PAIRING_TOKEN" <uuid> <authkey> <product_key> --release
+# 2. 设备端使用配网 Token 激活（管道传递 Token，
+#    出厂 Auth Key 未设置时提示输入，也可用 TUYA_DEVICE_AUTH_KEY）
+python3 build-examples/tuya_openapi.py activation-token \
+    --uuid "<uuid>" --time-zone-id "Asia/Shanghai" \
+    | ./build-examples/cloud_activation_demo token <ca.pem> <uuid> <product_key> \
+        build-examples/token-activation.json
 ```
-
-`--release` 会在调用 `iot_client_reset()` 前后各查询一次云端绑定状态，输出
-`enable`（仍绑定）、`reset`（已解绑）或 `reset_factory`（恢复出厂请求）。
-查询失败时输出实际错误码；解绑后云端可能已不再接受旧设备凭证，此时也会如实输出查询失败。
-解绑后的查询使用提前保存的设备凭证调用 `iot_get_binding_status()`，原 client 已被 reset 释放，
-无需重新创建 client。
 
 ### 方式二：云端直接激活 {#方式二运行示例}
 
@@ -268,20 +267,15 @@ export TUYA_CLIENT_ID="your_client_id"
 export TUYA_CLIENT_SECRET="your_secret"
 export TUYA_BASE_URL="https://openapi.tuyacn.com"
 
-# 一键脚本
-#    TODO-TODO这个运行示例脚本后续补充 ./build/activate-cloud-active-demo.sh
+# 1. 云端直接激活并保存凭据（脚本内部按 HMAC_SHA256(uuid|time, authKey) 计算 sign，
+#    出厂 Auth Key 未设置时提示输入，也可用 TUYA_DEVICE_AUTH_KEY）
+python3 build-examples/tuya_openapi.py cloud-activate \
+    --uuid "<uuid>" --product-key "<product_key>" \
+    --sdk-full-ver "<sdk_full_ver>" --time-zone-id "Asia/Shanghai" \
+    --output build-examples/activation.json
 
-# 或分步执行
-# 1. 开发者云端调用云激活接口，脚本内部按 HMAC_SHA256(uuid|time, authKey) 计算 sign
-python3 ./build/tuya_openapi.py open-sdk-active \
-    --uuid <uuid> --authkey <authkey> \
-    --product-key <product_key> --sdk-full-ver <sdk_full_ver> \
-    --time-zone-id "Asia/Shanghai"
-
-# 2. 将返回的 device_id / local_key / sec_key / region / schema / schema_id
-#    下发并持久化到设备，设备端用 iot_client_init() 直连
-#    设备侧参考
-#    TODO-TODO这个运行示例脚本后续补充  ./build/dp_management_demo <device_id> <sec_key> <local_key> <schema_id>
+# 2. 设备端加载凭据，用 iot_client_init() 直连
+./build-examples/cloud_activation_demo init <region> <ca.pem> build-examples/activation.json
 ```
 
 ## 注意事项 {#注意事项}
