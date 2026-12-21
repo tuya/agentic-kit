@@ -7,15 +7,15 @@ sidebar_position: 7
 # OpenAPI Provisioning
 
 :::tip
-You need to subscribe to the Cloud-based Device Activation Service and create a cloud project with the Device enrollment method set to **Support cloud activation**. First follow [Create an App and Cloud Project](../guides/create-cloud-project.md) and complete only the first 4 steps: subscribe to the Cloud-based Device Activation Service, open Cloud Project Management, select **Support cloud activation** as the Device enrollment method when creating the cloud project, and obtain the Client ID and Client Secret. You do not need to create an App.
+Before using OpenAPI provisioning, subscribe to the **Cloud-based Device Activation Service** and create a cloud project with **Support cloud activation** selected as the Device enrollment method. Follow the first four steps in [Create an App and Cloud Project](../guides/create-cloud-project.md) to obtain a `Client ID` and `Client Secret`; you do not need to create an App.
 :::
 
-This page introduces two ways to provision and activate devices through the Tuya OpenAPI. Both approaches let you retain your existing App, user system, and provisioning experience. Developers can interact with devices through their own App, Bluetooth, a LAN, or another established channel, without depending on the Tuya App or Tuya user system.
+This page introduces two ways to provision and activate devices through the Tuya OpenAPI. Both approaches let you retain your existing App, user system, and provisioning experience. Developers can use their own App and existing device communication methods to provision and activate devices, without depending on the Tuya App or Tuya user system.
 
-Choose an approach based on the manufacturing process and the server responsibilities:
+Choose the approach that best fits your situation:
 
-- **Method 1: Get a Provisioning Token**—suitable when the manufacturing process supports flashing Tuya device authorization codes. The developer's server calls the OpenAPI to obtain a Provisioning Token and delivers it to the device through an established channel. The device uses its flashed authorization code and the Token to activate with the Tuya cloud.
-- **Method 2: Direct Cloud Activation**—suitable when devices have a mature IoT authentication system and an existing backend, and the existing manufacturing process should be retained. Devices do not need an additional flashed Tuya device authorization code. The developer's server maintains the mapping between device identities and Tuya authorization information; when a device requests Activation, the server calls the OpenAPI to activate it and returns the device credentials and related information to the device.
+- **Method 1: Get a Provisioning Token**—suitable when a Tuya device authorization code can be provisioned on the device. The developer's server calls the OpenAPI to obtain a Provisioning Token and delivers it to the device through an established channel. The device uses its provisioned authorization code and the Token to activate with the Tuya cloud.
+- **Method 2: Direct Cloud Activation**—suitable when devices have a mature IoT authentication system and an existing backend, and the existing device authentication flow should be retained. Devices do not need an additional provisioned Tuya device authorization code. Developers maintain the mapping between device identities and Tuya authorization information on their server; when a device requests Activation, the server calls the OpenAPI to activate it and returns the device credentials and related information to the device.
 
 ## Method 1: Get a Provisioning Token {#方式一获取配网token}
 
@@ -44,9 +44,9 @@ sequenceDiagram
 
 ### Key considerations
 
-- **Flashing device identity information**: During manufacturing, devices must be flashed with a device UUID and authorization code (Auth Key). This information enables a device to initiate Activation with the Tuya cloud; the developer's server does not need to maintain Tuya authorization information for each device.
+- **Provisioning device identity information**: Before the device leaves the factory, provision its UUID and authorization code (Auth Key) so that it can initiate Activation with the Tuya cloud.
 
-- **Delivering the Provisioning Token**: After a user initiates Activation in the developer App, the developer's server calls the OpenAPI for the target Tuya data center to obtain a Provisioning Token. The selected OpenAPI data center determines the Tuya data center where the device is ultimately activated and connected. The server concatenates the returned `region`, `token`, and `secret` as `{region}{token}{secret}`, then the App delivers the complete Token to the device through an established channel.
+- **Delivering the Provisioning Token**: After a user initiates Activation in the developer App, the developer's server calls the OpenAPI for the target Tuya data center to obtain a Provisioning Token. The server concatenates the returned `region`, `token`, and `secret` as `{region}{token}{secret}`, then the App delivers the complete Token to the device through an established channel. **Note:** The selected OpenAPI data center determines where the device is ultimately activated and connected.
 
 - **Completing Activation on the device**: After receiving the complete Token and connecting to the network, the device calls `iot_client_init_on_boarding_with_token()` to complete Activation. The SDK uses the flashed device UUID and authorization code to communicate with the Tuya cloud. After successful Activation, the device receives the credentials required to connect to the Tuya cloud.
 
@@ -121,7 +121,7 @@ sequenceDiagram
 
 ### Key considerations
 
-- **Retaining the existing manufacturing process**: Devices do not need an additional flashed Tuya device authorization code. They can continue to use their existing device identity information, authentication mechanism, and manufacturing process.
+- **Retaining the existing device authentication flow**: Devices do not need an additional provisioned Tuya device authorization code and can continue to use their existing device identity information and authentication mechanism.
 
 - **Server-side Activation**: The developer's server maintains the mapping between device identities and Tuya authorization information. When a device requests Activation, the server first verifies its identity through the existing mechanism, then calls the OpenAPI for the target Tuya data center to activate the device. Tuya authorization information and OpenAPI signature calculation remain on the server.
 
@@ -225,7 +225,20 @@ device_id, local_key, sec_key, schema, etc. saved by Method 2) and return to the
 
 > Reference: [Restore Factory Defaults](https://developer.tuya.com/en/docs/cloud/187da401c3?id=Kcp5pqcrmyo21)
 
-## Environment configuration {#环境配置}
+## Running the examples {#运行示例}
+
+### Build the examples
+
+The examples live in `examples/posix/pair/api-activate/`; after the build, `tuya_openapi.py` and the example binaries are all in `build-examples/`:
+
+```sh
+cmake -S examples/posix -B build-examples
+cmake --build build-examples --target activate_demo cloud_activation_demo
+```
+
+`<ca.pem>` is the path to the PEM CA file used to verify the Tuya cloud TLS certificate; see [TLS certificate verification](../guides/tls-cert-verification.md).
+
+### Environment configuration {#环境配置}
 
 | Environment variable | Description | Example |
 |----------|------|------|
@@ -242,17 +255,6 @@ device_id, local_key, sec_key, schema, etc. saved by Method 2) and return to the
 | US West | `https://openapi.tuyaus.com` |
 | Europe | `https://openapi.tuyaeu.com` |
 | India | `https://openapi.tuyain.com` |
-
-## Running the examples {#运行示例}
-
-The examples live in `examples/posix/pair/api-activate/`; after the build, `tuya_openapi.py` and the example binaries are all in `build-examples/`:
-
-```sh
-cmake -S examples/posix -B build-examples
-cmake --build build-examples --target activate_demo cloud_activation_demo
-```
-
-`<ca.pem>` is the path to the PEM CA file used to verify the Tuya cloud TLS certificate; see [TLS certificate verification](../guides/tls-cert-verification.md).
 
 ### Method 1: Get a Provisioning Token {#方式一运行示例}
 
