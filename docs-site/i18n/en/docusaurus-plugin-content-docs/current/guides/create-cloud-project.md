@@ -84,4 +84,4 @@ After completing these steps, you will have the values for the following environ
 | `TUYA_BASE_URL` | Selected according to the data center, such as `https://openapi.tuyacn.com` |
 | `SCHEMA` | The App's schema identifier |
 
-Once these parameters are configured, follow the [OpenAPI Provisioning](../tutorials/openapi-activate.md) tutorial to complete device Activation.
+Once these parameters are configured, follow the [OpenAPI Provisioning](../tutorials/openapi-activate-new.md) tutorial to complete device Activation.

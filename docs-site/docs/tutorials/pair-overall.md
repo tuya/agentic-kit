@@ -15,9 +15,9 @@ sidebar_position: 1
 | Token 来源 | App 二维码中 | 云端 MQTT 推送 | OpenAPI 返回 | App BLE 传递 |
 | 网络信息传递 | 二维码含 WiFi 凭据 | 设备需自行联网 | 设备需自行联网 | BLE 传递 WiFi 凭据 |
 | 适用场景 | 带摄像头的设备 | 带屏设备 | 无 App / 不用 Tuya App SDK 的 App | 支持 BLE 的设备 |
-| 对应教程 | [设备扫码配网](./scan-by-device.md) | [App 扫码配网](./scan-by-app.md) | [OpenAPI 配网](./openapi-activate.md) | [BLE 配网](./pair-by-ble.md) |
+| 对应教程 | [设备扫码配网](./scan-by-device.md) | [App 扫码配网](./scan-by-app.md) | [OpenAPI 配网](./openapi-activate-new.md) | [BLE 配网](./pair-by-ble.md) |
 
-对于已联网的 OpenSDK 设备，获得云激活服务授权的云项目也可以直接激活设备，或为设备签发激活 token。参见 [OpenSDK 设备云激活](./cloud-activation.md)。
+对于已联网的 OpenSDK 设备，获得云激活服务授权的云项目也可以直接激活设备，或为设备签发激活 Token。参见 [OpenAPI 配网](./openapi-activate-new.md)。
 
 激活成功后，云端会为设备分配 `devid`、`secret_key`、`local_key`，后续使用 AI SDK 时均需使用这三个字段。
 

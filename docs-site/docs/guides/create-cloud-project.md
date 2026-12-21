@@ -83,4 +83,4 @@ export SCHEMA="你的 App Schema"
 | `TUYA_BASE_URL` | 根据数据中心选择，如 `https://openapi.tuyacn.com` |
 | `SCHEMA` | App 的 schema 标识 |
 
-配置好这些参数后，即可按照 [OpenAPI 配网](../tutorials/openapi-activate.md) 教程完成设备激活。
+配置好这些参数后，即可按照 [OpenAPI 配网](../tutorials/openapi-activate-new.md) 教程完成设备激活。
