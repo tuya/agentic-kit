@@ -19,29 +19,38 @@ sidebar_position: 7
 
 此时可以通过涂鸦 OpenAPI 完成设备配网：
 
-- **方式一：获取配网 Token** —— 设备已经烧录授权码，服务端调用 OpenAPI 获取配网 Token 并交给设备，设备调用涂鸦云完成激活。
+- **方式一：获取配网 Token** —— 设备需要烧录授权码，服务端调用 OpenAPI 获取配网 Token 并交给设备，设备调用涂鸦云完成激活。
 - **方式二：云端直接激活** —— 设备无需烧录授权码，适合已有 IoT 平台和设备连接认证体系、授权码由自己平台管理的开发者。服务端调用 OpenAPI 直接激活设备，将返回的 `device_id`、`local_key`、`sec_key` 等凭证下发给设备，设备直接连接涂鸦云。
 
 ## 方式一：获取配网 Token {#方式一获取配网token}
 
 ### 适用选型场景 {#方式一适用选型场景}
 
-- 设备在产线已烧录授权码。
+- 设备需要烧录授权码。
 - 不想在涂鸦云中创建和管理用户。
 - 开发者服务端只需一次 OpenAPI 调用即可获取配网 Token，然后通过任意方式（串口、蓝牙、HTTP 等）将 Token 传递给设备，设备调用 `iot_client_init_on_boarding_with_token()` 即可完成激活。
 
 ### 流程 {#方式一流程}
 
-```
-[服务端 / 脚本]                                          [设备端]
-    |  1. POST /v2.0/cloud/thing/device/open-sdk/token       |
-    |     (获取 token, secret, region, expire_time)          |
-    |                                                        |
-    |  2. 拼接 {region}{token}{secret}                       |
-    |     传递给设备 --------------------------------------->|
-    |                                                        |
-    |                              3. iot_client_init_on_boarding_with_token()
-    |                                 (用 token 激活设备)
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 用户
+    participant App as 开发者 App
+    participant Cloud as 开发者云
+    participant Device as 设备
+    participant Tuya as 涂鸦云
+
+    User->>App: 发起设备激活
+    App->>Cloud: 请求激活 Token
+    Cloud->>Tuya: 调用 POST /v2.0/cloud/thing/device/open-sdk/token
+    Tuya-->>Cloud: 返回 Token
+    Cloud-->>App: 返回 Token
+    App->>Device: 下发 Token
+
+    Device->>Tuya: Token + 授权码，完成激活
+    Tuya-->>Device: 返回设备三元组
+    Device->>Tuya: 设备上线
 ```
 
 ### API 参数与返回 {#方式一api参数与返回}
@@ -102,16 +111,20 @@ sidebar_position: 7
 
 ### 流程 {#方式二流程}
 
-```
-[服务端 / 脚本]                                          [设备端]
-    |  1. 使用平台保存的 uuid / authKey 计算 sign            |
-    |                                                        |
-    |  2. POST /v2.0/cloud/thing/device/open-sdk/active      |
-    |     (获取 device_id, local_key, sec_key, schema, region)
-    |                                                        |
-    |     3. 通过平台自有通道下发凭证 ---------------------->|
-    |                                                        |
-    |                          4. iot_client_init() 直接连接涂鸦云（TODO-TODO这个运行示例脚本后续补充）
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Device as 设备
+    participant Cloud as 开发者云
+    participant Tuya as 涂鸦云
+
+    Device->>Cloud: 请求激活设备
+    Note over Cloud: 使用保存的 uuid / authKey 计算 sign
+    Cloud->>Tuya: 调用 POST /v2.0/cloud/thing/device/open-sdk/active
+    Tuya-->>Cloud: 返回设备三元组
+    Cloud-->>Device: 返回设备三元组
+
+    Device->>Tuya: 设备上线
 ```
 
 ### API 参数与返回 {#方式二api参数与返回}
@@ -125,7 +138,7 @@ sidebar_position: 7
 | `uuid` | string | 是 | 设备 UUID |
 | `product_key` | string | 是 | 产品 ID（PID） |
 | `sdk_full_ver` | string | 是 | 设备 SDK 版本，如 `agentic-kit_0.5.0` |
-| `sign` | string | 是 | 签名：参考-[签名算法示例](../guides/sign-algorithm-demo.md) |
+| `sign` | string | 是 | 签名：参考[签名算法示例](../guides/sign-algorithm-demo.md) |
 | `time` | long | 是 | 13 位毫秒时间戳，即 sign 签名中使用的 time，⚠️注意：取当前时间戳，5分钟内有效 |
 | `device_id` | string | 否 | ⚠️注意：设备UUID已成功激活过且未调用设备重置，再次重新激活必须传入，否则返回“已激活”错误(错误码：2605) |
 | `soft_ver` | string | 否 | 固件版本，默认 `1.0.0` |

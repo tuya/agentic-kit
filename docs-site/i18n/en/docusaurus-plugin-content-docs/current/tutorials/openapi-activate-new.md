@@ -19,29 +19,38 @@ device manufacturers may:
 
 In these cases, you can provision devices through the Tuya OpenAPI:
 
-- **Method 1: Get a Provisioning Token** — devices are already flashed with an authorization code. The server calls the OpenAPI to obtain a Provisioning Token and passes it to the device, which completes Activation with the Tuya cloud.
+- **Method 1: Get a Provisioning Token** — devices need a flashed authorization code. The server calls the OpenAPI to obtain a Provisioning Token and passes it to the device, which completes Activation with the Tuya cloud.
 - **Method 2: Direct Cloud Activation** — devices need no flashed authorization code; this suits developers who already have an IoT platform and device connection/authentication system, with authorization codes managed by their own platform. The server calls the OpenAPI to activate the device directly and delivers the returned `device_id`, `local_key`, `sec_key`, and other credentials to the device, which connects to the Tuya cloud directly.
 
 ## Method 1: Get a Provisioning Token {#方式一获取配网token}
 
 ### Suitable scenarios {#方式一适用选型场景}
 
-- Devices are already flashed with an authorization code at the factory;
+- Devices need a flashed authorization code;
 - No need to create and manage users in the Tuya cloud;
 - The developer's server only needs one OpenAPI call to obtain a Provisioning Token, then passes the Token to the device by any means (serial port, Bluetooth, HTTP, etc.); the device calls `iot_client_init_on_boarding_with_token()` to complete Activation.
 
 ### Flow {#方式一流程}
 
-```
-[Server / script]                                     [Device]
-    |  1. POST /v2.0/cloud/thing/device/open-sdk/token   |
-    |     (obtain token, secret, region, expire_time)    |
-    |                                                    |
-    |  2. Concatenate {region}{token}{secret}            |
-    |     Pass to device ------------------------------->|
-    |                                                    |
-    |                              3. iot_client_init_on_boarding_with_token()
-    |                                 (activate the device with the token)
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as User
+    participant App as Developer App
+    participant Cloud as Developer cloud
+    participant Device as Device
+    participant Tuya as Tuya cloud
+
+    User->>App: Initiate device Activation
+    App->>Cloud: Request the Activation token
+    Cloud->>Tuya: POST /v2.0/cloud/thing/device/open-sdk/token
+    Tuya-->>Cloud: Returns the token
+    Cloud-->>App: Returns the token
+    App->>Device: Deliver the token
+
+    Device->>Tuya: Token + authorization code, completes Activation
+    Tuya-->>Device: Returns the device triple
+    Device->>Tuya: Device comes online
 ```
 
 ### API parameters and response {#方式一api参数与返回}
@@ -95,23 +104,27 @@ The device-side `iot_client_init_on_boarding_with_token()` automatically parses 
 
 ### Suitable scenarios {#方式二适用选型场景}
 
-- Devices need no flashed authorization code; the developer already has a mature IoT platform and device connection/authentication system, with device identity and authorization codes managed by the developer's own platform.
+- Devices need no flashed authorization code; the developer has its own IoT platform and device connection/authentication system, with device identity and authorization codes managed by its own platform.
 - Activation timing, retries, reactivation, and business logic should be fully controlled and managed by the developer's own platform.
 - Devices only need to receive `device_id`, `local_key`, `sec_key`, and other credentials from their own platform and connect directly to the Tuya cloud; no extra activation request is made from the device.
 - No need to create and manage users in the Tuya cloud.
 
 ### Flow {#方式二流程}
 
-```
-[Server / script]                                     [Device]
-    |  1. Compute sign with uuid / authKey stored on the platform
-    |                                                    |
-    |  2. POST /v2.0/cloud/thing/device/open-sdk/active  |
-    |     (obtain device_id, local_key, sec_key, schema, region)
-    |                                                    |
-    |     3. Deliver credentials via own channel ------->|
-    |                                                    |
-    |                          4. iot_client_init() connects to the Tuya cloud directly (TODO: this script will be added later)
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Device as Device
+    participant Cloud as Developer cloud
+    participant Tuya as Tuya cloud
+
+    Device->>Cloud: Request device Activation
+    Note over Cloud: Compute sign with the stored uuid / authKey
+    Cloud->>Tuya: POST /v2.0/cloud/thing/device/open-sdk/active
+    Tuya-->>Cloud: Returns the device triple
+    Cloud-->>Device: Returns the device triple
+
+    Device->>Tuya: Device comes online
 ```
 
 ### API parameters and response {#方式二api参数与返回}
@@ -125,8 +138,8 @@ Request parameters (body):
 | `uuid` | string | Yes | Device UUID |
 | `product_key` | string | Yes | Product ID (PID) |
 | `sdk_full_ver` | string | Yes | Device SDK version, e.g. `agentic-kit_0.5.0` |
-| `sign` | string | Yes | Signature: `HMAC_SHA256(uuid\|time, authKey).toUpperCase()`, result in uppercase; see the [signature algorithm examples](../guides/sign-algorithm-demo.md) |
-| `time` | long | Yes | 13-digit millisecond timestamp; the `time` used in the `sign` signature |
+| `sign` | string | Yes | Signature: see the [signature algorithm examples](../guides/sign-algorithm-demo.md) |
+| `time` | long | Yes | 13-digit millisecond timestamp; the `time` used in the `sign` signature. ⚠️ Note: use the current timestamp — it is valid for 5 minutes |
 | `device_id` | string | No | ⚠️ Note: required when the device UUID has already been activated and no device reset has been performed; reactivation must pass it, otherwise the API returns an "already activated" error (error code: 2605) |
 | `soft_ver` | string | No | Firmware version; defaults to `1.0.0` |
 | `time_zone_id` | string | No | Device time zone ID in IANA format, e.g. `Asia/Shanghai` |
