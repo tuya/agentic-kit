@@ -10,7 +10,7 @@ sidebar_position: 7
 Before using OpenAPI provisioning, subscribe to the **Cloud-based Device Activation Service** and create a cloud project with **Support cloud activation** selected as the Device enrollment method. Follow the first four steps in [Create an App and Cloud Project](../guides/create-cloud-project.md) to obtain a `Client ID` and `Client Secret`; you do not need to create an App.
 :::
 
-This page introduces two ways to provision and activate devices through the Tuya OpenAPI. Both approaches let you retain your existing App, user system, and provisioning experience. Developers can use their own App and existing device communication methods to provision and activate devices, without depending on the Tuya App or Tuya user system.
+This page introduces two ways to connect devices to the Tuya cloud through the Tuya OpenAPI. Both approaches let you retain your existing App, user system, and provisioning experience. Developers can use their own App and existing device communication methods to connect devices, without depending on the Tuya App or Tuya user system.
 
 Choose the approach that best fits your situation:
 
