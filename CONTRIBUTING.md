@@ -30,8 +30,9 @@ conventions, and domain language this project expects.
   cmake --build build -j4
   ctest --test-dir build --output-on-failure --no-tests=error --timeout 180
   ```
-- For any user-visible change, add a `## [Unreleased]` entry to
-  [CHANGELOG.md](CHANGELOG.md) with the PR/MR link.
+- For any user-visible change, add an entry under `## [Unreleased]` in
+  [CHANGELOG.md](CHANGELOG.md) with a plain-text `GitLab MR !N` reference.
+  For GitHub-origin contributions, also include `GitHub PR #N`.
 
 ## Submitting
 

@@ -164,7 +164,7 @@ int tuya_ble_prov_tx_ready(tuya_ble_prov_state_t *state)
             state->tx_started_ms = state->now_ms;
         }
     }
-    tuya_ble_prov_flush_credentials(state);
+    tuya_ble_prov_flush_pending(state);
     return 0;
 }
 
