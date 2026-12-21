@@ -10,27 +10,16 @@ sidebar_position: 7
 You need to subscribe to the Cloud-based Device Activation Service and create a cloud project with the Device enrollment method set to **Support cloud activation**. First follow [Create an App and Cloud Project](../guides/create-cloud-project.md) and complete only the first 4 steps: subscribe to the Cloud-based Device Activation Service, open Cloud Project Management, select **Support cloud activation** as the Device enrollment method when creating the cloud project, and obtain the Client ID and Client Secret. You do not need to create an App.
 :::
 
-This page introduces two ways to provision devices through the Tuya OpenAPI, **neither of which depends on the Tuya App**.
-The first two provisioning methods both require users to install and use the Tuya App to complete QR-code provisioning. However, in some scenarios,
-device manufacturers may:
+This page introduces two ways to provision and activate devices through the Tuya OpenAPI. Both approaches let you retain your existing App, user system, and provisioning experience. Developers can interact with devices through their own App, Bluetooth, a LAN, or another established channel, without depending on the Tuya App or Tuya user system.
 
-- Have their own App or backend system and do not want to depend on the Tuya App
-- Have devices with neither a screen nor a camera
+Choose an approach based on the manufacturing process and the server responsibilities:
 
-In these cases, you can provision devices through the Tuya OpenAPI:
-
-- **Method 1: Get a Provisioning Token** — devices need a flashed authorization code. The server calls the OpenAPI to obtain a Provisioning Token and passes it to the device, which completes Activation with the Tuya cloud.
-- **Method 2: Direct Cloud Activation** — devices need no flashed authorization code; this suits developers who already have an IoT platform and device connection/authentication system, with authorization codes managed by their own platform. The server calls the OpenAPI to activate the device directly and delivers the returned `device_id`, `local_key`, `sec_key`, and other credentials to the device, which connects to the Tuya cloud directly.
+- **Method 1: Get a Provisioning Token**—suitable when the manufacturing process supports flashing Tuya device authorization codes. The developer's server calls the OpenAPI to obtain a Provisioning Token and delivers it to the device through an established channel. The device uses its flashed authorization code and the Token to activate with the Tuya cloud.
+- **Method 2: Direct Cloud Activation**—suitable when devices have a mature IoT authentication system and an existing backend, and the existing manufacturing process should be retained. Devices do not need an additional flashed Tuya device authorization code. The developer's server maintains the mapping between device identities and Tuya authorization information; when a device requests Activation, the server calls the OpenAPI to activate it and returns the device credentials and related information to the device.
 
 ## Method 1: Get a Provisioning Token {#方式一获取配网token}
 
-### Suitable scenarios {#方式一适用选型场景}
-
-- Devices need a flashed authorization code;
-- No need to create and manage users in the Tuya cloud;
-- The developer's server only needs one OpenAPI call to obtain a Provisioning Token, then passes the Token to the device by any means (serial port, Bluetooth, HTTP, etc.); the device calls `iot_client_init_on_boarding_with_token()` to complete Activation.
-
-### Flow {#方式一流程}
+### Typical flow {#方式一流程}
 
 ```mermaid
 sequenceDiagram
@@ -49,9 +38,17 @@ sequenceDiagram
     App->>Device: Deliver the token
 
     Device->>Tuya: Token + authorization code, completes Activation
-    Tuya-->>Device: Returns the device triple
+    Tuya-->>Device: Returns device credentials
     Device->>Tuya: Device comes online
 ```
+
+### Key considerations
+
+- **Flashing device identity information**: During manufacturing, devices must be flashed with a device UUID and authorization code (Auth Key). This information enables a device to initiate Activation with the Tuya cloud; the developer's server does not need to maintain Tuya authorization information for each device.
+
+- **Delivering the Provisioning Token**: After a user initiates Activation in the developer App, the developer's server calls the OpenAPI for the target Tuya data center to obtain a Provisioning Token. The selected OpenAPI data center determines the Tuya data center where the device is ultimately activated and connected. The server concatenates the returned `region`, `token`, and `secret` as `{region}{token}{secret}`, then the App delivers the complete Token to the device through an established channel.
+
+- **Completing Activation on the device**: After receiving the complete Token and connecting to the network, the device calls `iot_client_init_on_boarding_with_token()` to complete Activation. The SDK uses the flashed device UUID and authorization code to communicate with the Tuya cloud. After successful Activation, the device receives the credentials required to connect to the Tuya cloud.
 
 ### API parameters and response {#方式一api参数与返回}
 
@@ -102,30 +99,33 @@ The device-side `iot_client_init_on_boarding_with_token()` automatically parses 
 
 ## Method 2: Direct Cloud Activation {#方式二云端直接激活}
 
-### Suitable scenarios {#方式二适用选型场景}
-
-- Devices need no flashed authorization code; the developer has its own IoT platform and device connection/authentication system, with device identity and authorization codes managed by its own platform.
-- Activation timing, retries, reactivation, and business logic should be fully controlled and managed by the developer's own platform.
-- Devices only need to receive `device_id`, `local_key`, `sec_key`, and other credentials from their own platform and connect directly to the Tuya cloud; no extra activation request is made from the device.
-- No need to create and manage users in the Tuya cloud.
-
-### Flow {#方式二流程}
+### Typical flow {#方式二流程}
 
 ```mermaid
 sequenceDiagram
     autonumber
+    actor User as User
+    participant App as Developer App
     participant Device as Device
     participant Cloud as Developer cloud
     participant Tuya as Tuya cloud
 
-    Device->>Cloud: Request device Activation
-    Note over Cloud: Compute sign with the stored uuid / authKey
+    User->>App: Initiate device Activation
+    App->>Device: Send activation instruction
+    Device->>Cloud: Request Activation
     Cloud->>Tuya: POST /v2.0/cloud/thing/device/open-sdk/active
-    Tuya-->>Cloud: Returns the device triple
-    Cloud-->>Device: Returns the device triple
-
-    Device->>Tuya: Device comes online
+    Tuya-->>Cloud: Returns device credentials
+    Cloud-->>Device: Deliver device credentials
+    Device->>Tuya: Connect using device credentials
 ```
+
+### Key considerations
+
+- **Retaining the existing manufacturing process**: Devices do not need an additional flashed Tuya device authorization code. They can continue to use their existing device identity information, authentication mechanism, and manufacturing process.
+
+- **Server-side Activation**: The developer's server maintains the mapping between device identities and Tuya authorization information. When a device requests Activation, the server first verifies its identity through the existing mechanism, then calls the OpenAPI for the target Tuya data center to activate the device. Tuya authorization information and OpenAPI signature calculation remain on the server.
+
+- **Loading and saving device credentials**: The server delivers the Activation response's `device_id`, `local_key`, `sec_key`, `region`, `schema_id`, `schema`, and other information to the device. The device must persist this Activation information. On subsequent startups, it uses the saved information to call `iot_client_init()` and connects directly to the Tuya cloud without activating again.
 
 ### API parameters and response {#方式二api参数与返回}
 

@@ -10,27 +10,16 @@ sidebar_position: 7
 需要订阅云激活设备服务，创建云项目并将设备注册方式勾选支持云激活。请先参考 [创建 App 和云项目](../guides/create-cloud-project.md) 仅需完成前 4 步即可：订阅云激活设备服务、进入云项目管理、创建云项目时设备注册方式勾选 **支持云激活**、获取 Client ID 和 Client Secret，不需要创建 App。
 :::
 
-本文介绍两种通过涂鸦 OpenAPI 完成设备配网的方式，**不依赖涂鸦 App**。
-前两种配网方式都需要用户安装并使用涂鸦 App 来完成扫码配网。但在某些场景下，
-设备厂商可能：
+本文介绍两种通过涂鸦 OpenAPI 完成设备配网和激活的方式。两种方式均适用于希望保留现有 App、用户体系和配网体验的场景；开发者可通过自有 App、蓝牙、局域网或其他既有通道与设备交互，无需依赖涂鸦 App 或涂鸦用户体系。
 
-- 拥有自己的 App 或后台系统，不希望依赖涂鸦 App
-- 设备没有屏幕也没有摄像头
+可根据产测流程和服务端承担的职责，选择以下方式：
 
-此时可以通过涂鸦 OpenAPI 完成设备配网：
-
-- **方式一：获取配网 Token** —— 设备需要烧录授权码，服务端调用 OpenAPI 获取配网 Token 并交给设备，设备调用涂鸦云完成激活。
-- **方式二：云端直接激活** —— 设备无需烧录授权码，适合已有 IoT 平台和设备连接认证体系、授权码由自己平台管理的开发者。服务端调用 OpenAPI 直接激活设备，将返回的 `device_id`、`local_key`、`sec_key` 等凭证下发给设备，设备直接连接涂鸦云。
+- **方式一：获取配网 Token**——适用于产测流程支持烧录涂鸦设备授权码的场景。开发者服务端调用 OpenAPI 获取配网 Token，并通过既有通道下发给设备；设备使用已烧录的授权码携带 Token 向涂鸦云完成激活。
+- **方式二：云端直接激活**——适用于已有成熟 IoT 设备认证体系和自有服务端，希望保持现有产测流程的场景。设备无需额外烧录涂鸦设备授权码；开发者服务端维护设备身份与涂鸦授权信息的映射关系。设备请求激活时，服务端调用 OpenAPI 完成激活，并将设备凭证等相关信息返回给设备。
 
 ## 方式一：获取配网 Token {#方式一获取配网token}
 
-### 适用选型场景 {#方式一适用选型场景}
-
-- 设备需要烧录授权码。
-- 不想在涂鸦云中创建和管理用户。
-- 开发者服务端只需一次 OpenAPI 调用即可获取配网 Token，然后通过任意方式（串口、蓝牙、HTTP 等）将 Token 传递给设备，设备调用 `iot_client_init_on_boarding_with_token()` 即可完成激活。
-
-### 流程 {#方式一流程}
+### 典型流程 {#方式一流程}
 
 ```mermaid
 sequenceDiagram
@@ -49,9 +38,17 @@ sequenceDiagram
     App->>Device: 下发 Token
 
     Device->>Tuya: Token + 授权码，完成激活
-    Tuya-->>Device: 返回设备三元组
+    Tuya-->>Device: 返回设备凭证
     Device->>Tuya: 设备上线
 ```
+
+### 关键说明
+
+- **设备身份信息烧录**：设备需在产测阶段烧录设备 UUID 和授权码（Auth Key）。这些信息用于设备向涂鸦云发起激活请求，开发者服务端无需维护每台设备对应的涂鸦授权信息。
+
+- **配网 Token 下发**：用户在开发者 App 中发起激活后，开发者服务端调用目标涂鸦数据中心的 OpenAPI 获取配网 Token。所调用的 OpenAPI 数据中心决定设备最终激活和连接的涂鸦数据中心。服务端将返回的 `region`、`token` 和 `secret` 按 `{region}{token}{secret}` 拼接为完整 Token，再由 App 通过既有通道下发给设备。
+
+- **设备完成激活**：设备收到完整 Token 并联网后，调用 `iot_client_init_on_boarding_with_token()` 完成激活。SDK 使用设备中已烧录的设备 UUID 和授权码与涂鸦云交互，激活成功后获得连接涂鸦云所需的设备凭证。
 
 ### API 参数与返回 {#方式一api参数与返回}
 
@@ -102,30 +99,33 @@ sequenceDiagram
 
 ## 方式二：云端直接激活 {#方式二云端直接激活}
 
-### 适用选型场景 {#方式二适用选型场景}
-
-- 设备无需烧录授权码，开发者有自己的 IoT 平台和设备连接认证体系，设备身份与授权码由自己的平台管理。
-- 设备激活的时机、重试、重新激活和业务逻辑希望完全由开发者自己的平台控制管理。
-- 设备只需要从自己的平台拿到 `device_id`、`local_key`、`sec_key` 等凭证，直接连接涂鸦云，不需要在设备端额外发起激活请求。
-- 不想在涂鸦云中创建和管理用户。
-
-### 流程 {#方式二流程}
+### 典型流程 {#方式二流程}
 
 ```mermaid
 sequenceDiagram
     autonumber
+    actor User as 用户
+    participant App as 开发者 App
     participant Device as 设备
     participant Cloud as 开发者云
     participant Tuya as 涂鸦云
 
-    Device->>Cloud: 请求激活设备
-    Note over Cloud: 使用保存的 uuid / authKey 计算 sign
+    User->>App: 发起设备激活
+    App->>Device: 下发激活指令
+    Device->>Cloud: 请求激活
     Cloud->>Tuya: 调用 POST /v2.0/cloud/thing/device/open-sdk/active
-    Tuya-->>Cloud: 返回设备三元组
-    Cloud-->>Device: 返回设备三元组
-
-    Device->>Tuya: 设备上线
+    Tuya-->>Cloud: 返回设备凭证
+    Cloud-->>Device: 下发设备凭证
+    Device->>Tuya: 使用设备凭证上线
 ```
+
+### 关键说明
+
+- **保持现有产测流程**：设备无需额外烧录涂鸦设备授权码，可继续使用既有的设备身份信息、认证机制和产测流程。
+
+- **服务端完成激活**：开发者服务端维护设备身份与涂鸦授权信息的映射关系。设备请求激活时，服务端先按既有机制验证设备身份，再调用目标涂鸦数据中心的 OpenAPI 完成激活；涂鸦授权信息和 OpenAPI 签名计算均保留在服务端。
+
+- **设备加载和保存激活凭证**：服务端将激活返回的 `device_id`、`local_key`、`sec_key`、`region`、`schema_id` 和 `schema` 等信息下发给设备。设备应持久化保存这些激活信息；后续启动时，使用保存的信息调用 `iot_client_init()` 初始化并直接连接涂鸦云，无需再次激活。
 
 ### API 参数与返回 {#方式二api参数与返回}
 
@@ -139,8 +139,8 @@ sequenceDiagram
 | `product_key` | string | 是 | 产品 ID（PID） |
 | `sdk_full_ver` | string | 是 | 设备 SDK 版本，如 `agentic-kit_0.5.0` |
 | `sign` | string | 是 | 签名：参考[签名算法示例](../guides/sign-algorithm-demo.md) |
-| `time` | long | 是 | 13 位毫秒时间戳，即 sign 签名中使用的 time，⚠️注意：取当前时间戳，5分钟内有效 |
-| `device_id` | string | 否 | ⚠️注意：设备UUID已成功激活过且未调用设备重置，再次重新激活必须传入，否则返回“已激活”错误(错误码：2605) |
+| `time` | long | 是 | 毫秒级的系统时间戳，即 sign 签名中使用的 time |
+| `device_id` | string | 否 | 上次激活的设备ID ⚠️ 注意：设备 UUID 已成功激活过设备，且之前的设备尚未被重置的情况下，再次重新激活必须传入，否则返回“已激活”错误(错误码：2605) |
 | `soft_ver` | string | 否 | 固件版本，默认 `1.0.0` |
 | `time_zone_id` | string | 否 | 设备时区 ID，IANA 格式，如 `Asia/Shanghai` |
 | `ip` | string | 否 | 设备 IP 地址，用于设备定位 |
