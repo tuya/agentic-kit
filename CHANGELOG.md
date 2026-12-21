@@ -8,70 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Historical bare `(#N)` references identify [GitHub PRs](https://github.com/tuya/agentic-kit/pulls).
 New entries use explicit platform-qualified PR/MR links; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## [0.6.0] - 2026-12-18
+## [0.6.0] - 2026-12-21
 
 ### Added
 
-- biz-client — weather service: `tuya_weather_get_current()` and `tuya_weather_get_forecast()` wrap `thing.weather.get` v2.0 (GitLab MR pending).
-    - One ATOP request per call: current mode answers unsuffixed codes plus air quality, forecast mode answers a `.0..N-1` series where index 0 is today.
-    - Location is an optional out-parameter on both calls; passing NULL leaves the `c.*` codes out of the request entirely.
-    - `TUYA_WEATHER_MAX_FORECAST_DAYS` (7) sizes the forecast snapshot at build time.
-    - An empty `result.data` — which the cloud also returns for a code it does not recognise — is reported as `OPRT_INVALID_RESULT`.
-- biz-client — dynamic configuration: `tuya_dynamic_config_time_get()` and `tuya_dynamic_config_time_ack()` wrap `tuya.device.dynamic.config.get` / `.ack` v2.0 for the `timezone` type (GitLab MR pending).
-    - The get returns the server UTC reference, the timezone/DST rule and an `ack_id`; the ack tells the cloud the rule is stored, so it stops re-sending an unchanged rule for up to a month.
-    - The cloud sends the rule incrementally, so `timezone_present` can be false on success — keep the last stored rule rather than treating it as an error, and there is nothing to acknowledge.
-    - Acknowledge only after persisting: the module keeps no state and the PAL has no storage, so persistence belongs to the application. A failed ack is not fatal; the cloud offers the rule again until its pending window closes.
-    - `TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS` (4) sizes the DST-window array at build time; extra windows are clamped to the nearest with a warning.
-- Examples — `cloud_activation_demo` initializes devices from OpenSDK Cloud Activation results and supports two-stage Activation with a cloud-issued token (GitLab MR pending).
-  - Use `tuya_openapi.py cloud-activate --output` to save credentials to a new private JSON file.
-  - The `cloud-activate` and `activation-token` commands prompt for missing credentials in an interactive terminal.
-  - The device demo prompts for the factory Auth Key after receiving a token. OpenSDK errors include the cloud message and request ID when available.
-- iot-client — `iot_client_init_on_boarding_without_token()` activates with factory credentials and a configured region (GitLab MR !15).
-- Examples — `tokenless_activate` provisions Wi-Fi over SoftAP and activates with factory credentials on ESP-IDF (GitLab MR !15).
-  - Set `CONFIG_TOKENLESS_TIME_ZONE_ID` to include the device time zone from the first Activation request.
-- Examples — `tokenless_activate_demo` runs OpenSDK Activation on macOS and other POSIX hosts (GitLab MR !15).
-  - Pass `pre` after the region to use pre-production.
-  - Pass an IANA time zone ID after the environment to include it in Activation.
-- iot-client — `iot_atop_call_json()` takes a cJSON request object, sets the body `t` timestamp, and returns a parsed result (GitLab MR pending).
-  - Both the body `t` and the signed URL timestamp come from one PAL UTC read, as the cloud requires them to match.
-- iot-client — `iot_client_publish_with_ack()` reports QoS 1 broker confirmation, timeout, disconnect, or send failure (GitLab MR pending).
-  - Complete `PUBACK` packets in the current receive batch are handled before pending publishes expire.
-- iot-client — publish queue depth and PUBACK liveness are build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000) (GitLab MR !9).
-- docs — manual contribution workflow for GitLab 17.8.7: contribution guidelines, PR/MR templates and a GitLab-to-GitHub sync runbook (GitLab MR !5).
-- ci — GitLab pipeline mirrors the GitHub checks (sanitizers, POSIX examples) and adds the valgrind leak, CodeScan and gitleaks secret-detection gates (GitLab MR !5).
-  - External contributions must pass the CodeScan gate; `BLOCK_ON_VULN=false` switches it to report-only.
-- Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with plain-text, saved-image, and boolean-result JSON responses (PR pending).
-- biz-client — typed AI role management, language/timbre queries, POSIX and ESP-IDF examples, and bilingual API documentation (#47).
-- iot-client — `iot_get_binding_status()` queries `tuya.device.info.sync` with saved credentials, without an IoT client (#44).
-  - `iot_client_get_binding_status()` reuses an existing client's endpoint and TLS settings.
-- Examples — `unbind_demo` checks cloud binding status before client initialization/reconnect and after a removal notice (#44).
-- docs — docs-site guides for the weather service and the time reference, with English mirrors (GitLab MR !14).
-- Examples — `activate_demo --release` prints cloud binding status before and after reset (#44).
-- Examples — `biz-services/weather_demo` and `time_demo` demonstrate the weather and time APIs over plain HTTPS, without device activation (GitLab MR !14).
+- Examples, iot-client — `cloud_activation_demo` and `tuya_openapi.py` support OpenSDK direct Cloud Activation and two-stage token Activation, and omit Activation tokens from on-boarding and ATOP logs (GitLab MR !16).
+- iot-client, Examples — `iot_client_init_on_boarding_without_token()` adds tokenless Activation with factory credentials, with ESP-IDF (`tokenless_activate`) and POSIX (`tokenless_activate_demo`) examples (GitLab MR !15).
+- biz-client, iot-client — weather service (`tuya_weather_get_current()`, `tuya_weather_get_forecast()`) and timezone dynamic configuration (`tuya_dynamic_config_time_get()`, `tuya_dynamic_config_time_ack()`), plus `iot_atop_call_json()`, `iot_client_publish_with_ack()`, demos, and bilingual guides (GitLab MR !14).
+  - Build knobs: `TUYA_WEATHER_MAX_FORECAST_DAYS` (7) and `TUYA_DYNAMIC_CONFIG_MAX_DST_INTERVALS` (4). Typed biz-client services no longer fail with `OPRT_UNINITIALIZED` when PAL UTC is unavailable.
+- ci, docs — GitLab CI pipeline (sanitizers, valgrind, CodeScan, gitleaks, deduplicated MR/branch runs) and manual GitLab-to-GitHub contribution workflow docs (GitLab MR !5).
+- Examples — `workflow_variables_demo` sends sequential `chat`, `generate-img`, and `decide` Events with structured JSON responses.
+- biz-client — typed AI role management, language/timbre queries, POSIX/ESP-IDF examples, and bilingual API docs (#47).
+- iot-client, Examples — `iot_get_binding_status()` and `iot_client_get_binding_status()` query cloud binding status via `tuya.device.info.sync`, demonstrated in `unbind_demo` and `activate_demo --release` (#44).
 
 ### Changed
 
-- **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (GitLab MR pending).
-  - Run MQTT processing to send queued messages. A full publish queue returns `OPRT_MQTT_QUEUE_FULL`.
-- ci — GitLab pipelines run the same job set at three moments: merge-request events (a detached pipeline on the MR head, satisfying the project's "Pipelines must succeed" gate), `master`/`main` pushes (the merge itself, plus `pages`), and manual pipelines (`IS_RELEASE=true` releases skip the history gitleaks scan); bare branch and tag pushes no longer run GitLab CI — open the MR (GitHub's push CI still covers `feature/**` directly) (PR pending).
-- **BREAKING** pal — mandatory `wal_clock_time` provides Unix UTC milliseconds; `time_ms` keeps its monotonic timing contract (#45).
-  - Custom PALs must supply `wal_clock_time` and rebuild SDK/PAL consumers.
-  - FreeRTOS defaults to libc `gettimeofday()`; platforms using another UTC source can override the callback. POSIX keeps `CLOCK_REALTIME`.
-- iot-client — cloud signing and DP timestamps use `wal_clock_time()` directly, converting UTC milliseconds to seconds (#45).
-- iot-client, rtc-tcp-client — ATOP signing, non-empty DP reports and `tai_connect()` warn when PAL UTC is unavailable instead of silently sending zero timestamps (#45).
-- rtc-tcp-client — media and Ping timestamps use PAL UTC milliseconds instead of monotonic time (#45).
-- biz-client — typed services send requests even when the PAL UTC clock is unavailable instead of failing with `OPRT_UNINITIALIZED` (GitLab MR !14).
+- **BREAKING** iot-client — publish and DP report calls enqueue messages for `iot_client_process()` (returning `OPRT_MQTT_QUEUE_FULL` when full), with stalled-connection recovery and payload-limit enforcement (GitLab MR !9).
+  - Build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000 ms).
+- **BREAKING** pal, SDK-wide — mandatory `wal_clock_time` supplies Unix UTC milliseconds for cloud signing, DP, biz-client, and TAI media/Ping timestamps (warning when unavailable), while `time_ms` fixes FreeRTOS tick-wrap handling (#45).
+  - Custom PALs must implement `wal_clock_time` (FreeRTOS defaults to `gettimeofday()`, POSIX to `CLOCK_REALTIME`) and rebuild.
 
 ### Fixed
 
-- iot-client — omit device Activation tokens from on-boarding and ATOP request logs (GitLab MR pending).
-- iot-client — apply the connection liveness deadline before longer ACK deadlines and enforce the publish queue payload limit (GitLab MR pending).
-- iot-client — close stalled MQTT connections and complete queued publishes on transport loss (GitLab MR pending).
-  - The stall window is `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30 s default); an `ack_timeout_ms` longer than it is cut short with `IOT_PUBLISH_ACK_DISCONNECTED`.
 - tuya-ble — accept direct `0x0021` provisioning for pure-HarmonyOS apps and omit WiFi credentials from BLE logs (GitLab MR !7).
-- rtc-tcp-client — `tai_frame_verify` rejects a declared frame length smaller than the signature before deriving the payload size, preventing a size_t underflow that swept out of bounds inside the HMAC computation (CodeScan high; not reachable through the SDK's own receive path, where the frame-length guard rejects the frame first) (PR pending).
-- pal — FreeRTOS `time_ms` preserves tick wraps and converts non-integral tick periods correctly (#45).
-- biz-client — role request timestamps and the clock gate read PAL UTC instead of libc time, so ports without a synchronized libc clock work (#45).
+- rtc-tcp-client — reject frames shorter than the signature in `tai_frame_verify()` before computing payload length, preventing a `size_t` underflow (GitLab MR !5).
 
 ## [0.5.0] - 2026-09-24
 
