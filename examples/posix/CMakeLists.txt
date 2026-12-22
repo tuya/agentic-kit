@@ -65,6 +65,11 @@ add_executable(activate_demo
 target_include_directories(activate_demo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate")
 target_link_libraries(activate_demo PRIVATE tuya_iot_client)
 
+add_executable(cloud_activation_demo
+    "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate/cloud_activation_demo.c"
+)
+target_link_libraries(cloud_activation_demo PRIVATE tuya_iot_client)
+
 add_custom_command(TARGET activate_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/pair/api-activate/tuya_openapi.py"
@@ -77,6 +82,8 @@ add_custom_command(TARGET activate_demo POST_BUILD
 # -- pair / tokenless-activate -----------------------------------------------
 add_executable(tokenless_activate_demo "${CMAKE_CURRENT_SOURCE_DIR}/pair/tokenless-activate/tokenless_activate_demo.c")
 target_link_libraries(tokenless_activate_demo PRIVATE tuya_iot_client)
+configure_file(pair/api-activate/tuya_openapi.py
+               "${CMAKE_CURRENT_BINARY_DIR}/tuya_openapi.py" COPYONLY)
 
 # -- pair / scan-by-app ------------------------------------------------------
 add_executable(scan_by_app_pair_demo
