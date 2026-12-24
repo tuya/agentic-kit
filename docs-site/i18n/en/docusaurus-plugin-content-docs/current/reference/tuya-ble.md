@@ -78,6 +78,8 @@ Unbind (`0x0005`) and Device reset (`0x0006`) request handling is described in
 
 ## Single-mode binding {#单模绑定}
 
+The [BLE-only Activation example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [curtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
+
 Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE-only product.
 Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
 
@@ -233,6 +235,8 @@ int rc = tuya_ble_send_voice_frame(
 
 - `format` selects `TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS` (aliased as `TUYA_BLE_VOICE_FORMAT_OPUS`) or `TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS`. Setting `need_response = false` sets `Type` bit 7 so the App skips per-frame replies.
 - Rides the shared bounded TX queue with `ACK_SN=0`: returns `0` when queued, `TUYA_BLE_SEND_BUSY` when the queue is full (retain the payload and retry after TX-ready/tick), or negative on invalid input, no bound session, or send failure.
+
+For live audio that can be discarded on stop, use `tuya_ble_try_send_voice_frame()` with the same arguments. A nonempty queue or busy first notification returns `TUYA_BLE_SEND_BUSY` without retaining the new frame. Retry the same audio sequence number only while recording. Once the port accepts the first fragment, the SDK completes the Packet. See [AI earphone recording control](../tutorials/ble-only/ai-earphones.md#record-control).
 
 ## Lifecycle and ports {#lifecycle}
 

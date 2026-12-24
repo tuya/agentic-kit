@@ -186,6 +186,10 @@ codes: 1 is 16 kHz Opus at 32 kbps, 2 is 16 kHz Opus at 16 kbps, both
 20 ms CBR. These codes are distinct from a product's `record_control` DP
 profile codes (0 for 32 kbps, 1 for 16 kbps). The application supplies
 the encoded bytes and audio sequence; the SDK does not capture or encode.
+`tuya_ble_try_send_voice_frame()` leaves unsent audio with the application
+when the TX queue is occupied or the first notification is busy. The
+application can then discard it on stop. Once the first fragment is accepted,
+the SDK owns the Packet through completion or session close.
 _Avoid_: Voice control, DP TLV, Alexa audio (`0x0031`).
 
 **Unbind** (`0x0005`) and **Device reset** (`0x0006`):
@@ -409,8 +413,12 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
   accepted device-info re-query change `connection_generation`; queued report
   completions must not cross that boundary.
 - DP TLV validation rejects a malformed batch before invoking the application.
-  The BLE-only examples decode DP TLV into typed DP values and submit the
-  batch to the IoT Client for schema validation and atomic commit.
+  The [BLE-only product examples](../../examples/esp-idf/ble-only/README.md)
+  submit ordinary DP writes to the IoT Client for schema validation and atomic
+  commit. The earphones handle recording commands separately. The curtain
+  adapter keeps its read-only fault bitmap outside the registry. The
+  [Activation example](../../examples/esp-idf/pair/pair-by-ble-only/README.md)
+  binds without a schema and installs no DP callbacks.
   `tuya_ble_dp_to_json()` serializes a validated batch as bare JSON, using Base64
   for raw values.
   The current IoT registry has no bitmap type. A product may handle bitmap TLVs directly in

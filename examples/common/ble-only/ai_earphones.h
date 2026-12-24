@@ -1,10 +1,10 @@
-#ifndef BLE_ONLY_PRODUCT_H
-#define BLE_ONLY_PRODUCT_H
+#ifndef AI_EARPHONES_H
+#define AI_EARPHONES_H
 
-enum { BLE_ONLY_SWITCH_DPID = 7 };
+enum { AI_EARPHONES_SWITCH_DPID = 7 };
 
 /* Firmware schema for the judaytxe BLE-only product. */
-static const char BLE_ONLY_PRODUCT_SCHEMA[] =
+static const char AI_EARPHONES_SCHEMA[] =
     "["
     "{\"mode\":\"rw\",\"property\":{\"range\":[\"interrupt\",\"drop\",\"off\"],\"type\":\"enum\"},\"id\":1,\"type\":\"obj\"},"
     "{\"mode\":\"ro\",\"property\":{\"min\":0,\"max\":100,\"scale\":0,\"step\":1,\"type\":\"value\"},\"id\":2,\"type\":\"obj\"},"
@@ -50,4 +50,4 @@ static const char BLE_ONLY_PRODUCT_SCHEMA[] =
     "{\"mode\":\"rw\",\"id\":101,\"type\":\"raw\"}"
     "]";
 
-#endif /* BLE_ONLY_PRODUCT_H */
+#endif /* AI_EARPHONES_H */

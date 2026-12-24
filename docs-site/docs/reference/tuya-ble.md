@@ -66,6 +66,8 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 ## 单模绑定 {#单模绑定}
 
+[纯 BLE 激活示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
+
 BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
 
 只需绑定、重连和数据透传时，可将 `tuya_ble_prov_cfg_ext_t.schema` 设为 `NULL` 或空字符串。
@@ -188,6 +190,8 @@ int rc = tuya_ble_send_voice_frame(
 
 - `format` 取 `TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS`（别名 `TUYA_BLE_VOICE_FORMAT_OPUS`）或 `TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS`；`need_response = false` 置位 `Type` bit 7 请求 App 跳过逐帧应答。
 - 复用同一有界 TX 队列，帧使用 `ACK_SN=0`：返回 `0` 表示已复制入队，`TUYA_BLE_SEND_BUSY` 表示队列满（保留数据待 TX-ready/tick 后重试），其他负值表示参数无效、未处于已绑定会话或发送失败。
+
+需要在结束录音时丢弃待发帧的应用可使用同参数的 `tuya_ble_try_send_voice_frame()`。如果队列非空或首个通知遇忙，函数返回 `TUYA_BLE_SEND_BUSY`，SDK 不保留该帧。仅在录音仍有效时使用相同音频序号重试。端口接受首个分片后，SDK 会继续发送剩余分片。参见 [AI 耳机录音控制](../tutorials/ble-only/ai-earphones.md#record-control)。
 
 ## 生命周期与移植 {#lifecycle}
 

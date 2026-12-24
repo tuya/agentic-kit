@@ -13,6 +13,8 @@ int tuya_ble_nimble_start(const tuya_ble_prov_cfg_t *cfg);
  * BLE owner. Ticks continue while disconnected so applications can finish
  * local work. Send queued reports only on an authorized session. */
 typedef void (*tuya_ble_nimble_poll_fn)(tuya_ble_prov_state_t *state);
+/* Read only on the BLE owner, e.g. when polling a microphone uplink. */
+bool tuya_ble_nimble_subscribed(void);
 int tuya_ble_nimble_start_ext(const tuya_ble_prov_cfg_ext_t *cfg,
                              tuya_ble_nimble_poll_fn poll);
 /* Waits for admitted scans to finish. A stop failure retains resources for retry. */

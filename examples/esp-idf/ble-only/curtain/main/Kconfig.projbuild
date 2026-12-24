@@ -1,0 +1,19 @@
+menu "Curtain (b9pa4ubn)"
+
+    config BLE_ONLY_PRODUCT_KEY
+        string
+        default "b9pa4ubn"
+
+    config BLE_ONLY_DEVICE_UUID
+        string "Device UUID"
+        default ""
+        help
+            The device's Tuya UUID, either 16 bytes or 20 alphanumeric characters.
+
+    config BLE_ONLY_AUTH_KEY
+        string "Device Auth Key"
+        default ""
+        help
+            The 32-byte Auth Key provisioned for this device UUID.
+
+endmenu

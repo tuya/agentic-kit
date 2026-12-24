@@ -1,6 +1,10 @@
 /* Independent bound-device peer: public GATT input, locally built Frames and
  * independently decrypted notifications. All credentials are synthetic. */
 #include "ble_only_reports.h"
+#include "test_log.h"
+#include "ai_earphones.h"
+#include "curtain.h"
+#include "ble_only_voice.h"
 #include "iot_dp.h"
 #include "tuya_ble_prov.h"
 #include "tuya_ble_dp.h"
@@ -25,6 +29,7 @@ typedef struct {
     uint8_t packets[PACKETS][1024];
     size_t lengths[PACKETS], total, used, budget;
     unsigned complete, next, notifications, entropy;
+    unsigned busy_after;
     int busy, bad, write_rc, query_rc, entropy_fail;
     unsigned writes, queries;
     uint8_t written_tlv[512], queried_ids[256];
@@ -79,7 +84,8 @@ static int read_varint(const uint8_t *p, size_t n, size_t *offset, uint32_t *val
 static int capture(const uint8_t *p, uint16_t n, void *ctx)
 {
     control_peer_t *peer = ctx;
-    if (peer->busy) return TUYA_BLE_SEND_BUSY;
+    if (peer->busy || (peer->busy_after && peer->notifications >= peer->busy_after))
+        return TUYA_BLE_SEND_BUSY;
     size_t offset = 0;
     uint32_t part;
     if (n > peer->budget || peer->complete >= PACKETS || read_varint(p, n, &offset, &part)) goto bad;
@@ -721,6 +727,298 @@ static int report_app_init(report_app_t *app, tuya_ble_prov_state_t *state, cons
     return 0;
 }
 
+typedef struct {
+    report_app_t app;
+    ble_only_voice_t voice;
+    bool changed;
+} recording_app_t;
+
+static int recording_write(const uint8_t *tlv, size_t len, void *ctx)
+{
+    recording_app_t *app = ctx;
+    return ble_only_voice_write(&app->voice, &app->app.reports, app->app.client, tlv, len, &app->changed);
+}
+
+static int record_status(control_peer_t *peer, unsigned index, uint8_t key[16], const char *text)
+{
+    uint8_t reply[512];
+    size_t len;
+    const uint8_t prefix[] = {63, TUYA_BLE_DP_TYPE_STRING, 0, 4};
+    CHECK(response(peer, index, key, 15, 0x8006, 0, reply, &len) == 0);
+    CHECK(len == 15 && reply[6] == TUYA_BLE_DP_REPORT_PANEL_ONLY);
+    CHECK(!memcmp(reply + 7, prefix, sizeof(prefix)) && !memcmp(reply + 11, text, 4));
+    return 0;
+}
+
+static int example_recording_roundtrip(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    recording_app_t app = {.voice.available = true};
+    uint8_t key[16], command[512], reply[512];
+    size_t len;
+    CHECK(handshake(&state, &peer, key) == 0);
+    CHECK(report_app_init(&app.app, &state, AI_EARPHONES_SCHEMA) == 0);
+    state.cfg.dp_write = recording_write;
+    state.cfg.dp_ctx = &app;
+    state.cfg.voice_control = ble_only_voice_control;
+    state.cfg.voice_ctx = &app.voice;
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    const uint8_t start[] = {63, 3, 0, 3, '0', '1', '1'};
+    CHECK(receive(&state, 15, key, 0x27, 3, command, dp_command(command, start, sizeof(start))) == 0);
+    CHECK(response(&peer, 0, key, 15, 0x27, 3, reply, &len) == 0 && len == 6 && !reply[5]);
+    CHECK(app.voice.turn && !app.changed && ble_only_voice_poll(&app.voice, &state, true, NULL));
+    ble_only_reports_poll(&app.app.reports, app.app.client, &state);
+    CHECK(peer.complete == 1); /* No command echo or premature success. */
+    ble_only_audio_frame_t frame = {.turn = app.voice.turn, .len = 40, .data = {0xab, 0xcd}};
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(record_status(&peer, 1, key, "0110") == 0);
+    CHECK(response(&peer, 2, key, 15, 0x91, 0, reply, &len) == 0 && len == 47);
+    CHECK(reply[1] == 0 && reply[2] == 0 && reply[3] == 0x80 && reply[4] == 2);
+    CHECK(reply[6] == 40 && !memcmp(reply + 7, frame.data, 40));
+
+    const uint8_t pause[] = {63, 3, 0, 1, '1'};
+    CHECK(receive(&state, 15, key, 0x27, 4, command, dp_command(command, pause, sizeof(pause))) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && !app.voice.turn);
+    CHECK(record_status(&peer, 4, key, "1000") == 0);
+    const uint8_t resume[] = {63, 3, 0, 3, '2', '1', '1'};
+    CHECK(receive(&state, 15, key, 0x27, 5, command, dp_command(command, resume, sizeof(resume))) == 0);
+    CHECK(app.voice.turn && app.voice.turn != frame.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && peer.complete == 6);
+    frame.turn = app.voice.turn;
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(record_status(&peer, 6, key, "2110") == 0);
+    CHECK(response(&peer, 7, key, 15, 0x91, 0, reply, &len) == 0 && reply[2] == 1);
+
+    peer.busy = 1;
+    uint32_t send_sn = state.sn;
+    uint16_t sn = app.voice.sn;
+    CHECK(!ble_only_voice_poll(&app.voice, &state, true, &frame) && app.voice.sn == sn);
+    CHECK(!state.tx_count && state.sn == send_sn);
+    peer.busy = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && app.voice.sn == sn + 1);
+    CHECK(ble_only_voice_poll(&app.voice, &state, false, NULL) && !app.voice.turn);
+
+    const uint8_t voice_start[] = {0, 0, TUYA_BLE_VOICE_OP_START_RECORD};
+    const uint8_t voice_error[] = {0, 1, TUYA_BLE_VOICE_OP_START_RECORD};
+    CHECK(receive(&state, 15, key, 0x94, 6, voice_start, 3) == 0 && app.voice.turn);
+    CHECK(app.voice.format == TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS && app.voice.sn == 0);
+    CHECK(receive(&state, 15, key, 0x94, 7, voice_error, 3) == 0 && !app.voice.turn);
+    CHECK(receive(&state, 15, key, 0x94, 8, voice_start, 3) == 0 && app.voice.turn);
+    tuya_ble_prov_close(&state);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && !app.voice.turn);
+    iot_client_deinit(app.app.client);
+    return 0;
+}
+
+static int example_app_stops_recording(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    recording_app_t app = {.voice.available = true};
+    uint8_t key[16], command[512], reply[512];
+    size_t len;
+    CHECK(handshake(&state, &peer, key) == 0);
+    CHECK(report_app_init(&app.app, &state, AI_EARPHONES_SCHEMA) == 0);
+    state.cfg.dp_write = recording_write;
+    state.cfg.dp_ctx = &app;
+    state.cfg.voice_control = ble_only_voice_control;
+    state.cfg.voice_ctx = &app.voice;
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+
+    /* Replay the panel's start, keepalive and stop without disconnecting. */
+    const uint8_t start[] = {63, 3, 0, 3, '0', '1', '1'};
+    const uint8_t keepalive[] = {63, 3, 0, 1, '4'};
+    const uint8_t stop[] = {63, 3, 0, 1, '3'};
+    const uint8_t resume[] = {63, 3, 0, 3, '2', '1', '1'};
+    CHECK(receive(&state, 15, key, 0x27, 3, command, dp_command(command, start, sizeof(start))) == 0);
+    ble_only_audio_frame_t frame = {.turn = app.voice.turn, .len = 40};
+    CHECK(frame.turn && ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(record_status(&peer, 1, key, "0110") == 0);
+    CHECK(receive(&state, 15, key, 0x27, 4, command, dp_command(command, keepalive, sizeof(keepalive))) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(record_status(&peer, 4, key, "4000") == 0);
+    CHECK(response(&peer, 5, key, 15, 0x91, 0, reply, &len) == 0 && reply[2] == 1);
+    clear_packets(&peer);
+
+    CHECK(receive(&state, 15, key, 0x27, 5, command, dp_command(command, stop, sizeof(stop))) == 0);
+    CHECK(!app.voice.turn && !app.voice.paused);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(record_status(&peer, 1, key, "3000") == 0 && peer.complete == 2);
+    CHECK(receive(&state, 15, key, 0x27, 6, command, dp_command(command, resume, sizeof(resume))) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && !app.voice.turn);
+    CHECK(record_status(&peer, 3, key, "2111") == 0 && peer.complete == 4);
+
+    /* The same connection can start another turn, with no old audio. */
+    CHECK(receive(&state, 15, key, 0x27, 7, command, dp_command(command, start, sizeof(start))) == 0);
+    CHECK(app.voice.turn && app.voice.turn != frame.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && peer.complete == 5);
+    frame.turn = app.voice.turn;
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(response(&peer, 6, key, 15, 0x91, 0, reply, &len) == 0 && reply[2] == 0);
+    clear_packets(&peer);
+
+    /* Stop while a complete audio frame is waiting for GATT capacity. */
+    peer.busy = 1;
+    CHECK(!ble_only_voice_poll(&app.voice, &state, true, &frame));
+    CHECK(receive(&state, 15, key, 0x27, 8, command, dp_command(command, stop, sizeof(stop))) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && !app.voice.turn);
+    peer.busy = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0 && peer.complete == 2);
+    CHECK(response(&peer, 0, key, 15, 0x27, 8, reply, &len) == 0 && len == 6 && !reply[5]);
+    CHECK(record_status(&peer, 1, key, "3000") == 0);
+
+    const uint8_t voice_start[] = {0, 0, TUYA_BLE_VOICE_OP_START_RECORD};
+    const uint8_t voice_stop[] = {0, 0, TUYA_BLE_VOICE_OP_STOP_RECORD};
+    CHECK(receive(&state, 15, key, 0x94, 9, voice_start, 3) == 0 && app.voice.turn);
+    frame.turn = app.voice.turn;
+    CHECK(receive(&state, 15, key, 0x94, 10, voice_stop, 3) == 0 && !app.voice.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && peer.complete == 4);
+    clear_packets(&peer);
+
+    /* Stop during encoder startup must not leave a successful start pending. */
+    CHECK(receive(&state, 15, key, 0x27, 11, command, dp_command(command, start, sizeof(start))) == 0);
+    frame.turn = app.voice.turn;
+    CHECK(receive(&state, 15, key, 0x27, 12, command, dp_command(command, stop, sizeof(stop))) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &frame) && !app.voice.turn);
+    CHECK(record_status(&peer, 2, key, "0111") == 0);
+    CHECK(record_status(&peer, 3, key, "3000") == 0 && peer.complete == 4);
+    iot_client_deinit(app.app.client);
+    return 0;
+}
+
+static int example_recording_validation(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    recording_app_t app = {.voice.available = true};
+    uint8_t key[16];
+    CHECK(handshake(&state, &peer, key) == 0);
+    CHECK(report_app_init(&app.app, &state, AI_EARPHONES_SCHEMA) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    uint8_t batch[] = {7, 1, 0, 1, 1, 63, 3, 0, 3, '0', 'x', '1', 5, 2, 0, 4, 0, 0, 0, 101};
+    CHECK(recording_write(batch, 12, &app) != 0 && !app.voice.turn);
+    batch[10] = '0';
+    CHECK(recording_write(batch, sizeof(batch), &app) != 0 && !app.voice.turn);
+    iot_dp_value_t got;
+    CHECK(iot_dp_get(app.app.client, 7, &got) == OPRT_OK && !got.value.boolean);
+    batch[sizeof(batch) - 1] = 50;
+    CHECK(recording_write(batch, sizeof(batch), &app) == 0 && app.voice.turn && app.changed);
+    CHECK(iot_dp_get(app.app.client, 7, &got) == OPRT_OK && got.value.boolean);
+    CHECK(iot_dp_get(app.app.client, 5, &got) == OPRT_OK && got.value.integer == 50);
+    CHECK(iot_dp_get(app.app.client, 63, &got) == OPRT_OK && !got.value.string[0]);
+    ble_only_audio_frame_t failed = {.turn = app.voice.turn};
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &failed) && !app.voice.turn);
+    CHECK(record_status(&peer, 0, key, "0011") == 0);
+    const uint8_t stereo[] = {63, 3, 0, 3, '0', '2', '1'};
+    CHECK(recording_write(stereo, sizeof(stereo), &app) == 0 && !app.voice.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    CHECK(record_status(&peer, 1, key, "0211") == 0);
+    const uint8_t notify[] = {63, 3, 0, 4, '5', '1', '1', '0'};
+    CHECK(recording_write(notify, sizeof(notify), &app) == 0);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL) && peer.complete == 2);
+
+    const uint8_t start[] = {63, 3, 0, 3, '0', '0', '1'};
+    const uint8_t status[] = {63, 3, 0, 1, '4'};
+    const uint8_t pause[] = {63, 3, 0, 1, '1'};
+    app.voice.available = false;
+    CHECK(recording_write(start, sizeof(start), &app) == 0 && !app.voice.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    CHECK(record_status(&peer, 2, key, "0011") == 0);
+
+    /* Pause must interrupt a pending start even with a blocked result queue. */
+    app.voice.available = true;
+    CHECK(recording_write(start, sizeof(start), &app) == 0 && app.voice.turn);
+    for (unsigned i = 0; i < BLE_RECORD_REPLIES - 1; ++i)
+        CHECK(recording_write(status, sizeof(status), &app) == 0);
+    CHECK(recording_write(status, sizeof(status), &app) != 0);
+    CHECK(recording_write(pause, sizeof(pause), &app) == 0 && !app.voice.turn);
+    CHECK(app.voice.reply_count == BLE_RECORD_REPLIES);
+    CHECK(!memcmp(app.voice.replies[BLE_RECORD_REPLIES - 2], "0011", 4));
+    CHECK(!memcmp(app.voice.replies[BLE_RECORD_REPLIES - 1], "1000", 4));
+    const uint8_t stop[] = {63, 3, 0, 1, '3'};
+    CHECK(recording_write(stop, sizeof(stop), &app) == 0 && !app.voice.paused);
+    CHECK(!memcmp(app.voice.replies[BLE_RECORD_REPLIES - 1], "3000", 4));
+    iot_client_deinit(app.app.client);
+    return 0;
+}
+
+static int curtain_write(const uint8_t *tlv, size_t len, void *ctx)
+{
+    report_app_t *app = ctx;
+    return ble_only_reports_apply_write(&app->reports, app->client, tlv, len);
+}
+
+static int curtain_panel_roundtrip(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key[16], reply[512], command[512];
+    size_t len;
+    report_app_t app = {.reports = {.bitmap_id = CURTAIN_FAULT_DP, .bitmap_bits = CURTAIN_FAULT_BITS}};
+    CHECK(handshake(&state, &peer, key) == 0);
+    CHECK(report_app_init(&app, &state, CURTAIN_SCHEMA) == 0);
+    state.cfg.dp_write = curtain_write;
+    iot_dp_value_t dp;
+    CHECK(iot_dp_get(app.client, 12, &dp) == OPRT_DP_INVALID_ID);
+
+    const uint8_t batch[] = {
+        1, 4, 0, 1, 0, 2, 2, 0, 4, 0, 0, 0, 75, 101, 1, 0, 1, 1,
+        102, 0, 0, 3, 0, 255, 128, 103, 4, 0, 1, 1,
+    };
+    CHECK(receive(&state, 15, key, 0x27, 3, command, dp_command(command, batch, sizeof(batch))) == 0);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    CHECK(response(&peer, 0, key, 15, 0x27, 3, reply, &len) == 0 && len == 6 && !reply[5]);
+    CHECK(response(&peer, 1, key, 15, 0x8006, 0, reply, &len) == 0 && len == 7 + sizeof(batch));
+    CHECK(!reply[5] && !memcmp(reply + 7, batch, sizeof(batch)));
+    clear_packets(&peer);
+
+    /* A target change must never manufacture a measured position or a fault. */
+    const uint8_t ids[] = {2, 3, 7, 12};
+    CHECK(receive(&state, 15, key, 3, 4, ids, sizeof(ids)) == 0);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    CHECK(response(&peer, 1, key, 15, 0x8006, 0, reply, &len) == 0 && len == 15);
+    CHECK(reply[5] == 1 && !memcmp(reply + 7, batch + 5, 8));
+    clear_packets(&peer);
+    const uint8_t invalid[][13] = {
+        {1, 4, 0, 1, 2, 2, 2, 0, 4, 0, 0, 0, 101},
+        {1, 4, 0, 1, 2, 3, 2, 0, 4, 0, 0, 0, 25},
+        {1, 4, 0, 1, 2, 12, 5, 0, 4, 0, 0, 0, 1},
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+        CHECK(curtain_write(invalid[i], sizeof(invalid[i]), &app) != OPRT_OK);
+    CHECK(iot_dp_get(app.client, 1, &dp) == OPRT_OK && dp.value.enum_index == 0);
+    CHECK(iot_dp_get(app.client, 2, &dp) == OPRT_OK && dp.value.integer == 75);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 2, 40) != OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 3, 63) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 7, 0) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 5) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 8) != OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 10, 30) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 110, 2) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 111, 900) == OPRT_OK);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    CHECK(response(&peer, 0, key, 15, 0x8006, 0, reply, &len) == 0 && !reply[5]);
+    clear_packets(&peer);
+    CHECK(receive(&state, 15, key, 3, 5, NULL, 0) == 0);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    CHECK(response(&peer, 1, key, 15, 0x8006, 0, reply, &len) == 0 && reply[5] == 1);
+    CHECK(len > 7 && tuya_ble_dp_validate(reply + 7, len - 7) == 0);
+    const uint8_t all[] = {1, 2, 3, 7, 10, 12, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 120};
+    size_t n = 0;
+    tuya_ble_dp_tlv_t item;
+    for (size_t pos = 0; tuya_ble_dp_next(reply + 7, len - 7, &pos, &item) == 1;) {
+        CHECK(n < sizeof(all) && item.id == all[n]);
+        ++n;
+        if (item.id == 3) CHECK(item.scalar.value == 63);
+        if (item.id == 12) CHECK(item.type == TUYA_BLE_DP_TYPE_BITMAP && item.len == 1 && item.raw[0] == 5);
+    }
+    CHECK(n == sizeof(all));
+    iot_client_deinit(app.client);
+    return 0;
+}
+
 static int example_applies_typed_dp_writes(void)
 {
     /* Keep exercising a two-byte enum index with a complete label table. */
@@ -777,6 +1075,56 @@ static int example_applies_typed_dp_writes(void)
     CHECK(iot_dp_get(client, 1, &got) == OPRT_OK && got.value.raw.len == 0);
     CHECK(iot_dp_get(client, 4, &got) == OPRT_OK && !strcmp(got.value.string, ""));
     iot_client_deinit(client);
+    return 0;
+}
+
+static int example_dp_operation_logs(void)
+{
+#if AGENTIC_KIT_LOG_LEVEL >= 3
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key[16];
+    report_app_t app = {.reports = {.bitmap_id = CURTAIN_FAULT_DP, .bitmap_bits = CURTAIN_FAULT_BITS}};
+    CHECK(handshake(&state, &peer, key) == 0);
+    CHECK(report_app_init(&app, &state, CURTAIN_SCHEMA) == 0);
+    const uint8_t batch[] = {
+        1, 4, 0, 1, 1, 2, 2, 0, 4, 0, 0, 0, 75, 101, 1, 0, 1, 1,
+        102, 0, 0, 3, 0, 255, 128,
+    };
+    const uint8_t ids[] = {2, 3};
+    char logs[8192];
+    CHECK(curtain_write(batch, sizeof(batch), &app) == OPRT_OK);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 5) == OPRT_OK);
+    test_log_capture_begin(logs, sizeof(logs));
+    ble_only_log_write(batch, sizeof(batch), OPRT_OK);
+    int rc = app_query(ids, sizeof(ids), &app);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    ble_only_reports_poll(&app.reports, app.client, &state);
+    test_log_capture_end();
+    iot_client_deinit(app.client);
+    CHECK(rc == 0);
+    CHECK(strstr(logs, "DP write accepted id=1 type=ENUM len=1 value=1"));
+    CHECK(strstr(logs, "DP write accepted id=101 type=BOOL len=1 value=true"));
+    CHECK(strstr(logs, "DP write accepted id=102 type=RAW len=3 value=00FF80"));
+    CHECK(strstr(logs, "DP query id=2") && strstr(logs, "DP query skipped id=3"));
+    CHECK(strstr(logs, "DP query reply queued id=2 type=VALUE len=4 value=75"));
+    CHECK(strstr(logs, "DP report queued id=12 type=BITMAP len=1 value=0x05"));
+    const char *report = strstr(logs, "DP report queued id=2 ");
+    CHECK(report && !strstr(report + 1, "DP report queued id=2 "));
+
+    uint8_t text[4 + 34] = {63, 3, 0, 34, '3', '\n', '"', '\\'};
+    memset(text + 8, 'x', 27);
+    memcpy(text + 35, "\xe2\x82\xac", 3);
+    const uint8_t negative[] = {2, 2, 0, 4, 255, 255, 255, 214};
+    test_log_capture_begin(logs, sizeof(logs));
+    ble_only_log_write(text, sizeof(text), OPRT_INVALID_PARAMETER);
+    ble_only_log_write(negative, sizeof(negative), OPRT_DP_VALUE_OUT_OF_RANGE);
+    test_log_capture_end();
+    CHECK(strstr(logs, "DP write rejected id=63 type=STRING len=34 value=\"3\\x0A\\\"\\\\"));
+    CHECK(strstr(logs, "xxx...\"") && !strstr(logs, "\xe2"));
+    CHECK(strstr(logs, "DP write rejected id=2 type=VALUE len=4 value=-42"));
+    CHECK(strstr(logs, "out of range") && !strstr(logs, "write accepted"));
+#endif
     return 0;
 }
 
@@ -1525,6 +1873,30 @@ static int bound_session_ignores_activation_delivery(void)
  * The API formats [Version][Sn][Type][Flag][Len][audio]
  * and rides the bound session; the response-skipping bit is honoured and a
  * per-frame reply from the App is accepted without a callback. */
+static int live_voice_preserves_partial_packet(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key[16], reply[512];
+    const uint8_t frame[40] = {0x12, 0x34};
+    size_t len;
+    CHECK(handshake(&state, &peer, key) == 0);
+    peer.busy_after = 1;
+    CHECK(tuya_ble_try_send_voice_frame(&state, 8, 2, frame, sizeof(frame), false) == 0);
+    CHECK(state.tx_count == 1 && state.tx_offset && peer.used && !peer.complete);
+    uint32_t sn = state.sn;
+    CHECK(tuya_ble_try_send_voice_frame(&state, 9, 2, frame, sizeof(frame), false) == TUYA_BLE_SEND_BUSY);
+    CHECK(state.sn == sn && state.tx_count == 1);
+    const uint8_t stop[] = {0, 0, TUYA_BLE_VOICE_OP_STOP_RECORD};
+    CHECK(receive(&state, 15, key, 0x94, 3, stop, sizeof(stop)) == 0);
+    peer.busy_after = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0 && peer.complete == 2);
+    CHECK(response(&peer, 0, key, 15, 0x91, 0, reply, &len) == 0 && len == 47 && reply[2] == 8);
+    CHECK(!memcmp(reply + 7, frame, sizeof(frame)));
+    CHECK(response(&peer, 1, key, 15, 0x94, 3, reply, &len) == 0 && len == 1 && !reply[0]);
+    return 0;
+}
+
 static int voice_frame_sends_and_replies(void)
 {
     tuya_ble_prov_state_t state;
@@ -1882,11 +2254,17 @@ int test_control(void)
     RUN(bound_entropy_failure);
     RUN(report_capacity_and_size_boundaries);
     RUN(example_applies_typed_dp_writes);
+    RUN(example_dp_operation_logs);
     RUN(example_reports_retry_and_drop_on_reconnect);
     RUN(example_reports_batch_query_all);
     RUN(bound_session_ignores_activation_delivery);
     RUN(bt_dev_info_reports_state);
+    RUN(example_recording_roundtrip);
+    RUN(example_app_stops_recording);
+    RUN(example_recording_validation);
+    RUN(curtain_panel_roundtrip);
     RUN(voice_frame_sends_and_replies);
+    RUN(live_voice_preserves_partial_packet);
     RUN(device_info_capability_and_v2_flags);
     RUN(voice_control_roundtrip);
     RUN(voice_control_is_gated);

@@ -59,7 +59,7 @@ static activation_record_t accepted_record(const ble_only_persistence_t *p,
 static int restore_record(ble_only_persistence_t *p, const uint8_t *blob, size_t len)
 {
     activation_record_t record = {0};
-    const char *dp_state = NULL;
+    const char *dp_state = p->initial_dp_state;
     if (len == sizeof(record.credentials)) {
         memcpy(&record.credentials, blob, len);
     } else {
@@ -135,7 +135,7 @@ int ble_only_accept_activation(ble_only_persistence_t *p, const tuya_ble_activat
     memcpy(credentials.devid, info->dev_id, id_len);
     memcpy(credentials.local_key, info->local_key, sizeof(credentials.local_key));
     memcpy(credentials.secret_key, info->secret_key, sizeof(credentials.secret_key));
-    iot_client_t *client = open_local_client(p->schema, &credentials, NULL);
+    iot_client_t *client = open_local_client(p->schema, &credentials, p->initial_dp_state);
     if (!client) return OPRT_INVALID_RESULT;
 
     const activation_record_t record = accepted_record(p, &credentials);

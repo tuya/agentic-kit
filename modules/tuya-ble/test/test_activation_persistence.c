@@ -1,5 +1,6 @@
 #include "ble_only_persistence.h"
-#include "ble_only_product.h"
+#include "ai_earphones.h"
+#include "curtain.h"
 #include "iot_dp.h"
 #include "iot_internal.h"
 #include "tuya_ble_prov.h"
@@ -65,7 +66,7 @@ static ble_only_persistence_t persistence(test_storage_t *store)
 {
     return (ble_only_persistence_t){
         .storage = {.ctx = store, .read = read_blob, .write = write_blob, .erase = erase_blob},
-        .pal = get_default_pal(), .schema = BLE_ONLY_PRODUCT_SCHEMA,
+        .pal = get_default_pal(), .schema = AI_EARPHONES_SCHEMA,
         .device_crc = 1, .schema_crc = 2,
     };
 }
@@ -80,7 +81,7 @@ static void reboot(ble_only_persistence_t *p, test_storage_t *store)
 static int set_switch(ble_only_persistence_t *p, bool on)
 {
     iot_dp_value_t value = {.type = IOT_DP_TYPE_BOOL, .value.boolean = on};
-    int rc = iot_dp_set(p->client, BLE_ONLY_SWITCH_DPID, &value);
+    int rc = iot_dp_set(p->client, AI_EARPHONES_SWITCH_DPID, &value);
     if (rc == OPRT_OK) ble_only_mark_dp_changed(p);
     return rc;
 }
@@ -88,7 +89,7 @@ static int set_switch(ble_only_persistence_t *p, bool on)
 static bool switch_is(ble_only_persistence_t *p, bool on)
 {
     iot_dp_value_t value;
-    return iot_dp_get(p->client, BLE_ONLY_SWITCH_DPID, &value) == OPRT_OK &&
+    return iot_dp_get(p->client, AI_EARPHONES_SWITCH_DPID, &value) == OPRT_OK &&
            value.type == IOT_DP_TYPE_BOOL && value.value.boolean == on;
 }
 
@@ -236,6 +237,33 @@ done:
     return result;
 }
 
+static int curtain_initial_state_and_restore(void)
+{
+    test_storage_t store = {0};
+    ble_only_persistence_t p = persistence(&store);
+    p.schema = CURTAIN_SCHEMA;
+    p.initial_dp_state = CURTAIN_INITIAL_STATE;
+    int result = 1;
+    iot_dp_value_t dp;
+    CHECK(ble_only_accept_activation(&p, &device_activation) == OPRT_OK);
+    CHECK(iot_dp_get(p.client, 1, &dp) == OPRT_OK && dp.value.enum_index == 1);
+    CHECK(iot_dp_get(p.client, 109, &dp) == OPRT_OK && dp.value.enum_index == 1);
+    dp.value.enum_index = 2;
+    CHECK(iot_dp_set(p.client, 1, &dp) == OPRT_OK);
+    ble_only_mark_dp_changed(&p);
+    CHECK(ble_only_poll_persistence(&p, 0) == OPRT_OK);
+    reboot(&p, &store);
+    p.schema = CURTAIN_SCHEMA;
+    p.initial_dp_state = CURTAIN_INITIAL_STATE;
+    CHECK(ble_only_restore_activation(&p) == OPRT_OK && p.client);
+    CHECK(iot_dp_get(p.client, 1, &dp) == OPRT_OK && dp.value.enum_index == 2);
+    CHECK(iot_dp_get(p.client, 109, &dp) == OPRT_OK && dp.value.enum_index == 1);
+    result = 0;
+done:
+    iot_client_deinit(p.client);
+    return result;
+}
+
 static int binding_survives_reboot_without_schema(void)
 {
     test_storage_t store = {0};
@@ -311,6 +339,7 @@ int test_activation_persistence(void)
 #define RUN(fn) do { if (fn() != 0) return 1; ++passed; } while (0)
     RUN(binding_survives_missing_ack);
     RUN(binding_survives_reboot_without_schema);
+    RUN(curtain_initial_state_and_restore);
     RUN(retry_snapshot_after_disconnect);
     RUN(unbind_marker_recovers_before_ack);
     RUN(rebind_cancels_pending_erase);

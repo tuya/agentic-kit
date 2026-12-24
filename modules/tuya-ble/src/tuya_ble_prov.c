@@ -438,6 +438,27 @@ int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
                                 ENCRYPTION_MODE_KEY_15, 0);
 }
 
+int tuya_ble_try_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
+                                  uint8_t format, const uint8_t *audio,
+                                  uint16_t len, bool need_response)
+{
+    if (!tuya_ble_prov_is_bound_session_ready(state) || !audio || !len ||
+        len > TUYA_BLE_TX_BUF_SIZE - 64) return -1;
+    if (state->tx_count) return TUYA_BLE_SEND_BUSY;
+
+    /* The BLE owner is serialized. Starting with an empty queue means the
+     * only possible pending Packet is ours. Roll back only if the port has
+     * accepted none of its bytes, preserving any in-progress transfer. */
+    int rc = tuya_ble_send_voice_frame(state, sn, format, audio, len, need_response);
+    if (rc || !state->tx_count || state->tx_offset) return rc;
+    unsigned slot = state->tx_head;
+    memset(state->tx_queue[slot], 0, state->tx_queue_len[slot]);
+    state->tx_queue_len[slot] = 0;
+    state->tx_count = 0;
+    --state->sn;
+    return TUYA_BLE_SEND_BUSY;
+}
+
 static void handle_dev_info_req(tuya_ble_prov_state_t *state, uint16_t cmd,
                                 const uint8_t *data, uint16_t data_len)
 {

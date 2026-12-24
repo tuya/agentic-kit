@@ -1,11 +1,8 @@
-menu "BLE-only activation example"
+menu "AI earphones (judaytxe)"
 
     config BLE_ONLY_PRODUCT_KEY
-        string "Product identifier"
+        string
         default "judaytxe"
-        help
-            Product ID or product key for the BLE-only product in the Tuya App.
-            The example includes the schema for judaytxe.
 
     config BLE_ONLY_DEVICE_UUID
         string "Device UUID"
@@ -18,5 +15,13 @@ menu "BLE-only activation example"
         default ""
         help
             The 32-byte Auth Key provisioned for this device UUID.
+
+    config BLE_ONLY_AUDIO
+        bool "Enable Lichuang ESP32-S3 ES7210 microphone and Opus uplink"
+        depends on IDF_TARGET_ESP32S3
+        default y
+        help
+            Use the onboard ES7210 for App-controlled recording on judaytxe.
+            Disable on boards with other pin assignments.
 
 endmenu

@@ -221,6 +221,11 @@ static int wifi_scan_request(uint16_t count, const char *ccode,
     return 0;
 }
 
+bool tuya_ble_nimble_subscribed(void)
+{
+    return s_notify_enabled;
+}
+
 static int nimble_send(const uint8_t *buf, uint16_t len, void *ctx)
 {
     (void)ctx;
@@ -249,7 +254,7 @@ static int prov_gatt_write_access(uint16_t conn_handle, uint16_t attr_handle,
     }
 
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
-    ESP_LOGI(TAG, "[GATT] Write, %d bytes", len);
+    ESP_LOGD(TAG, "[GATT] Write, %d bytes", len);
 
     if (len == 0 || len > TUYA_BLE_RX_BUF_SIZE) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -356,6 +361,7 @@ static int prov_gap_event(struct ble_gap_event *event, void *arg)
         s_notify_enabled = false;
         wifi_scan_cancel();
         tuya_ble_prov_close(&s_prov);
+        if (s_poll) s_poll(&s_prov);
         if (!s_prov_done) {
             prov_start_advertise();
         }
@@ -377,8 +383,12 @@ static int prov_gap_event(struct ble_gap_event *event, void *arg)
         if (event->subscribe.attr_handle == s_notify_attr_handle) {
             s_notify_enabled = event->subscribe.cur_notify;
             if (s_notify_enabled) tuya_ble_prov_tx_ready(&s_prov);
+            else if (s_poll) s_poll(&s_prov);
             ESP_LOGI(TAG, "[GAP] Tuya notify %s", s_notify_enabled ? "ENABLED" : "DISABLED");
         }
+        break;
+
+    case BLE_GAP_EVENT_NOTIFY_TX:
         break;
 
     case BLE_GAP_EVENT_REPEAT_PAIRING:
@@ -428,6 +438,7 @@ static void ble_on_reset(int reason)
     s_notify_enabled = false;
     wifi_scan_cancel();
     tuya_ble_prov_close(&s_prov);
+    if (s_poll) s_poll(&s_prov);
 }
 
 /* Runs on the NimBLE event queue, never the application/IoT task. */
@@ -450,7 +461,9 @@ static void transport_tick(struct ble_npl_event *event)
     }
     if (!s_prov_done) {
         if (s_poll) s_poll(&s_prov);
-        ble_npl_callout_reset(&s_transport_timer, ble_npl_time_ms_to_ticks32(100));
+        /* Service 20 ms Opus frames on the BLE owner without batching them. */
+        uint32_t interval = s_notify_enabled && s_prov.cfg.voice_control ? 10 : 100;
+        ble_npl_callout_reset(&s_transport_timer, ble_npl_time_ms_to_ticks32(interval));
     }
 }
 

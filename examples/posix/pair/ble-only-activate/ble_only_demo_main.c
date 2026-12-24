@@ -1,6 +1,6 @@
 /**
  * @file ble_only_demo_main.c
- * @brief Entry point for the BLE-only Activation and Bound control demo.
+ * @brief Entry point for the BLE-only Activation and bound reconnect demo.
  *
  * Usage:
  *   ./ble_only_activate [token] [uuid] [authkey] [product_key]

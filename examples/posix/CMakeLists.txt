@@ -91,13 +91,13 @@ configure_file(pair/api-activate/tuya_openapi.py
 add_executable(ble_only_activate
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/ble-only-activate/ble_only_demo.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/ble-only-activate/ble_only_demo_main.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ble-only-activate/ble_only_reports.c"
 )
 target_include_directories(ble_only_activate PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/pair/ble-only-activate"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ble-only-activate"
 )
 target_link_libraries(ble_only_activate PRIVATE tuya_iot_client tuya_ble)
+# Accept the example directory name on the build command line too.
+add_custom_target(ble-only-activate DEPENDS ble_only_activate)
 
 # -- pair / scan-by-app ------------------------------------------------------
 add_executable(scan_by_app_pair_demo

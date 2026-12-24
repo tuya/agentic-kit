@@ -24,6 +24,14 @@ const sidebars: SidebarsConfig = {
         },
         {
           type: 'category',
+          label: '纯 BLE 产品',
+          items: [
+            'tutorials/ble-only/ai-earphones',
+            'tutorials/ble-only/curtain',
+          ],
+        },
+        {
+          type: 'category',
           label: 'AI功能',
           items: [
             'tutorials/chat',

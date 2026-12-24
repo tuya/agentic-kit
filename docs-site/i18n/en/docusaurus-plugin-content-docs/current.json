@@ -11,6 +11,10 @@
     "message": "Provisioning",
     "description": "The label for category '配网' in sidebar 'docs'"
   },
+  "sidebar.docs.category.纯 BLE 产品": {
+    "message": "BLE-only Products",
+    "description": "The label for category '纯 BLE 产品' in sidebar 'docs'"
+  },
   "sidebar.docs.category.AI功能": {
     "message": "AI Features",
     "description": "The label for category 'AI功能' in sidebar 'docs'"

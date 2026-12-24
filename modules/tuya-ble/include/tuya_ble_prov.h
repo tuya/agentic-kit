@@ -412,6 +412,15 @@ int tuya_ble_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
                               uint8_t format, const uint8_t *audio,
                               uint16_t len, bool need_response);
 
+/* For live audio that the application may cancel on stop. Same arguments as
+ * tuya_ble_send_voice_frame(). Returns TUYA_BLE_SEND_BUSY without retaining
+ * the frame if another Packet is pending or the first notification is busy.
+ * Retry the same audio SN only while recording. Once the port accepts the
+ * first fragment, the SDK owns the Packet and finishes any remaining fragments. */
+int tuya_ble_try_send_voice_frame(tuya_ble_prov_state_t *state, uint16_t sn,
+                                  uint8_t format, const uint8_t *audio,
+                                  uint16_t len, bool need_response);
+
 #ifdef __cplusplus
 }
 #endif

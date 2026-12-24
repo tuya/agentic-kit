@@ -3,13 +3,13 @@
 
 /**
  * @file ble_only_demo.h
- * @brief BLE-only (single-mode) Activation and Bound control demo.
+ * @brief BLE-only (single-mode) Activation and bound reconnect demo.
  *
  * The device in this flow has no WiFi radio at all -- it is a BLE single-point
  * product. The phone App activates the device on the Tuya cloud out of band
  * and sends the Activation credentials over BLE in the extended Pairing
  * request (0x0001). The SDK validates the credentials, queues an ACK and
- * installs the bound form. Local DP control then runs over KEY_15.
+ * installs the bound form.
  *
  * This demo plays both sides in one process to make the whole flow runnable
  * on a POSIX host:
@@ -19,7 +19,7 @@
  *    never makes this call itself);
  *  - the "BLE leg" drives the tuya-ble state machine over an in-process
  *    loopback: device-info handshake, extended Pairing, then a reconnect
- *    with bound device-info, Pairing and a DP write.
+ *    with bound device-info and Pairing.
  *
  * @param token       Pairing token from Tuya OpenAPI, or NULL for the offline
  *                    dry run (a synthetic payload is used and the cloud leg

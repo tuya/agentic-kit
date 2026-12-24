@@ -1,0 +1,9 @@
+idf_component_register(
+    # Keep the NimBLE HAL linked even with an empty device identity.
+    WHOLE_ARCHIVE
+    SRCS "main.c" "../../common/tuya_ble_nimble.c" "../../common/ble_only_activation.c"
+         "../../../../common/ble-only/ble_only_persistence.c"
+    PRIV_INCLUDE_DIRS "../../common" "../../../../common/ble-only"
+    REQUIRES bt agentic_kit
+    PRIV_REQUIRES nvs_flash esp_event esp_netif esp_wifi esp_timer
+)

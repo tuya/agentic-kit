@@ -12,10 +12,13 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Added
 
+- tuya-ble — add `tuya_ble_try_send_voice_frame()` so applications can discard unsent live audio on stop (GitLab MR pending).
+- tuya-ble — add ESP-IDF BLE-only AI earphones with Opus uplink (`judaytxe`) and curtain control (`b9pa4ubn`), both with DP operation logs (GitLab MR pending).
 - iot-client — `iot_dp_apply_local_batch()` atomically applies authenticated local DP writes (GitLab MR pending).
 
 ### Changed
 
+- tuya-ble — keep the ESP-IDF `pair/pair-by-ble-only` and POSIX `pair/ble-only-activate` examples focused on Activation and reconnect. Use `examples/esp-idf/ble-only/` for product controls (GitLab MR pending).
 - **BREAKING** iot-client, tuya-ble — validate every DP in a supplied schema. Invalid schemas disable DPs on Cloud Activation and restart, and block Local Activation and BLE Pair binding (GitLab MR pending).
 
 ### Fixed

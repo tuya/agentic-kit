@@ -25,10 +25,11 @@ that connection fails. Applications that need durable credentials before the
 first device MQTT attempt opt out of automatic connection, save the artefact,
 and call `iot_client_connect()` themselves.
 
-The application owns persistence. The ESP-IDF BLE-only example saves a single NVS
-record with the device identity, credentials, firmware schema identity, and DP
-snapshot. The record records local acceptance before the Pairing ACK; it can be
-restored after a reset even when the App did not receive the ACK. The application
+The application owns persistence. The ESP-IDF BLE-only examples save the
+device identity and credentials in one NVS record. The product examples also
+store the firmware schema identity and a non-RAW DP snapshot in that record.
+The application commits local acceptance before the Pairing ACK so a reset
+can restore the binding even if the App missed the ACK. The application
 also saves a removal marker before accepting an App Unbind. It can complete
 cleanup after disconnect or restart. A DP write ACK indicates local admission;
 the NVS snapshot is saved by the application after handling the request. A

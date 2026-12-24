@@ -35,6 +35,7 @@ typedef struct {
     ble_only_storage_t storage;
     const pal_t *pal;
     const char *schema;
+    const char *initial_dp_state; /* Only when no matching snapshot exists. */
     uint32_t device_crc;
     uint32_t schema_crc;
     iot_client_t *client;

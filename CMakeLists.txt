@@ -653,8 +653,9 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     # tuya_iot_client_testlog's include path -- that is what lets
     # test_wire assert on "[ble] [TRSMITR]" warns.
     add_executable(tuya_ble_test
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only-activate/ble_only_persistence.c"
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only-activate/ble_only_reports.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_persistence.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_reports.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_voice.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_bigdata.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_dp.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_prov.c"
@@ -666,7 +667,7 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
         "${TUYA_BLE_TESTS_DIR}/tuya_ble_hal_host.c"
     )
     target_include_directories(tuya_ble_test PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only-activate"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only"
         "${TUYA_BLE_DIR}/include"
         "${IOT_CLIENT_TESTS_DIR}"        # test_log.h -- the shared test sink
         "${cjson_source_dir}"
