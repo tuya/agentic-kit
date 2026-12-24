@@ -137,8 +137,7 @@ static int generate_bound_key(const tuya_ble_prov_state_t *state, bool session,
     memcpy(input + 16, state->cfg.secret_key, 16);
     if (session) memcpy(input + 32, state->pair_rand, TUYA_BLE_PAIR_RAND_LEN);
     int rc = md5_hash(input, session ? sizeof(input) : 32, out);
-    volatile uint8_t *wipe = input;
-    for (size_t i = 0; i < sizeof(input); ++i) wipe[i] = 0;
+    memset(input, 0, sizeof(input));
     return rc;
 }
 
@@ -570,7 +569,8 @@ static bool add_hex_json_field(cJSON *root, const char *key,
 }
 
 static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data,
-                               uint16_t data_len, char local[17], char secret[17])
+                               uint16_t data_len, char local[17], char secret[17],
+                               bool *app_dp_transport)
 {
     if (!state->cfg.activation_info || data_len < 82) return -1;
     /* Pairing carries credentials only. Validate a firmware schema when supplied. */
@@ -600,8 +600,7 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
     memcpy(material, data + key_offset, 32);
     memcpy(material + 32, state->cfg.auth_key, AUTH_KEY_LEN);
     int rc = md5_hash(material, sizeof(material), digest);
-    volatile uint8_t *wipe = material;
-    for (size_t i = 0; i < sizeof(material); ++i) wipe[i] = 0;
+    memset(material, 0, sizeof(material));
     if (rc != 0) return -1;
     uint8_t mismatch = 0;
     for (size_t i = 0; i < 4; ++i) mismatch |= digest[i] ^ data[key_offset + 32 + i];
@@ -613,9 +612,9 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
     /* v4.8 extension tail (see the block comment above). */
     size_t base = key_offset + 36; /* verify[4] ends the v4.4 body */
     uint16_t app_flag = 0;
+    bool dp_transport = false;
     size_t node_id_len = 0, net_key_len = 0;
     const uint8_t *node_id = NULL, *net_key = NULL;
-    state->app_dp_transport = false;
     if (data_len > base) {
         size_t off = base;
         uint8_t app_flag_len = data[off++];
@@ -626,7 +625,7 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
         for (size_t i = 0; i < app_flag_len; ++i)
             app_flag = (uint16_t)((app_flag << 8) | data[off + i]);
         off += app_flag_len;
-        state->app_dp_transport = (app_flag & 0x0001) != 0;
+        dp_transport = (app_flag & 0x0001) != 0;
         if (off < data_len) {
             /* Mesh tail must consume the rest of the frame exactly. */
             node_id_len = data[off++];
@@ -647,7 +646,7 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
         }
         TUYA_BLE_HAL_LOGD("[PROTO] Pair v4.8 tail: app_flag_len=%u app_flag=0x%04X "
                           "dp_transport=%u mesh(node_id=%u, net_key=%u bytes)",
-                          app_flag_len, app_flag, state->app_dp_transport ? 1u : 0u,
+                          app_flag_len, app_flag, dp_transport ? 1u : 0u,
                           (unsigned)node_id_len, (unsigned)net_key_len);
     } else {
         TUYA_BLE_HAL_LOGD("[PROTO] Pair v4.4 body ends at verify (no v4.8 tail)");
@@ -684,6 +683,7 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
     };
     rc = state->cfg.activation_info(&info, state->cfg.activation_ctx);
     cJSON_free(json);
+    if (rc == 0 && app_dp_transport) *app_dp_transport = dp_transport;
     return rc;
 }
 
@@ -707,9 +707,11 @@ static void handle_pair_req(tuya_ble_prov_state_t *state, uint16_t cmd,
     }
 
     char local[17] = {0}, secret[17] = {0};
+    bool pair_dp_transport = false;
     bool install_binding = result == 0 && !is_bound(state) &&
         state->cfg.comm_ability == TUYA_BLE_COMM_ABILITY_BLE && data_len > TUYA_BLE_ID_LEN;
-    if (install_binding && accept_pair_binding(state, data, data_len, local, secret) != 0) {
+    if (install_binding &&
+        accept_pair_binding(state, data, data_len, local, secret, &pair_dp_transport) != 0) {
         TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected (len=%u)", data_len);
         result = 0x01;
         install_binding = false;
@@ -736,6 +738,7 @@ static void handle_pair_req(tuya_ble_prov_state_t *state, uint16_t cmd,
              * and the delivered credentials. The real App continues this same
              * connection with KEY_15 derived using the existing pair_rand.
              * A direct call to tuya_ble_prov_bind() requires a fresh handshake. */
+            state->app_dp_transport = pair_dp_transport;
             state->handshake_bound = true;
             state->paired = true;
             state->authenticated = true;
@@ -1455,9 +1458,7 @@ void tuya_ble_prov_close(tuya_ble_prov_state_t *state)
     uint64_t now_ms = state->now_ms;
     uint32_t generation = state->connection_generation + 1;
     uint32_t wifi_scan_token = tuya_ble_next_scan_token(state->wifi_scan_token);
-    /* Volatile stores erase session keys, credentials and queued Packets. */
-    volatile uint8_t *p = (volatile uint8_t *)state;
-    for (size_t i = 0; i < sizeof(*state); i++) p[i] = 0;
+    memset(state, 0, sizeof(*state));
     (void)tuya_ble_prov_init(state, &cfg);
     if (carried) {
         memcpy(state->bound_local_key, local_copy, sizeof(local_copy));
@@ -1500,12 +1501,22 @@ int tuya_ble_prov_unbind(tuya_ble_prov_state_t *state)
     state->cfg.secret_key = NULL;
     memset(state->bound_local_key, 0, sizeof(state->bound_local_key));
     memset(state->bound_secret_key, 0, sizeof(state->bound_secret_key));
+    memset(state->pair_rand, 0, sizeof(state->pair_rand));
+    memset(state->server_rand, 0, sizeof(state->server_rand));
+    memset(state->key_11, 0, sizeof(state->key_11));
+    memset(&state->creds, 0, sizeof(state->creds));
     state->handshake_ready = false;
     state->handshake_bound = false;
     state->paired = false;
     state->authenticated = false;
     state->credentials_pending = false;
     state->unbind_pending = false;
+    state->app_dp_transport = false;
+    state->dp_report_sn = 0;
+    state->wifi_scan_pending = false;
+    state->wifi_scan_count = 0;
+    state->wifi_scan_token = tuya_ble_next_scan_token(state->wifi_scan_token);
+    state->connection_generation++;
     int rc = build_adv_data(state);
     if (state->cfg.unbound) state->cfg.unbound(state->cfg.unbound_ctx);
     return rc;

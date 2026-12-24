@@ -12,7 +12,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Added
 
-- iot-client — `iot_dp_apply_local_batch()` in `iot_dp.h` atomically applies authenticated local DP writes (GitLab MR pending).
+- iot-client — `iot_dp_apply_local_batch()` atomically applies authenticated local DP writes (GitLab MR pending).
 
 ### Changed
 
@@ -22,7 +22,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 - iot-client, tuya-ble — allow Local Activation and single-mode BLE Pair binding with a NULL or empty schema, keeping DP operations disabled (GitLab MR pending).
 - iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
-- iot-client — retain credentials and schema after successful Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
+- iot-client — retain credentials and schema after Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
 
 ## [0.6.0] - 2026-12-21
 
@@ -43,7 +43,6 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
   - Build knobs: `AGENTIC_KIT_MQTT_PUBLISH_QUEUE_CAPACITY` (4) and `AGENTIC_KIT_MQTT_PUBACK_LIVENESS_MS` (30000 ms).
 - **BREAKING** pal, SDK-wide — mandatory `wal_clock_time` supplies Unix UTC milliseconds for cloud signing, DP, biz-client, and TAI media/Ping timestamps (warning when unavailable), while `time_ms` fixes FreeRTOS tick-wrap handling (#45).
   - Custom PALs must implement `wal_clock_time` (FreeRTOS defaults to `gettimeofday()`, POSIX to `CLOCK_REALTIME`) and rebuild.
-
 
 ### Fixed
 

@@ -1181,10 +1181,77 @@ static int single_mode_pair_rejects_malformed_v48_tail(void)
         }
         CHECK(receive(&state, 12, key12, 1, 2, binding, n) == 0);
         CHECK(peer.activations == 0 && peer.complete == 1);
-        CHECK(state.cfg.local_key == NULL);
+        CHECK(state.cfg.local_key == NULL && !state.app_dp_transport);
         CHECK(response(&peer, 0, key12, 12, 1, 2, reply, &len) == 0);
         CHECK(len == 1 && reply[0] == 1);
     }
+    return 0;
+}
+
+/* Unbind must wipe binding/session state (including app_dp_transport,
+ * dp_report_sn, session key material, pending WiFi scan, and creds) and
+ * advance connection_generation, even before close() runs. A rejected v4.8
+ * binding must also leave app_dp_transport untouched. */
+static int unbind_clears_binding_and_session_state(void)
+{
+    static const uint8_t zero16[16] = {0};
+    static const uint8_t dp_tlv[] = {1, TUYA_BLE_DP_TYPE_BOOL, 0, 1, 1};
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key12[16], key15[16], binding[98], material[38], reply[512];
+    size_t len, n = 82;
+
+    /* Rejected activation_info callback must not leave app_dp_transport set. */
+    CHECK(single_mode_device_info(&state, &peer, key12) == 0);
+    CHECK(make_pair_binding(binding, 0) == 0);
+    binding[n++] = 2;
+    binding[n++] = 0x00;
+    binding[n++] = 0x01;
+    peer.activation_rc = -1;
+    CHECK(receive(&state, 12, key12, 1, 2, binding, n) == 0);
+    CHECK(peer.activations == 1 && state.cfg.local_key == NULL && !state.app_dp_transport);
+
+    /* Accepted v4.8 binding with AppFlag bit 0 sets app_dp_transport and allows KEY_15. */
+    CHECK(single_mode_device_info(&state, &peer, key12) == 0);
+    peer.activation_rc = 0;
+    CHECK(receive(&state, 12, key12, 1, 2, binding, n) == 0);
+    CHECK(state.cfg.local_key == state.bound_local_key && state.app_dp_transport);
+    CHECK(tuya_ble_dp_report(&state, dp_tlv, sizeof(dp_tlv), false) == 0);
+    CHECK(state.dp_report_sn == 1);
+
+    /* Seed stale provisioning/scan state and capture generation/token fences. */
+    memcpy(state.creds.ssid, "ap", 3);
+    memcpy(state.creds.password, "pw", 3);
+    memcpy(state.creds.token, "tok", 4);
+    state.wifi_scan_pending = true;
+    state.wifi_scan_count = 5;
+    uint32_t old_gen = state.connection_generation;
+    uint32_t old_scan_token = state.wifi_scan_token;
+
+    /* Derive KEY_15 for the active bound session and send App Unbind (0x0005). */
+    memcpy(material, local_key, 16);
+    memcpy(material + 16, secret_key, 16);
+    memcpy(material + 32, state.pair_rand, TUYA_BLE_PAIR_RAND_LEN);
+    CHECK(mbedtls_md5(material, sizeof(material), key15) == 0);
+    clear_packets(&peer);
+    CHECK(receive(&state, 15, key15, 5, 3, NULL, 0) == 0);
+    CHECK(peer.complete == 1 && peer.unbound_called == 1);
+    CHECK(response(&peer, 0, key15, 15, 5, 3, reply, &len) == 0 && len == 1 && reply[0] == 0);
+
+    CHECK(state.cfg.local_key == NULL && state.cfg.secret_key == NULL);
+    CHECK(memcmp(state.bound_local_key, zero16, 16) == 0 && state.bound_local_key[16] == 0);
+    CHECK(memcmp(state.bound_secret_key, zero16, 16) == 0 && state.bound_secret_key[16] == 0);
+    CHECK(memcmp(state.pair_rand, zero16, TUYA_BLE_PAIR_RAND_LEN) == 0);
+    CHECK(memcmp(state.server_rand, zero16, 16) == 0);
+    CHECK(memcmp(state.key_11, zero16, 16) == 0);
+    CHECK(state.creds.ssid[0] == '\0' && state.creds.password[0] == '\0' && state.creds.token[0] == '\0');
+    CHECK(!state.handshake_ready && !state.handshake_bound && !state.paired && !state.authenticated);
+    CHECK(!state.credentials_pending && !state.unbind_pending);
+    CHECK(!state.app_dp_transport);
+    CHECK(state.dp_report_sn == 0);
+    CHECK(!state.wifi_scan_pending && state.wifi_scan_count == 0);
+    CHECK(state.wifi_scan_token != 0 && state.wifi_scan_token != old_scan_token);
+    CHECK(state.connection_generation == old_gen + 1);
     return 0;
 }
 
@@ -1834,6 +1901,7 @@ int test_control(void)
     RUN(single_mode_ble_id_pair_stays_unbound);
     RUN(wifi_pair_does_not_install_ble_binding);
     RUN(unbind_restores_unbound_form);
+    RUN(unbind_clears_binding_and_session_state);
     RUN(unbind_durable_prepare);
     RUN(bind_api_validation);
     RUN(bound_session_ready_helper);

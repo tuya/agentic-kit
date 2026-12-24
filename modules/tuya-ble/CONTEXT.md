@@ -231,7 +231,7 @@ publish MQTT, clear MQTT dirty bits or automatically generate another report.
 _Avoid_: ACK (acceptance only), cloud report.
 
 **Connection generation** (`connection_generation`):
-The application-visible fence that changes on session close and accepted
+The application-visible fence that changes on session close, unbind, and accepted
 device-info re-query. Queued DP work and report completions copy their original
 generation; the application discards stale completions before using a newer
 Pairing exchange. All BLE state access remains on the BLE owner.

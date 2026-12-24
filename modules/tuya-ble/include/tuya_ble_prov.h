@@ -309,7 +309,7 @@ typedef struct {
     /* The pairing App claimed the transparent DP channel (v4.8 pair-request
      * AppFlag bit 0). Descriptive until the port routes DP accordingly; the
      * original channel (0x0003/0x0027) keeps working either way. Reset on
-     * close/re-init with the rest of the session state. */
+     * unbind and close/re-init with the rest of the session state. */
     bool app_dp_transport;
     uint8_t rx_buf[TUYA_BLE_RX_BUF_SIZE];
     uint16_t rx_len;
