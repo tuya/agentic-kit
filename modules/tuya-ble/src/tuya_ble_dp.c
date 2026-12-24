@@ -234,6 +234,13 @@ fail:
     return -1;
 }
 
+/* Dual-mode products can obtain their schema through Cloud Activation. */
+static bool dp_enabled(const tuya_ble_prov_state_t *state)
+{
+    return state->cfg.comm_ability != TUYA_BLE_COMM_ABILITY_BLE ||
+           (state->cfg.schema && state->cfg.schema[0]);
+}
+
 static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
                    bool with_time, uint32_t utc_seconds, bool query_response,
                    tuya_ble_dp_report_target_t target)
@@ -246,6 +253,10 @@ static int report(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
     if (!tuya_ble_prov_is_bound_session_ready(state)) {
         TUYA_BLE_HAL_LOGW("[DP] report dropped: not authorized (paired=%d authed=%d)",
                           state ? state->paired : 0, state ? state->authenticated : 0);
+        return -1;
+    }
+    if (!dp_enabled(state)) {
+        TUYA_BLE_HAL_LOGW("[DP] report dropped: no product schema");
         return -1;
     }
     if (state->dp_report_sn == UINT32_MAX) {
@@ -352,16 +363,16 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
         uint8_t response[6];
         memcpy(response, data, 5);
         response[5] = 1;
-        if (data[0] == 0 && !tuya_ble_dp_validate(data + 5, len - 5) &&
-            state->cfg.dp_write &&
-            state->cfg.dp_write(data + 5, len - 5, state->cfg.dp_ctx) == 0) {
-            response[5] = 0;
+        if (!dp_enabled(state)) {
+            TUYA_BLE_HAL_LOGW("[DP] write rejected: no product schema");
         } else if (data[0] != 0) {
             TUYA_BLE_HAL_LOGW("[DP] write rejected: pkt_ver=%u unsupported", data[0]);
         } else if (tuya_ble_dp_validate(data + 5, len - 5)) {
             TUYA_BLE_HAL_LOGW("[DP] write rejected: TLV invalid");
         } else if (!state->cfg.dp_write) {
             TUYA_BLE_HAL_LOGW("[DP] write rejected: no dp_write callback configured");
+        } else if (state->cfg.dp_write(data + 5, len - 5, state->cfg.dp_ctx) == 0) {
+            response[5] = 0;
         } else {
             TUYA_BLE_HAL_LOGW("[DP] write rejected: dp_write callback declined");
         }
@@ -373,7 +384,9 @@ int tuya_ble_dp_on_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
         TUYA_BLE_HAL_LOGD("[DP] query: %u id(s) (0 bytes = all)", (unsigned)len);
         if (len) TUYA_BLE_HAL_HEXDUMP(data, len > 32 ? 32 : len);
         uint8_t response = 1;
-        if (query_ids_valid(data, len)) {
+        if (!dp_enabled(state)) {
+            TUYA_BLE_HAL_LOGW("[DP] query rejected: no product schema");
+        } else if (query_ids_valid(data, len)) {
             TUYA_BLE_HAL_LOGW("[DP] query rejected: invalid/duplicate id list");
         } else if (!state->cfg.dp_query) {
             TUYA_BLE_HAL_LOGW("[DP] query rejected: no dp_query callback configured");

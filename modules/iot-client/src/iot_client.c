@@ -244,8 +244,7 @@ int iot_client_report_init_versions(iot_client_t *client,
     return ret;
 }
 
-static iot_client_t *iot_client_install_activation(const iot_client_config_t *config,
-                                                    bool require_schema, bool seed_defaults)
+static iot_client_t *iot_client_install_activation(const iot_client_config_t *config)
 {
     if (!config) {
         IOT_LOGE("Invalid config for iot_client_init");
@@ -289,26 +288,20 @@ static iot_client_t *iot_client_install_activation(const iot_client_config_t *co
     }
     if (config->schema && config->schema[0] != '\0') {
         client->schema = pal_strdup(pal, config->schema);
-    }
-
-    /* DP layer: build the registry from the (possibly restored) schema, then
-     * restore persisted DP values without marking dirty / publishing. */
-    if (!iot_dp_rebuild(client) && require_schema) {
-        IOT_LOGE("Local activation requires a usable DP schema");
-        iot_client_deinit(client);
-        return NULL;
-    }
-    if (config->dp_state && config->dp_state[0] != '\0') {
-        if (require_schema) {
-            if (iot_dp_restore_json_strict(client, config->dp_state) != OPRT_OK) {
-                iot_client_deinit(client);
-                return NULL;
-            }
-        } else {
-            iot_dp_restore_json(client, config->dp_state);
+        if (!client->schema) {
+            iot_client_deinit(client);
+            return NULL;
         }
     }
-    if (seed_defaults && iot_dp_init_defaults(client) != OPRT_OK && require_schema) {
+
+    /* All entry points validate the full schema. Keep the schema ID so a
+     * later upgrade can populate an initially empty registry. */
+    int rc = iot_dp_rebuild(client);
+    if (rc == OPRT_DP_SCHEMA_PARSE_FAILED) {
+        IOT_LOGW("dp: missing or invalid schema, DP operations unavailable");
+        pal->free(client->schema);
+        client->schema = NULL;
+    } else if (rc != OPRT_OK) {
         iot_client_deinit(client);
         return NULL;
     }
@@ -331,8 +324,11 @@ static int iot_client_start_cloud(iot_client_t *client, const iot_client_config_
 
 IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
 {
-    iot_client_t *client = iot_client_install_activation(config, false, false);
+    iot_client_t *client = iot_client_install_activation(config);
     if (!client) return NULL;
+    if (client->schema && config->dp_state && config->dp_state[0]) {
+        iot_dp_restore_json(client, config->dp_state);
+    }
     int ret = iot_client_start_cloud(client, config);
     if (ret != OPRT_OK) {
         IOT_LOGE("MQTT connect failed: %d", ret);
@@ -352,7 +348,19 @@ IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config)
         IOT_LOGE("Local activation requires complete device credentials");
         return NULL;
     }
-    return iot_client_install_activation(config, true, true);
+    iot_client_t *client = iot_client_install_activation(config);
+    if (!client) return NULL;
+    /* Without a schema, keep the credentials and leave any saved snapshot
+     * untouched. A supplied schema must still pass full validation. */
+    if (!config->schema || !config->schema[0]) return client;
+    if (!client->schema ||
+        (config->dp_state && config->dp_state[0] &&
+         iot_dp_restore_json_strict(client, config->dp_state) != OPRT_OK) ||
+        iot_dp_init_defaults(client) != OPRT_OK) {
+        iot_client_deinit(client);
+        return NULL;
+    }
+    return client;
 }
 
 IOT_API void iot_client_deinit(iot_client_t *client)
@@ -511,7 +519,7 @@ static iot_client_t *iot_client_on_board(const iot_on_boarding_config_t *config,
         return NULL;
     }
 
-    IOT_LOGI("On-boarding successful, initializing client with activated credentials");
+    IOT_LOGI("Installing Activation credentials and DP schema");
 
     iot_client_config_t client_config = {0};
     strncpy(client_config.devid, ob_resp.devid, sizeof(client_config.devid) - 1);
@@ -533,10 +541,14 @@ static iot_client_t *iot_client_on_board(const iot_on_boarding_config_t *config,
     client_config.schema = ob_resp.schema;
     client_config.schema_id = ob_resp.schema_id;
 
-    iot_client_t *client = iot_client_install_activation(&client_config, false, true);
+    iot_client_t *client = iot_client_install_activation(&client_config);
     pal->free(ob_resp.schema);
     client_config.schema = NULL;
     if (!client) return NULL;
+    if (client->schema && iot_dp_init_defaults(client) != OPRT_OK) {
+        iot_client_deinit(client);
+        return NULL;
+    }
 
     if (config->time_zone_id) {
         strcpy(client->time_zone_id, config->time_zone_id);

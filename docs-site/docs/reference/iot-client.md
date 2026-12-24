@@ -162,7 +162,7 @@ IoT Client 模块（CMake 目标 `tuya_iot_client`，产物 `libtuya_iot_client.
 | `reset_user_data` | `void *` | 透传给 `reset_callback` 的用户指针，可为 NULL |
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | APP 确认 OTA 升级（protocol 15）通知回调，可为 NULL。注册后 protocol 15 消息由 SDK 消费，不再进入 `message_callback` |
 | `ota_confirm_user_data` | `void *` | 透传给 `ota_confirm_callback` 的用户指针，可为 NULL |
-| `schema` | `const char *` | 重启时用于恢复的 DP schema JSON（调用方持有，NULL = 不恢复 / 宽松模式） |
+| `schema` | `const char *` | 调用方持有的可选 DP schema 数组 |
 | `schema_id` | `const char *` | 持久化的 schema id（schema 升级查询的稳定 key，可为 NULL） |
 | `dp_state` | `const char *` | 持久化的 DP 当前状态 `{"dps":{...}}`，用于恢复（不置脏、不上报，可为 NULL） |
 | `sw_ver` | `const char *` | 应用固件版本号（如 `"1.2.3"`），`iot_client_init` 时自动上报供云端 OTA 比较；NULL 表示使用 SDK 默认 `IOT_SDK_SW_VER`。详见 [OTA 升级](../guides/ota-upgrade.md) |
@@ -229,6 +229,8 @@ int iot_init_default(void);
 iot_client_t *iot_client_init(const iot_client_config_t *config);
 ```
 
+云端激活和普通初始化都会校验整个 schema。缺失或无效时会记录警告并跳过 DP 快照恢复，`client->schema` 为 `NULL`，DP 读写、上报和快照操作返回 `OPRT_DP_INVALID_ID`。MQTT、OTA 和 AI 仍可使用。
+
 使用已有设备凭据（devid, secret_key, local_key）初始化 IoT 客户端，解析 MQTT/HTTPS 端点。默认会自动建立 MQTT 连接；设 `mqtt_disable_auto_connect = true` 则需手动调用 [`iot_client_connect()`](#iot_client_connect)。**注意**：自动连接失败时 `iot_client_init()` 会释放 client 并返回 `NULL`，所以开机时网络可能未就绪的设备应显式关闭自动连接、自行重连。
 
 **返回值：** 成功返回 `iot_client_t *`；失败返回 `NULL`。
@@ -241,25 +243,28 @@ iot_client_t *iot_client_init(const iot_client_config_t *config);
 iot_client_t *iot_client_init_local(const iot_client_config_t *config);
 ```
 
-为纯本地设备安装已激活的凭据（`devid`、`secret_key`、`local_key`）、产品 schema 和可选 DP 快照。初始化不触发 IoT DNS、ATOP 或 MQTT 操作；要求三项凭据非空且 `schema` 可用（不允许进入宽松模式）。若提供 `dp_state`，先按 schema 校验再恢复，其余 DP 使用 schema 默认值填充。使用完毕后通过 [`iot_client_deinit()`](#iot_client_deinit) 释放。
+为纯本地设备安装已激活的凭据（`devid`、`secret_key`、`local_key`）。三项凭据均须非空。初始化不触发 IoT DNS、ATOP 或 MQTT 操作。使用完毕后通过 [`iot_client_deinit()`](#iot_client_deinit) 释放。
 
-**返回值：** 成功返回离线 `iot_client_t *`；凭据缺失、schema 不可用、快照不匹配或内存分配失败时返回 `NULL`。
+`schema` 为 `NULL` 或空字符串时，客户端保留凭据，跳过 `dp_state` 恢复，DP 读写、上报和快照操作返回 `OPRT_DP_INVALID_ID`。提供非空 schema 时，SDK 校验整个 schema 和可选的 DP 快照，恢复已保存的值，其余 DP 使用默认值。
+
+成功返回离线 `iot_client_t *`。凭据缺失、非空 schema 无效、快照不匹配或内存分配失败时返回 `NULL`。
 
 ---
 
-### `iot_client_apply_local_dp_values` {#iot_client_apply_local_dp_values}
+### `iot_dp_apply_local_batch` {#iot_dp_apply_local_batch}
 
 ```c
-int iot_client_apply_local_dp_values(iot_client_t *client,
-                                     const struct iot_dp_write *writes,
-                                     size_t count);
+#include "iot_dp.h"
+
+int iot_dp_apply_local_batch(iot_client_t *client,
+                             const iot_dp_write_t *writes, size_t count);
 ```
 
-以类型化批次原子地应用来自本地控制通道（如 BLE）的已鉴权 DP 写入。需包含 `iot_dp.h` 以使用 `iot_dp_write_t`；`count` 范围为 `1..255`，批次内 DP ID 须在 `1..255` 且唯一。
+用于处理来自 BLE 等本地控制通道、已由应用鉴权的 DP 写入请求。每批提交 1 到 255 条 `iot_dp_write_t`，DP ID 须在 1 到 255 之间且不能重复。设备主动更新单个 DP 时使用 `iot_dp_set()`。
 
 提交前会先对整批完成 schema 校验、存储和回调快照准备。成功时将涉及 DP 标记为 dirty，先触发一次持久化保存回调，再按请求顺序逐个触发 DP 回调（RAW 类型不写入持久化快照）。任一项校验或准备失败时，现有 DP 状态与 dirty 标记保持不变，且不触发任何回调。访问权限校验与云端上报仍由应用负责。
 
-**返回值：** `OPRT_OK` 成功；空指针、空批次、超长批次或重复 ID 返回 `OPRT_INVALID_PARAMETER`；DP 上下文未就绪返回 `OPRT_UNINITIALIZED`；ID 非法或处于宽松模式返回 `OPRT_DP_INVALID_ID`；类型或范围不匹配返回 `OPRT_DP_TYPE_MISMATCH` / `OPRT_DP_VALUE_OUT_OF_RANGE`；内存分配失败返回 `OPRT_MALLOC_FAILED`。
+**返回值：** `OPRT_OK` 成功；空指针、空批次、超长批次或重复 ID 返回 `OPRT_INVALID_PARAMETER`；DP 上下文未就绪返回 `OPRT_UNINITIALIZED`；ID 非法返回 `OPRT_DP_INVALID_ID`；类型或范围不匹配返回 `OPRT_DP_TYPE_MISMATCH` / `OPRT_DP_VALUE_OUT_OF_RANGE`；内存分配失败返回 `OPRT_MALLOC_FAILED`。
 
 ---
 
@@ -272,7 +277,7 @@ int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
 
 查询已注册 DP 在当前 schema 中的数据类型以及访问模式是否为只读（`"ro"`），在 DP 尚未有缓存值时也可调用。本地控制适配器可在提交本地批次前核对报文类型并拦截只读写入；应在应用所属上下文上与 schema 升级及后续写入串行执行。声明于 `modules/iot-client/include/iot_dp.h`。
 
-**返回值：** `OPRT_OK` 成功；参数无效返回 `OPRT_INVALID_PARAMETER`；DP 未注册或处于宽松模式返回 `OPRT_DP_INVALID_ID`。
+**返回值：** `OPRT_OK` 成功；参数无效返回 `OPRT_INVALID_PARAMETER`；DP 未注册返回 `OPRT_DP_INVALID_ID`。
 
 ---
 

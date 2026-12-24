@@ -267,10 +267,7 @@ def handle_activate_request(request_data, config, url_params):
         device_id = config.get('device_id') or f"mock_device_{int(time.time())}"
         sec_key = config.get('sec_key') or "mock_sec_key_1234567890abcdef"
 
-        # Sentinel: a token containing NOSCHEMA models a product with no
-        # datapoint schema on the cloud (e.g. a BLE-only product) -- the
-        # activation result then carries neither schemaId nor schema, and the
-        # SDK must still activate successfully.
+        # Exercise missing, empty and partially invalid Activation schemas.
         omit_schema = 'NOSCHEMA' in token
         
         response = {
@@ -283,7 +280,7 @@ def handle_activate_request(request_data, config, url_params):
                 "productKey": product_key or "mock_product_key",
                 "localKey": "1234567890abcdef",
                 "schemaId": "mock_schema_id",
-                "schema": [],
+                "schema": [{"id": 1, "type": "bool", "mode": "rw"}],
                 "timezoneId": "Asia/Shanghai",
                 "ownerId": "mock_owner_id",
                 "nodeId": "mock_node_id",
@@ -301,6 +298,16 @@ def handle_activate_request(request_data, config, url_params):
         if omit_schema:
             response['result'].pop('schemaId', None)
             response['result'].pop('schema', None)
+        elif 'EMPTYSCHEMA' in token:
+            response['result']['schema'] = []
+        elif 'OBJECTSCHEMA' in token:
+            response['result']['schema'] = '{}'
+        elif 'BROKENSCHEMA' in token:
+            response['result']['schema'] = '['
+        elif 'BLANKSCHEMA' in token:
+            response['result']['schema'] = ''
+        elif 'BADSCHEMA' in token:
+            response['result']['schema'].append({'id': 2, 'type': 'bitmap'})
         elif 'WITHSCHEMA' in token or expect_opensdk:
             response['result']['schema'] = json.dumps([
                 {'id': 1, 'type': 'obj', 'mode': 'rw', 'property': {'type': 'bool'}},

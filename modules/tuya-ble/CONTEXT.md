@@ -132,9 +132,12 @@ and authorizes the current connection's KEY_15 session using the existing
 `close()` preserves credentials but requires a fresh bound-form handshake. WiFi Pairing and
 Pairing with the BLE ID alone retain their existing behavior. Single-mode BLE does not
 send the WiFi-only network-status frame `0x001E`. The pair payload carries no
-schema, so the firmware must pre-provision one (`tuya_ble_prov_cfg_ext_t.schema`,
-a borrowed JSON array): binding without it is refused and the App receives a
-failure ACK.
+schema. Single-mode firmware can omit `tuya_ble_prov_cfg_ext_t.schema` (NULL
+or an empty string) for binding, reconnects and data passthrough without DPs.
+DP writes and queries then receive failure ACKs without application callbacks,
+and DP reports fail locally. A supplied schema must be a borrowed, nonempty
+JSON array of valid DP definitions. An invalid schema fails binding before
+the Activation callback and the App receives a failure ACK.
 The separate Activation delivery command (`0x001B`) is currently unsupported.
 _Avoid_: WiFi credentials, BLE bonding.
 
@@ -344,7 +347,7 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
   Pairing, keys and Frame SN counters; it is not a session close.
 - One BLE owner drives RX, TX-ready and monotonic tick. Never call MQTT from this
   context. DP callbacks must not block or reenter BLE state. Copy work to the IoT
-  owner before calling `iot_client_apply_local_dp_values()`; queue explicit reports back
+  owner before calling `iot_dp_apply_local_batch()`; queue explicit reports back
   to the BLE owner. Send callbacks copy before returning: 0 accepted, 1 busy,
   other failure.
 - Trsmitr continuation segments contain only subpacket number and data. Version and

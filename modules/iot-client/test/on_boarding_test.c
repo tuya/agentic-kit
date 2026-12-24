@@ -254,6 +254,7 @@ static int test_on_boarding_qrcode_flow(void)
         return -1;
     }
 
+    pal->free(resp.schema);
     if (resp.devid[0] == '\0') {
         printf("  response missing devid\n");
         return -1;
@@ -340,14 +341,10 @@ static int test_on_boarding_with_token_flow(void)
         printf("  on_boarding_with_token failed: %d\n", ret);
         return -1;
     }
+    if (!resp.schema) return -1;
+    pal->free(resp.schema);
     if (resp.devid[0] == '\0') {
         printf("  response missing devid\n");
-        return -1;
-    }
-    /* The mock returns "schema" as an empty JSON array (not a string): the
-     * activation must still succeed and the response carries no schema. */
-    if (resp.schema != NULL) {
-        printf("  expected no schema for the array-shaped mock response\n");
         return -1;
     }
     printf("  devid      : %s\n", resp.devid);
@@ -357,13 +354,7 @@ static int test_on_boarding_with_token_flow(void)
     return OPRT_OK;
 }
 
-/* ---------- Test: activation without any schema still succeeds ---------- */
-
-/* A product with no datapoint schema on the cloud (e.g. a BLE-only product)
- * gets an activation result with neither schemaId nor schema. Activation
- * itself must succeed: the schema is optional everywhere downstream (the DP
- * layer enters loose mode); it must never gate the activation result. The
- * mock omits both fields for a token containing the NOSCHEMA sentinel. */
+/* A missing schema does not invalidate cloud credentials. */
 static int test_on_boarding_token_without_schema(void)
 {
     const pal_t *pal = get_default_pal();
@@ -379,16 +370,40 @@ static int test_on_boarding_token_without_schema(void)
 
     on_boarding_response_t resp = {0};
     int ret = on_boarding_with_token(pal, &cfg, "AYNOSCHEMA_tkn0000", &resp);
-    if (ret != OPRT_OK) {
-        printf("  activation failed without schema: %d\n", ret);
+    if (ret != OPRT_OK || !resp.devid[0] || resp.schema || resp.schema_id[0]) {
+        pal->free(resp.schema);
         return -1;
     }
-    if (resp.devid[0] == '\0' || resp.schema != NULL || resp.schema_id[0] != '\0') {
-        printf("  expected devid but no schema/schema_id\n");
-        return -1;
-    }
-    printf("  devid=%s schema=(none) schema_id=(none)\n", resp.devid);
     return OPRT_OK;
+}
+
+static int test_public_activation_connects_without_usable_schema(void)
+{
+    const char *tokens[] = {"AYNOSCHEMA0000", "AYEMPTYSCHEMA0000", "AYBADSCHEMA0000",
+                            "AYOBJECTSCHEMA0000", "AYBROKENSCHEMA0000", "AYBLANKSCHEMA0000"};
+    iot_on_boarding_config_t cfg = {
+        .uuid = TEST_UUID, .authkey = TEST_AUTHKEY, .product_key = TEST_PK,
+        .env = TEST, .timeout_ms = 10000, .skip_version_report = true,
+    };
+    for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
+        track_public_activation = true;
+        mqtt_attempts = atop_attempts = dns_attempts = 0;
+        fail_dns_attempt = fail_mqtt_attempt = 0;
+        iot_client_t *client = iot_client_init_on_boarding_with_token(&cfg, tokens[i]);
+        track_public_activation = false;
+        iot_dp_value_t value;
+        bool ok = client && client->mqtt && !client->schema &&
+                  !strcmp(client->devid, "ci_device_test_001") &&
+                  !strcmp(client->schema_id, i == 0 ? "" : "mock_schema_id") &&
+                  atop_attempts == 1 && mqtt_attempts == 1 &&
+                  iot_dp_get(client, 1, &value) == OPRT_DP_INVALID_ID;
+        iot_client_deinit(client);
+        if (!ok) {
+            printf("  unexpected cloud Activation result for schema case %zu\n", i);
+            return -1;
+        }
+    }
+    return 0;
 }
 
 typedef enum {
@@ -447,7 +462,7 @@ static int test_public_activation_connect(test_activation_kind_t kind, bool auto
         printf("  expected the configured OpenSDK region and environment\n");
         goto done;
     }
-    if (kind != TEST_ACTIVATION_QR_CODE) {
+    {
         iot_dp_value_t value;
         if (!client->schema || iot_dp_get(client, 1, &value) != OPRT_OK ||
             value.type != IOT_DP_TYPE_BOOL || value.value.boolean) {
@@ -620,6 +635,7 @@ int main(void)
     bool public_mock_ready = start_atop_mock(false) == 0 && wait_for_port(MOCK_ATOP_PORT, 5000) == 0;
     if (public_mock_ready) {
         RUN_TEST(test_public_token_activation_connects);
+        RUN_TEST(test_public_activation_connects_without_usable_schema);
         RUN_TEST(test_public_token_activation_keeps_credentials);
         RUN_TEST(test_public_qrcode_activation_connects);
         RUN_TEST(test_public_qrcode_activation_keeps_credentials);

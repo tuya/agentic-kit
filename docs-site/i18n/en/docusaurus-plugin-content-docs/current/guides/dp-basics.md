@@ -112,6 +112,8 @@ An example function worksheet (modeled on the electric pressure cooker in the of
 
 The schema is the JSON expression of the platform's product function definition: per DP it describes the `id`, the `mode` (rw/ro/wr), and the `property` (data type and constraints). It is obtained from the activation response or exported from the platform.
 
+Without a usable schema, cloud Activation and restart proceed with DP operations unavailable.
+
 ### Three Ways the Schema Reaches the Device {#schema-进入设备的三条途径}
 
 | Path | When | Description |
@@ -154,6 +156,7 @@ Constraint mapping: `property.min`/`max` → vmin/vmax (strictly validated); the
 | API | Purpose |
 | --- | --- |
 | `iot_dp_set()` | Write a value locally and mark it dirty; does not report |
+| [`iot_dp_apply_local_batch()`](../reference/iot-client.md#iot_dp_apply_local_batch) | Commit authenticated local writes atomically and invoke save and DP callbacks without reporting |
 | `iot_dp_get()` | Read the current cached value |
 | `iot_dp_report()` | Validate a single DP and queue its report |
 | `iot_dp_report_all()` | Queue a report of every known DP. **Call once after each connect or reconnect** |
@@ -212,7 +215,7 @@ while (g_running) {
 }
 ```
 
-<div className="doc-callout doc-callout--neutral"><b>Behavior notes</b><p><b>The schema mode is not enforced</b> — mode is a cloud/app-side hint that the device SDK does not check: the device may set/report any DP, and the cloud may send any DP via downlink.</p><p><b>id/type must match the product definition on the platform</b>, otherwise the cloud rejects reports.</p><p><b>RAW is reported as base64 and never enters the persistence snapshot</b> (a dump/restore round trip loses RAW values).</p><p><b>report_all after every connect/reconnect</b> — restored values are not reported automatically; failed reports keep their dirty bit for retry; an oversized payload returns <code>OPRT_DP_PAYLOAD_TOO_LARGE</code> and must be split with <code>iot_dp_report()</code>; with an empty or missing schema the layer runs in loose pass-through mode (no validation).</p></div>
+<div className="doc-callout doc-callout--neutral"><b>Behavior notes</b><p><b>The schema mode is not enforced</b> — mode is a cloud/app-side hint that the device SDK does not check: the device may set/report any DP, and the cloud may send any DP via downlink.</p><p><b>id/type must match the product definition on the platform</b>, otherwise the cloud rejects reports.</p><p><b>RAW is reported as base64 and never enters the persistence snapshot</b> (a dump/restore round trip loses RAW values).</p><p><b>report_all after every connect/reconnect</b> — restored values are not reported automatically; failed reports keep their dirty bit for retry; an oversized payload returns <code>OPRT_DP_PAYLOAD_TOO_LARGE</code> and must be split with <code>iot_dp_report()</code>.</p></div>
 
 For a complete runnable sample see `examples/posix/dp-management/`; for obtaining the schema at activation see `examples/posix/pair/api-activate/`; for using DPs inside an AI session see `examples/posix/ai/rtc-tcp-client/agent_trigger_demo.c`. The full procedure for saving and restoring DP state across reboots is covered in [DP State Persistence](./dp-persistence.md).
 

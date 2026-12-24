@@ -10,8 +10,17 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ## [Unreleased]
 
+### Added
+
+- iot-client — `iot_dp_apply_local_batch()` in `iot_dp.h` atomically applies authenticated local DP writes (GitLab MR pending).
+
+### Changed
+
+- **BREAKING** iot-client, tuya-ble — validate every DP in a supplied schema. Invalid schemas disable DPs on Cloud Activation and restart, and block Local Activation and BLE Pair binding (GitLab MR pending).
+
 ### Fixed
 
+- iot-client, tuya-ble — allow Local Activation and single-mode BLE Pair binding with a NULL or empty schema, keeping DP operations disabled (GitLab MR pending).
 - iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
 - iot-client — retain credentials and schema after successful Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
 

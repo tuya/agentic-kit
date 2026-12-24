@@ -162,8 +162,7 @@ Product key  : p891xbkosae0dgda
 [scan_by_device] Session token acquired (len=1234)
 ```
 
-激活成功后，请将输出的 `devid`、`secret_key`、`local_key` 保存到设备持久化
-存储中，后续通过 `iot_client_init()` 直接使用，无需重复配网。
+激活成功后，请保存设备凭据和已有的 `schema_id`。若 `client->schema` 非空，连同匹配的 [DP 快照](../guides/dp-persistence.md) 一起保存。重启时通过 `iot_client_init()` 恢复。没有可用 schema 时，设备仍可连接 MQTT。
 
 ## 注意事项 {#注意事项}
 

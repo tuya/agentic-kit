@@ -29,7 +29,10 @@ _Avoid_: attribute, property, point, tag.
 
 **Schema**:
 A product's complete, versioned set of DP definitions — each DP's id, type, access mode,
-and value constraints — carried as a JSON array.
+and value constraints — carried as a nonempty JSON array. Every DP must
+be valid for the registry to be installed. Cloud Activation and restart can
+continue without DP operations. Local Activation accepts an omitted schema
+but rejects a nonempty invalid schema.
 _Avoid_: model, profile, template.
 
 **Schema ID**:
@@ -76,7 +79,7 @@ _Avoid_: DP set, TAI Event, injected callback.
 
 **Local DP control**:
 An application-authenticated BLE request applied as an array of
-`iot_dp_write_t` entries through `iot_client_apply_local_dp_values()`.
+`iot_dp_write_t` entries through `iot_dp_apply_local_batch()`.
 It shares the schema, DP state and application
 DP callback with cloud downlink, but marks its writes dirty for a later cloud
 report. The complete batch and notification snapshots are prepared before
@@ -89,7 +92,7 @@ _Avoid_: cloud downlink (its writes remain clean), Report (an outbound action).
 
 **Activation** (on-boarding):
 First-time provisioning that authenticates the device and returns its credentials
-(devid / secret_key / local_key) together with its schema and schema id.
+(devid / secret_key / local_key) and, when available, its schema and schema ID.
 Token and QR code Activation retain these credentials even if the first device
 MQTT connection fails. The application can persist them and retry the connection.
 _Avoid_: pairing, registration, binding (those are app/cloud-side terms).
@@ -102,6 +105,7 @@ device MQTT connection fails. The application can persist them and retry.
 **Local Activation**:
 Installation of an existing Activation artefact through `iot_client_init_local()`.
 It restores DP state against the supplied schema and fills in schema defaults.
+With a NULL or empty schema it retains credentials and skips DP restoration.
 The device does not need network access for installation or local DP control.
 See [ADR 0004](docs/adr/0004-activation-installation-is-shared.md).
 

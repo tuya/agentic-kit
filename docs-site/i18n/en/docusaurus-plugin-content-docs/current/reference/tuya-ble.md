@@ -79,8 +79,12 @@ Unbind (`0x0005`) and Device reset (`0x0006`) request handling is described in
 ## Single-mode binding {#单模绑定}
 
 Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE-only product.
-Binding uses extended Pairing (`0x0001`) and requires a firmware schema.
-Activation delivery (`0x001B`) is currently unsupported.
+Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
+
+For binding, reconnects and data passthrough alone, set `tuya_ble_prov_cfg_ext_t.schema`
+to `NULL` or an empty string. DP writes and queries receive a failure ACK without
+invoking application callbacks. DP reports return `-1`. To enable DPs, supply a valid
+product schema in firmware. An invalid nonempty schema, including `[]`, fails binding.
 
 - The SDK validates Activation credentials before calling
   `activation_info(const tuya_ble_activation_info_t *info, void *ctx)`.
@@ -129,7 +133,7 @@ may handle bitmap TLVs directly in their BLE callback without using that registr
 ## Reusing IoT DP state {#integration}
 
 BLE-only applications call `iot_client_init_local()` with the device ID and credentials
-from Pairing, the firmware schema, and any saved DP snapshot. Initialization performs no
+from Pairing and, when available, the firmware schema and saved DP snapshot. Initialization performs no
 IoT DNS, ATOP, or MQTT operations. A product with BLE and MQTT control can route both
 inputs to the same IoT client returned by Token or QR code Activation.
 
@@ -139,7 +143,7 @@ The application connects the two owner contexts as follows:
    `connection_generation` into an application queue.
 2. The IoT owner checks the TLV type and read-only mode with `iot_dp_get_schema_info()`.
    It pairs each DP ID with a decoded `iot_dp_value_t` in an `iot_dp_write_t` array
-   and calls `iot_client_apply_local_dp_values(client, writes, count)`. Queries read
+   and calls `iot_dp_apply_local_batch(client, writes, count)`. Queries read
    the same product DP state.
 3. The application builds state TLVs from the actual result and queues a copied report
    with the original generation back to the BLE owner.
@@ -151,7 +155,7 @@ directly from another task. Carry the generation through queues or maintain appl
 validity markers in their respective owner contexts. Port stop, reinitialization and
 credential replacement must also cancel or discard old requests and reports.
 
-`iot_client_apply_local_dp_values()` validates the complete batch against the schema, stages
+`iot_dp_apply_local_batch()` validates the complete batch against the schema, stages
 the write, then marks accepted state dirty and invokes the persistence and DP callbacks.
 The application explicitly calls `iot_dp_report_all_dirty()`
 on the IoT owner for cloud reports and still calls `iot_dp_report_all()` after cloud

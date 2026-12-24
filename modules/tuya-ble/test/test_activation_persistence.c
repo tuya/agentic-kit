@@ -236,6 +236,28 @@ done:
     return result;
 }
 
+static int binding_survives_reboot_without_schema(void)
+{
+    test_storage_t store = {0};
+    ble_only_persistence_t p = persistence(&store);
+    int result = 1;
+    p.schema = NULL;
+    CHECK(ble_only_accept_activation(&p, &device_activation) == OPRT_OK);
+    CHECK(p.client && !p.client->schema && store.writes == 1);
+    reboot(&p, &store);
+    p.schema = NULL;
+    CHECK(ble_only_restore_activation(&p) == OPRT_OK && p.client);
+    CHECK(!strcmp(p.client->devid, device_id));
+    CHECK(!strcmp(p.client->local_key, device_activation.local_key));
+    CHECK(!strcmp(p.client->secret_key, device_activation.secret_key));
+    CHECK(set_switch(&p, true) == OPRT_DP_INVALID_ID);
+    CHECK(p.work == BLE_ONLY_PERSIST_IDLE && store.writes == 1);
+    result = 0;
+done:
+    iot_client_deinit(p.client);
+    return result;
+}
+
 static int restores_legacy_credentials_and_matches_schema(void)
 {
     test_storage_t store = {0};
@@ -288,6 +310,7 @@ int test_activation_persistence(void)
     unsigned passed = 0;
 #define RUN(fn) do { if (fn() != 0) return 1; ++passed; } while (0)
     RUN(binding_survives_missing_ack);
+    RUN(binding_survives_reboot_without_schema);
     RUN(retry_snapshot_after_disconnect);
     RUN(unbind_marker_recovers_before_ack);
     RUN(rebind_cancels_pending_erase);

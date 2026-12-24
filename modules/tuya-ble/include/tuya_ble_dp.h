@@ -60,7 +60,8 @@ int tuya_ble_dp_to_json(const uint8_t *tlv, size_t len,
  * An accepted write/query ACK does not automatically send a report.
  *
  * Returns 0 after the bounded TX queue accepts the Packet, -1 for invalid
- * TLVs, absent authorization, exhausted counters, capacity or send failure.
+ * TLVs, absent authorization, missing single-mode product schema, exhausted
+ * counters, insufficient capacity or send failure.
  * The report sequence is independent of the Frame SN. */
 int tuya_ble_dp_report(tuya_ble_prov_state_t *state,
                        const uint8_t *tlv, size_t len, bool query_response);

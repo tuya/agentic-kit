@@ -1,14 +1,21 @@
 # Activation installation is shared
 
-Token and QR code Activation return device credentials and optional schema metadata.
-Single-mode BLE receives the same device credentials through Pairing and uses a
-firmware schema. Both use the IoT Client to install the Activation artefact and
+Token, tokenless and QR code Activation return credentials and optional schema metadata.
+Single-mode BLE receives the same device credentials through Pairing and uses an
+optional firmware schema. Both use the IoT Client to install the Activation artefact and
 initialize the DP registry.
 
 `iot_client_init_local()` installs an Activation artefact without starting any
-network operations. It requires a usable schema, restores a matching DP snapshot,
-and initializes values absent from the snapshot. Cloud Activation remains able to
-initialize in loose mode when the cloud provides no schema. A product with both
+network operations. A device using only BLE data passthrough can omit the schema
+and keep its credentials across reconnects. The client skips snapshot restoration
+and disables DP operations in that case. With a nonempty schema, Local Activation
+requires the entire schema and any saved snapshot to be valid, restores saved
+values and initializes missing values from defaults.
+
+Cloud Activation and restart also validate the entire schema. With a missing or invalid schema the client
+retains credentials and any schema ID, skips DP state restoration and passes
+DP sets to the raw message callback. A later valid upgrade enables DP control.
+This lets devices use MQTT, OTA and AI without a DP registry. A product with both
 BLE and MQTT control routes both inputs to the same IoT Client and serializes DP
 admission, state access, and schema upgrades on its application owner context.
 

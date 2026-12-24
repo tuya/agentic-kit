@@ -280,7 +280,9 @@ int atop_activate_request(const pal_t *pal, const activite_request_t *request, a
     response->bv = pal_strdup(pal, cJSON_GetStringValue(cJSON_GetObjectItem(result, "bv")));
     response->uuid = pal_strdup(pal, cJSON_GetStringValue(cJSON_GetObjectItem(result, "uuid")));
     response->schema_id = pal_strdup(pal, cJSON_GetStringValue(cJSON_GetObjectItem(result, "schemaId")));
-    response->schema = pal_strdup(pal, cJSON_GetStringValue(cJSON_GetObjectItem(result, "schema")));
+    cJSON *schema = cJSON_GetObjectItem(result, "schema");
+    response->schema = cJSON_IsArray(schema) ? cJSON_PrintUnformatted(schema)
+                                             : pal_strdup(pal, cJSON_GetStringValue(schema));
 
     if (!response->devid || !response->secret_key || !response->local_key) {
         IOT_LOGE("activate response missing required fields");
@@ -306,7 +308,7 @@ void atop_activate_response_free(const pal_t *pal, activite_response_t *response
     pal->free((void *)response->bv);
     pal->free((void *)response->uuid);
     pal->free((void *)response->schema_id);
-    pal->free((void *)response->schema);
+    pal->free(response->schema);
     memset(response, 0, sizeof(activite_response_t));
 }
 

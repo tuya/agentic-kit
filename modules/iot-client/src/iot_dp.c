@@ -17,6 +17,7 @@
 #include "atop.h"                  /* atop_schema_newest_get */
 #include "iot_dns.h"               /* iot_region_to_host (via resolve helper) */
 #include "cJSON.h"
+#include "dp_schema.h"
 #include "mbedtls/base64.h"
 
 #include <string.h>
@@ -54,10 +55,6 @@ struct iot_dp_context {
     void           *mutex;         /* recursive */
     iot_dp_entry_t *entries;
     size_t          entry_count;
-    bool            loose;         /* schema NULL/empty/[]/unparsed -> empty registry:
-                                      id-keyed get/set/report/local-apply/downlink all
-                                      refuse; the app consumes DP payloads itself (e.g.
-                                      BLE TLV directly) or supplies a schema. */
     iot_dp_callback_t            dp_cb;     void *dp_cb_user;
     iot_schema_update_callback_t schema_cb; void *schema_cb_user;
     iot_dp_save_callback_t       save_cb;   void *save_cb_user;
@@ -111,7 +108,6 @@ static struct iot_dp_context *dp_ensure_context(iot_client_t *client)
     const pal_t *pal = client->pal;
     struct iot_dp_context *ctx = (struct iot_dp_context *)client->dp_storage;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->loose = true;
     ctx->mutex = pal->mutex_create();
     if (!ctx->mutex) {
         IOT_LOGE("dp: mutex creation failed");
@@ -183,30 +179,14 @@ static bool dp_type_from_str(const char *s, iot_dp_type_t *out)
     return true;
 }
 
-/* Parse a schema JSON array into a fresh entries array. Returns NULL (and
- * *count_out = 0) for loose mode (NULL/empty/[]/parse error/no valid entries). */
 static int dp_parse_schema(const pal_t *pal, const char *schema,
                             iot_dp_entry_t **entries_out, size_t *count_out)
 {
     *entries_out = NULL;
     *count_out = 0;
-    if (!schema || schema[0] == '\0') return OPRT_DP_SCHEMA_PARSE_FAILED;
-
-    cJSON *root = cJSON_ParseWithOpts(schema, NULL, true);
-    if (!root) {
-        IOT_LOGW("dp: schema parse failed");
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
-    if (!cJSON_IsArray(root)) {
-        IOT_LOGW("dp: schema is not a JSON array");
-        cJSON_Delete(root);
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
+    cJSON *root = dp_schema_parse(schema);
+    if (!root) return OPRT_DP_SCHEMA_PARSE_FAILED;
     int n = cJSON_GetArraySize(root);
-    if (n <= 0) {
-        cJSON_Delete(root);
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
 
     iot_dp_entry_t *entries = (iot_dp_entry_t *)pal->malloc(sizeof(iot_dp_entry_t) * (size_t)n);
     if (!entries) {
@@ -219,62 +199,41 @@ static int dp_parse_schema(const pal_t *pal, const char *schema,
     size_t idx = 0;
     cJSON *item = NULL;
     cJSON_ArrayForEach(item, root) {
-        if (!cJSON_IsObject(item)) continue;
-        cJSON *jid   = cJSON_GetObjectItem(item, "id");
-        cJSON *prop  = cJSON_GetObjectItem(item, "property");
-        /* The Tuya schema nests the data type under property.type — the top-level
-         * "type" is a transfer category such as "obj". The simplified form used by
-         * some tooling/tests puts the data type at the top level instead. Prefer
-         * property.type, fall back to the top-level type. */
-        cJSON *jptype = cJSON_IsObject(prop) ? cJSON_GetObjectItem(prop, "type") : NULL;
-        cJSON *jtype  = cJSON_GetObjectItem(item, "type");
-        const char *type_str = cJSON_IsString(jptype) ? jptype->valuestring
-                             : (cJSON_IsString(jtype) ? jtype->valuestring : NULL);
+        const cJSON *prop = cJSON_GetObjectItemCaseSensitive(item, "property");
         iot_dp_type_t type;
-        if (!cJSON_IsNumber(jid) || !type_str || !dp_type_from_str(type_str, &type)) continue;
-        int id = jid->valueint;
-        if (id < 0 || id > 255) continue;
-
+        if (!dp_type_from_str(dp_schema_type(item), &type)) {
+            dp_entries_free(pal, entries, idx);
+            cJSON_Delete(root);
+            return OPRT_DP_SCHEMA_PARSE_FAILED;
+        }
         iot_dp_entry_t *e = &entries[idx];
-        e->id    = (uint8_t)id;
+        e->id = (uint8_t)cJSON_GetObjectItemCaseSensitive(item, "id")->valueint;
         e->type  = type;
         e->cur.type = type;
-        const cJSON *mode = cJSON_GetObjectItem(item, "mode");
-        e->read_only = cJSON_IsString(mode) && strcmp(mode->valuestring, "ro") == 0;
-        e->vmin  = INT32_MIN;
-        e->vmax  = INT32_MAX;
-
-        if (cJSON_IsObject(prop)) {
-            cJSON *p;
-            if ((p = cJSON_GetObjectItem(prop, "min"))    && cJSON_IsNumber(p)) e->vmin   = p->valueint;
-            if ((p = cJSON_GetObjectItem(prop, "max"))    && cJSON_IsNumber(p)) e->vmax   = p->valueint;
-            if ((p = cJSON_GetObjectItem(prop, "maxlen")) && cJSON_IsNumber(p) && p->valueint > 0)
-                e->maxlen = (size_t)p->valueint;
-
-            cJSON *range = cJSON_GetObjectItem(prop, "range");
-            if (type == IOT_DP_TYPE_ENUM && cJSON_IsArray(range)) {
-                int rc = cJSON_GetArraySize(range);
-                if (rc > 0) {
-                    e->enum_range = (char **)pal->malloc(sizeof(char *) * (size_t)rc);
-                    if (!e->enum_range) goto alloc_failed;
-                    cJSON *rv = NULL;
-                    cJSON_ArrayForEach(rv, range) {
-                        if (!cJSON_IsString(rv)) continue;
-                        char *label = pal_strdup(pal, rv->valuestring);
-                        if (!label) goto alloc_failed;
-                        e->enum_range[e->enum_count++] = label;
-                    }
-                }
+        const char *mode = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item, "mode"));
+        e->read_only = mode && !strcmp(mode, "ro");
+        const cJSON *min = cJSON_GetObjectItemCaseSensitive(prop, "min");
+        const cJSON *max = cJSON_GetObjectItemCaseSensitive(prop, "max");
+        const cJSON *limit = cJSON_GetObjectItemCaseSensitive(prop, "maxlen");
+        e->vmin = min ? min->valueint : INT32_MIN;
+        e->vmax = max ? max->valueint : INT32_MAX;
+        e->maxlen = limit ? (size_t)limit->valueint : 0;
+        if (type == IOT_DP_TYPE_ENUM) {
+            const cJSON *range = cJSON_GetObjectItemCaseSensitive(prop, "range");
+            size_t count = (size_t)cJSON_GetArraySize(range);
+            e->enum_range = pal->malloc(sizeof(char *) * count);
+            if (!e->enum_range) goto alloc_failed;
+            const cJSON *rv;
+            cJSON_ArrayForEach(rv, range) {
+                char *label = pal_strdup(pal, rv->valuestring);
+                if (!label) goto alloc_failed;
+                e->enum_range[e->enum_count++] = label;
             }
         }
         idx++;
     }
     cJSON_Delete(root);
 
-    if (idx == 0) {
-        pal->free(entries);
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
     *entries_out = entries;
     *count_out = idx;
     return OPRT_OK;
@@ -286,30 +245,28 @@ alloc_failed:
     return OPRT_MALLOC_FAILED;
 }
 
-bool iot_dp_rebuild(iot_client_t *client)
+int iot_dp_rebuild(iot_client_t *client)
 {
     struct iot_dp_context *ctx = dp_ensure_context(client);
-    if (!ctx) return false;
+    if (!ctx) return OPRT_MALLOC_FAILED;
     const pal_t *pal = client->pal;
 
     /* Build the new registry OUTSIDE the lock, then swap under it. */
     size_t new_count = 0;
     iot_dp_entry_t *new_entries = NULL;
-    bool loose = dp_parse_schema(pal, client->schema, &new_entries, &new_count) != OPRT_OK;
+    int rc = dp_parse_schema(pal, client->schema, &new_entries, &new_count);
+    if (rc != OPRT_OK) return rc;
 
     pal->mutex_lock(ctx->mutex);
     iot_dp_entry_t *old_entries = ctx->entries;
     size_t          old_count   = ctx->entry_count;
     ctx->entries     = new_entries;
     ctx->entry_count = new_count;
-    ctx->loose       = loose;
     pal->mutex_unlock(ctx->mutex);
 
     dp_entries_free(pal, old_entries, old_count);
-    /* Use the local copy, not ctx->loose, which is shared state read here without
-     * the lock. */
-    IOT_LOGI("dp: registry rebuilt (%zu DPs, %s)", new_count, loose ? "loose" : "schema");
-    return !loose;
+    IOT_LOGI("dp: registry rebuilt (%zu DPs)", new_count);
+    return OPRT_OK;
 }
 
 /* ============================================================================
@@ -330,12 +287,7 @@ static int dp_validate(const iot_dp_entry_t *e, const iot_dp_value_t *v)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
     case IOT_DP_TYPE_ENUM:
-        /* A negative index is never valid (even for a range-less enum, which would
-         * otherwise pass the strict iot_dp_validate_json gate); upper-bound only
-         * when the schema carries a range[]. */
-        if (v->value.enum_index < 0)
-            return OPRT_DP_VALUE_OUT_OF_RANGE;
-        if (e->enum_count > 0 && (size_t)v->value.enum_index >= e->enum_count)
+        if (v->value.enum_index < 0 || (size_t)v->value.enum_index >= e->enum_count)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
     case IOT_DP_TYPE_RAW:
@@ -816,6 +768,10 @@ static int dp_report_impl(iot_client_t *client, dp_sel_t sel)
     size_t  ncleared = 0;
 
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        return OPRT_DP_INVALID_ID;
+    }
     size_t cnt = 0;
     char *json = dp_build_report_json(client, sel, 0, &cnt);
     /* Clear the dirty bits we are about to publish, under the SAME lock that built
@@ -863,6 +819,10 @@ int iot_dp_dump_json(iot_client_t *client, char **out_json)
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        return OPRT_DP_INVALID_ID;
+    }
     char *json = dp_build_state_json(client);
     pal->mutex_unlock(ctx->mutex);
 
@@ -891,6 +851,11 @@ int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
 
     int rt = OPRT_OK;
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        cJSON_Delete(root);
+        return OPRT_DP_INVALID_ID;
+    }
     cJSON *kv = NULL;
     cJSON_ArrayForEach(kv, dps) {
         if (!kv->string) continue;
@@ -946,6 +911,11 @@ static int dp_restore_json(iot_client_t *client, const char *dp_state_json, bool
     }
 
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        cJSON_Delete(root);
+        return OPRT_DP_INVALID_ID;
+    }
     int result = OPRT_OK;
     uint8_t seen[32] = {0};
     cJSON *kv = NULL;
@@ -1033,8 +1003,7 @@ static int dp_seed_defaults(const pal_t *pal, iot_dp_entry_t *entries, size_t co
 }
 
 /* Copy compatible current values into the candidate with their dirty bits.
- * An enum label keeps its meaning even when its index moves. For enums with
- * no old label table, the current index is the only available value. */
+ * An enum label keeps its meaning even when its index moves. */
 static int dp_preserve_upgrade_values(const pal_t *pal, struct iot_dp_context *active,
                                       iot_dp_entry_t *entries, size_t count)
 {
@@ -1044,7 +1013,7 @@ static int dp_preserve_upgrade_values(const pal_t *pal, struct iot_dp_context *a
         if (!old || !old->has_value || old->type != entry->type) continue;
 
         iot_dp_value_t value = old->cur;
-        if (entry->type == IOT_DP_TYPE_ENUM && old->enum_count) {
+        if (entry->type == IOT_DP_TYPE_ENUM) {
             int old_index = value.value.enum_index;
             if (old_index < 0 || (size_t)old_index >= old->enum_count) continue;
             value.value.enum_index = dp_enum_index_for_label(entry, old->enum_range[old_index]);
@@ -1092,7 +1061,6 @@ int iot_dp_install_schema_upgrade(iot_client_t *client, char *schema)
     client->schema = schema;
     ctx->entries = entries;
     ctx->entry_count = count;
-    ctx->loose = false;
     iot_schema_update_callback_t cb = ctx->schema_cb;
     void *user = ctx->schema_cb_user;
     pal->mutex_unlock(ctx->mutex);
@@ -1188,7 +1156,7 @@ static void dp_value_snapshot_free(const pal_t *pal, iot_dp_value_t *v)
         pal->free((void *)v->value.raw.data);
 }
 
-int iot_client_apply_local_dp_values(iot_client_t *client, const iot_dp_write_t *writes, size_t count)
+int iot_dp_apply_local_batch(iot_client_t *client, const iot_dp_write_t *writes, size_t count)
 {
     if (!client || !writes || count == 0 || count > UINT8_MAX) {
         IOT_LOGW("dp: local batch not committed: invalid arguments (count=%zu)", count);
@@ -1224,9 +1192,8 @@ int iot_client_apply_local_dp_values(iot_client_t *client, const iot_dp_write_t 
     memset(&staged, 0, sizeof(staged));
 
     pal->mutex_lock(ctx->mutex);
-    if (ctx->loose || ctx->entry_count == 0) {
-        IOT_LOGW("dp: local batch rejected: no usable schema (loose=%d, entries=%zu)",
-                 ctx->loose, ctx->entry_count);
+    if (ctx->entry_count == 0) {
+        IOT_LOGW("dp: local batch rejected: no usable schema");
         rt = OPRT_DP_INVALID_ID;
         goto done;
     }
@@ -1349,11 +1316,10 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
     if (!ctx) return false;
     const pal_t *pal = client->pal;
 
-    bool loose;
     pal->mutex_lock(ctx->mutex);
-    loose = ctx->loose;
+    bool empty = ctx->entry_count == 0;
     pal->mutex_unlock(ctx->mutex);
-    if (loose) return false;
+    if (empty) return false;
     if (!bytes || len == 0) return false;
 
     cJSON *root = cJSON_ParseWithLength((const char *)bytes, len);

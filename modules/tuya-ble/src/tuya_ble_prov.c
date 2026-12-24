@@ -2,6 +2,7 @@
 #include "tuya_ble_bigdata.h"
 
 #include "cJSON.h"
+#include "dp_schema.h"
 #include "mbedtls/aes.h"
 #include "mbedtls/md5.h"
 
@@ -548,18 +549,8 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, uint16_t cmd,
 
 static bool usable_schema(const char *schema)
 {
-    if (!schema) return false;
-    cJSON *root = cJSON_ParseWithOpts(schema, NULL, true);
-    bool usable = cJSON_IsArray(root) && root->child;
-    const cJSON *entry;
-    if (usable) {
-        cJSON_ArrayForEach(entry, root) {
-            if (!cJSON_IsObject(entry)) {
-                usable = false;
-                break;
-            }
-        }
-    }
+    cJSON *root = dp_schema_parse(schema);
+    bool usable = root != NULL;
     cJSON_Delete(root);
     return usable;
 }
@@ -582,11 +573,10 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
                                uint16_t data_len, char local[17], char secret[17])
 {
     if (!state->cfg.activation_info || data_len < 82) return -1;
-    /* Extended Pairing delivers Activation credentials but never a schema, so
-     * the product must pre-provision one in the firmware. Binding without a
-     * usable schema is refused: the device could bind but never control a DP. */
-    if (!usable_schema(state->cfg.schema)) {
-        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: no pre-provisioned schema");
+    /* Pairing carries credentials only. Validate a firmware schema when supplied. */
+    const char *schema = state->cfg.schema;
+    if (schema && schema[0] && !usable_schema(schema)) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: invalid pre-provisioned schema");
         return -1;
     }
     size_t beacon_len = data[44];

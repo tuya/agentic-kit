@@ -161,7 +161,7 @@ Initialization configuration for an activated device.
 | `reset_user_data` | `void *` | User pointer passed through to `reset_callback`; can be NULL |
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | Callback for App-confirmed OTA upgrade notifications (protocol 15); can be NULL. Once registered, protocol 15 messages are consumed by the SDK and are no longer delivered to `message_callback` |
 | `ota_confirm_user_data` | `void *` | User pointer passed through to `ota_confirm_callback`; can be NULL |
-| `schema` | `const char *` | Data Point (DP) Schema JSON used to restore the Schema after restart; owned by the caller (`NULL` = do not restore / loose mode) |
+| `schema` | `const char *` | Optional caller-owned DP schema array |
 | `schema_id` | `const char *` | Persisted Schema ID (the stable key for Schema upgrade queries; can be NULL) |
 | `dp_state` | `const char *` | Persisted current DP state, `{"dps":{...}}`, used for restoration (does not mark DPs dirty or Report them; can be NULL) |
 | `sw_ver` | `const char *` | Application firmware version (such as `"1.2.3"`), automatically reported during `iot_client_init` for cloud OTA comparison; NULL uses the SDK default `IOT_SDK_SW_VER`. See [OTA Upgrade](../guides/ota-upgrade.md) |
@@ -228,6 +228,8 @@ Initializes the IoT SDK's platform abstraction layer (PAL) and **must be called 
 iot_client_t *iot_client_init(const iot_client_config_t *config);
 ```
 
+Cloud Activation and restart validate the entire schema. Missing or invalid schemas log a warning and skip DP restoration. The client sets `schema` to `NULL` and DP reads, writes, reports and snapshot operations return `OPRT_DP_INVALID_ID`. MQTT, OTA and AI remain available.
+
 Initializes the IoT Client with existing device credentials (devid, secret_key, local_key) and resolves the MQTT/HTTPS endpoints. By default, it establishes the MQTT connection automatically; when `mqtt_disable_auto_connect = true`, you must call [`iot_client_connect()`](#iot_client_connect) manually. **Note:** If automatic connection fails, `iot_client_init()` releases the client and returns `NULL`. Devices whose network might not be ready at startup should therefore explicitly disable automatic connection and manage reconnection themselves.
 
 **Return value:** An `iot_client_t *` on success; `NULL` on failure.
@@ -240,25 +242,28 @@ Initializes the IoT Client with existing device credentials (devid, secret_key, 
 iot_client_t *iot_client_init_local(const iot_client_config_t *config);
 ```
 
-Installs Activation credentials (`devid`, `secret_key`, `local_key`), the product schema, and an optional saved DP snapshot for a local-only device without performing any IoT DNS, ATOP, or MQTT operations. All three credentials must be nonempty and `schema` must be usable (loose mode is rejected). When `dp_state` is supplied, it is validated against the schema before restoration; remaining DPs are seeded with schema defaults. Release the returned client with [`iot_client_deinit()`](#iot_client_deinit).
+Installs Activation credentials (`devid`, `secret_key`, `local_key`) for a local-only device without performing any IoT DNS, ATOP, or MQTT operations. All three credentials must be nonempty. Release the returned client with [`iot_client_deinit()`](#iot_client_deinit).
 
-**Return value:** A local `iot_client_t *` on success; `NULL` on invalid credentials, unusable schema, invalid snapshot, or allocation failure.
+With a `NULL` or empty `schema`, the client retains credentials and skips `dp_state` restoration. DP reads, writes, reports and snapshot operations return `OPRT_DP_INVALID_ID`. With a nonempty schema, the SDK validates the entire schema and any supplied snapshot, restores saved values and fills in defaults for the remaining DPs.
+
+Returns a local `iot_client_t *` on success or `NULL` for invalid credentials, an invalid nonempty schema, a mismatched snapshot or allocation failure.
 
 ---
 
-### `iot_client_apply_local_dp_values` {#iot_client_apply_local_dp_values}
+### `iot_dp_apply_local_batch` {#iot_dp_apply_local_batch}
 
 ```c
-int iot_client_apply_local_dp_values(iot_client_t *client,
-                                     const struct iot_dp_write *writes,
-                                     size_t count);
+#include "iot_dp.h"
+
+int iot_dp_apply_local_batch(iot_client_t *client,
+                             const iot_dp_write_t *writes, size_t count);
 ```
 
-Atomically applies an authenticated batch of typed DP writes from a local control transport (such as BLE). Include `iot_dp.h` for `iot_dp_write_t`; supply `1..255` writes with unique DP IDs in `1..255`.
+Atomically applies an authenticated batch of typed DP writes from a local control transport (such as BLE). Supply 1 to 255 `iot_dp_write_t` entries with unique DP IDs in 1–255. Use `iot_dp_set()` for a device-initiated update to a single DP.
 
 The full batch is validated against the schema and its storage and notification snapshots are staged before commit. On success, each supplied DP is marked dirty, the persistence save callback fires once, and the DP callback fires once per supplied DP in request order (RAW DPs are omitted from the persistence snapshot). On any validation or allocation failure, existing DP state and dirty flags remain untouched and no callback fires. Access-mode enforcement and cloud reporting remain the application's responsibility.
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for NULL arguments, an empty or oversized batch, or duplicate IDs; `OPRT_UNINITIALIZED` when the DP context is unavailable; `OPRT_DP_INVALID_ID` for an unknown/zero ID or loose mode; `OPRT_DP_TYPE_MISMATCH` or `OPRT_DP_VALUE_OUT_OF_RANGE` for schema violations; `OPRT_MALLOC_FAILED` on allocation failure.
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for NULL arguments, an empty or oversized batch, or duplicate IDs; `OPRT_UNINITIALIZED` when the DP context is unavailable; `OPRT_DP_INVALID_ID` for an unknown/zero ID; `OPRT_DP_TYPE_MISMATCH` or `OPRT_DP_VALUE_OUT_OF_RANGE` for schema violations; `OPRT_MALLOC_FAILED` on allocation failure.
 
 ---
 
@@ -271,7 +276,7 @@ int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
 
 Reads a registered DP's schema type and whether its access mode is `"ro"`, even before the DP has a cached value. A local control adapter can use it to check wire types and reject writes to read-only DPs before applying a batch; serialize this check with schema upgrades and the subsequent write on the application owner context. Declared in `modules/iot-client/include/iot_dp.h`.
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for invalid arguments; `OPRT_DP_INVALID_ID` for an unregistered ID or loose mode.
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for invalid arguments; `OPRT_DP_INVALID_ID` for an unregistered ID.
 
 ---
 

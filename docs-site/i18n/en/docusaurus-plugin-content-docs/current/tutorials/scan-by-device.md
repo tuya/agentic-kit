@@ -162,8 +162,7 @@ Product key  : p891xbkosae0dgda
 [scan_by_device] Session token acquired (len=1234)
 ```
 
-After Activation succeeds, save the output `devid`, `secret_key`, and `local_key` to the device's persistent
-storage and use them directly via `iot_client_init()` later, without repeating Provisioning.
+Save credentials and any `schema_id` after Activation. If `client->schema` is present, persist it with its matching [DP snapshot](../guides/dp-persistence.md). Restore them with `iot_client_init()` on restart. Device MQTT can still connect without a usable schema.
 
 ## Notes {#注意事项}
 

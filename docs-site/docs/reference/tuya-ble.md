@@ -66,8 +66,11 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 ## 单模绑定 {#单模绑定}
 
-BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，固件预置产品 schema，
-并通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
+BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
+
+只需绑定、重连和数据透传时，可将 `tuya_ble_prov_cfg_ext_t.schema` 设为 `NULL` 或空字符串。
+此时 DP 写入和查询返回失败应答，不触发应用回调，DP 上报返回 `-1`。
+需要 DP 功能时，请在固件中预置有效的产品 schema。非空但无效的配置（包括 `[]`）会导致绑定失败。
 
 - SDK 校验激活凭据并调用 `activation_info(const tuya_ble_activation_info_t *info, void *ctx)`。
   `info` 中的设备 ID、凭据和 SDK 生成的 JSON 都是借用数据。应用复制需要持久化的字段，
@@ -103,14 +106,14 @@ BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策
 
 ## 复用 IoT DP {#integration}
 
-纯 BLE 应用用 `iot_client_init_local()` 将 Pairing 交付的设备 ID、凭据和固件 schema 安装到离线 IoT 实例。设备启动时可传入对应的 DP 快照，初始化不触发 IoT DNS、ATOP 或 MQTT。支持 BLE 与 MQTT 控制的产品使用 Token 或二维码激活返回的 IoT 实例，由两个入口共用其中的 DP 状态。
+纯 BLE 应用用 `iot_client_init_local()` 将 Pairing 交付的设备 ID、凭据和可选的固件 schema 安装到离线 IoT 实例。设备启动时可传入对应的 DP 快照，初始化不触发 IoT DNS、ATOP 或 MQTT。支持 BLE 与 MQTT 控制的产品使用 Token 或二维码激活返回的 IoT 实例，由两个入口共用其中的 DP 状态。
 
 应用按以下顺序衔接两个所属上下文：
 
 1. BLE 回调复制完整 TLV 或查询 ID，并记录当前 `connection_generation` 后入队。
 2. IoT 所属线程取出写请求，用 `iot_dp_get_schema_info()` 核对 TLV 类型并拒绝只读写入。
    将每个 DP ID 和解码后的 `iot_dp_value_t` 放入 `iot_dp_write_t` 数组，再调用
-   `iot_client_apply_local_dp_values(client, writes, count)`。查询读取同一产品 DP state。
+   `iot_dp_apply_local_batch(client, writes, count)`。查询读取同一产品 DP state。
 3. 应用根据实际结果构造状态 TLV，将报告和原 generation 复制回 BLE 队列。
 4. BLE 所属上下文丢弃 generation 已过期的结果，对当前连接显式调用报告接口。
 
@@ -118,7 +121,7 @@ BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策
 state；通过队列传递 generation，或在各所属上下文维护应用自己的有效性标记。
 端口停止、重新初始化或凭据替换时，还应取消或清空旧请求与报告。
 
-`iot_client_apply_local_dp_values()` 对完整批次进行 schema 校验，准备成功后才更新状态，
+`iot_dp_apply_local_batch()` 对完整批次进行 schema 校验，准备成功后才更新状态，
 标记 dirty 并调用已有持久化与 DP 回调。云端上报由应用在 IoT
 所属线程显式调用 `iot_dp_report_all_dirty()`，云端重连后仍需 `iot_dp_report_all()`。
 查询报告所需的 TLV 由应用按产品类型构造；没有自动 JSON 转 TLV 或自动查询回复。

@@ -8,8 +8,8 @@ in memory across the upgrade and remain excluded from persistence snapshots.
 
 An unusable schema or preparation failure leaves the active schema, values, and
 dirty flags intact. This includes allocation failures during value copying and
-default initialization. Missing schemas during cloud Activation or regular
-initialization can still use loose mode.
+default initialization. Activation, restart and upgrade apply the same
+schema validation rules.
 
 Notify the application after commit and outside the DP lock. The application
 then saves the matching schema and DP snapshot and drives its own reporting.

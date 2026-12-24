@@ -70,7 +70,7 @@ static inline int ble_only_apply_dps(iot_client_t *client, const uint8_t *tlv, s
             break;
         }
     }
-    rc = iot_client_apply_local_dp_values(client, writes, count);
+    rc = iot_dp_apply_local_batch(client, writes, count);
 done:
     pal->free(writes);
     return rc;

@@ -7,8 +7,12 @@
  * Sits on top of the existing transport layer: uplink reuses iot_client_publish()
  * (P2.3 encryption -> smart/device/out/{devid}); downlink is intercepted on the
  * existing iot_client_process() receive path. Authenticated LAN/BLE DP sets can
- * enter through iot_client_apply_local_dp_values().
+ * enter through iot_dp_apply_local_batch().
  * No new threads/timers.
+ *
+ * With no usable schema, DP value, report and snapshot operations return
+ * OPRT_DP_INVALID_ID. DP sets pass through to the raw message callback.
+ * Callback registration and schema upgrades remain available.
  *
  * Persistence is NOT performed by the SDK. The SDK only provides the mechanism:
  *   - export current DP state via iot_dp_dump_json() (pull) or the save callback (push);
@@ -164,6 +168,35 @@ IOT_API int iot_dp_set_save_callback(iot_client_t *client, iot_dp_save_callback_
 IOT_API int iot_dp_set(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *value);
 
 /**
+ * @brief Atomically apply an authenticated batch of local DP writes.
+ *
+ * Supply 1 to 255 writes with unique DP IDs in 1..255. Strings are
+ * NUL-terminated UTF-8, enum values are schema indices, and raw values
+ * are byte spans. The caller owns the array and its buffers through the
+ * call. The SDK copies values into the DP state.
+ *
+ * The whole batch is validated and its storage and notification snapshots
+ * prepared before commit. Success marks each supplied DP dirty and invokes the
+ * save callback once, then the DP callback once per supplied DP in request order.
+ * Callbacks run outside the lock using borrowed snapshots. Raw DPs are omitted
+ * from the persistence snapshot. On failure, DP state and dirty flags are
+ * untouched and no callback fires.
+ *
+ * The application owns authentication, access mode policy, and cloud reporting.
+ * Serialize callback-initiated MQTT operations with the IoT process loop.
+ * Keep @p client alive through all callbacks and until the call returns.
+ *
+ * @return OPRT_OK on success. OPRT_INVALID_PARAMETER for NULL arguments, an
+ *         empty or oversized batch, or duplicate IDs. OPRT_UNINITIALIZED when
+ *         the DP context is unavailable. OPRT_DP_INVALID_ID for a zero or
+ *         unregistered ID. OPRT_DP_TYPE_MISMATCH or
+ *         OPRT_DP_VALUE_OUT_OF_RANGE for schema violations. OPRT_MALLOC_FAILED
+ *         if staging or notification allocation fails.
+ */
+IOT_API int iot_dp_apply_local_batch(iot_client_t *client,
+                                     const iot_dp_write_t *writes, size_t count);
+
+/**
  * @brief Read the current cached value of a DP into @p out.
  *
  * For STRING/RAW, the pointers in @p out reference SDK-owned storage; do not free.
@@ -207,9 +240,10 @@ IOT_API int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_valu
 
 /**
  * @brief Queue all dirty DPs in one batched report.
- * @return OPRT_OK (also when nothing is dirty); OPRT_DP_PAYLOAD_TOO_LARGE if the
- *         batch exceeds the MQTT packet budget (split via iot_dp_report());
- *         or an enqueue error. Failed or discarded sends restore the dirty bits.
+ * @return OPRT_DP_INVALID_ID without a schema. OPRT_OK on success or when
+ *         nothing is dirty. An oversized batch returns OPRT_DP_PAYLOAD_TOO_LARGE.
+ *         Split it via iot_dp_report(). Enqueue errors propagate to the caller.
+ *         Failed or discarded sends restore the dirty bits.
  */
 IOT_API int iot_dp_report_all_dirty(iot_client_t *client);
 
@@ -219,7 +253,8 @@ IOT_API int iot_dp_report_all_dirty(iot_client_t *client);
  *        restored, or seeded by first-activation defaults); schema DPs that have
  *        never held a value are skipped. If no DP has a value yet (e.g. a clean
  *        first boot with no defaults seeded), it returns OPRT_OK without queueing a report.
- * @return OPRT_OK; OPRT_DP_PAYLOAD_TOO_LARGE if the batch exceeds the MQTT packet
+ * @return OPRT_DP_INVALID_ID without a schema. OPRT_OK on success.
+ *         OPRT_DP_PAYLOAD_TOO_LARGE if the batch exceeds the MQTT packet
  *         budget (split via iot_dp_report()); or an enqueue error.
  */
 IOT_API int iot_dp_report_all(iot_client_t *client);
@@ -234,8 +269,9 @@ IOT_API int iot_dp_report_all(iot_client_t *client);
  *
  * @param[out] out_json  Receives a newly allocated string; the caller MUST free
  *                       it via the PAL allocator (client->pal->free). Empty
- *                       ({"dps":{}}) in loose mode or when no persistable value is set.
- * @return OPRT_OK on success.
+ *                       ({"dps":{}}) when no persistable value is set.
+ * @return OPRT_OK on success. Without a schema, returns OPRT_DP_INVALID_ID
+ *         and sets *out_json to NULL to protect any saved snapshot.
  */
 IOT_API int iot_dp_dump_json(iot_client_t *client, char **out_json);
 
@@ -259,8 +295,8 @@ IOT_API int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json
  *
  * Restores cached values WITHOUT marking dirty and WITHOUT publishing; the save
  * callback is NOT fired. Unknown / mistyped / out-of-range entries are logged
- * and skipped (restore never fails the whole operation). To reject a
- * non-conforming snapshot wholesale instead, gate this on iot_dp_validate_json().
+ * and skipped with a usable schema. Without one, returns OPRT_DP_INVALID_ID.
+ * To reject a non-conforming snapshot as a whole, call iot_dp_validate_json() first.
  */
 IOT_API int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json);
 

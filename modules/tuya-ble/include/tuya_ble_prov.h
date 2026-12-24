@@ -180,11 +180,10 @@ typedef struct {
      * CombosFlag bit 0), which makes the App issue 0x801E/subcommand 0x0003. */
     tuya_ble_wifi_scan_request_fn wifi_scan_request;
     void *wifi_scan_ctx;
-    /* REQUIRED for single-mode binding: the product's pre-provisioned schema
-     * (borrowed, NUL-terminated, nonempty JSON array of objects). The Pairing
-     * request has no schema field. An unusable schema fails Pairing.
-     * Optional for dual-mode products, whose WiFi self-activation fetches the
-     * schema from the cloud. */
+    /* Optional borrowed, NUL-terminated JSON array of valid DP definitions.
+     * In single-mode BLE, NULL or "" allows binding and data passthrough
+     * but disables DP writes, queries and reports. An invalid nonempty
+     * schema fails Pair binding. Dual-mode products can use a cloud schema. */
     const char *schema;
     /* Device-capability bits for the 0x0000 response's 3-byte field
      * (TUYA_BLE_DEV_CAP_*). Zero keeps the legacy fixed byte (bit 8), which

@@ -322,19 +322,101 @@ out:
     return rc;
 }
 
-/* [4] loose mode (no schema) never consumes. */
-static int test_loose_passthrough(void)
+static bool dp_operations_unavailable(iot_client_t *client, const char *snapshot)
 {
-    const pal_t *pal = get_default_pal();
-    iot_client_t *c = make_client(pal, NULL);   /* loose */
-    int rc = -1;
-    if (dispatch_json(c, "{\"protocol\":4,\"data\":{\"dps\":{\"1\":true}}}")) {
-        printf("  loose mode consumed a DP envelope\n"); goto out;
+    const iot_dp_value_t on = {.type = IOT_DP_TYPE_BOOL, .value.boolean = true};
+    iot_dp_value_t got;
+    char *dump = NULL;
+    bool ok = !client->schema &&
+              iot_dp_get(client, 1, &got) == OPRT_DP_INVALID_ID &&
+              iot_dp_set(client, 1, &on) == OPRT_DP_INVALID_ID &&
+              iot_dp_report(client, 1, &on) == OPRT_DP_INVALID_ID &&
+              iot_dp_report_all(client) == OPRT_DP_INVALID_ID &&
+              iot_dp_report_all_dirty(client) == OPRT_DP_INVALID_ID &&
+              iot_dp_validate_json(client, snapshot) == OPRT_DP_INVALID_ID &&
+              iot_dp_restore_json(client, snapshot) == OPRT_DP_INVALID_ID &&
+              iot_dp_dump_json(client, &dump) == OPRT_DP_INVALID_ID && !dump &&
+              !dispatch_json(client, "{\"protocol\":5,\"data\":{\"dps\":{\"1\":true}}}");
+    if (dump) client->pal->free(dump);
+    return ok;
+}
+
+/* [4] Local Activation accepts an omitted schema but rejects an invalid one. */
+static int test_activation_schema_fallback(void)
+{
+    const char *bad[] = {
+        NULL, "", "[]", "{}", "null", "[null]", "[{}]", "[{\"id\":1,\"type\":\"bool\"}] junk",
+        "[{\"id\":1,\"type\":\"bool\"},{\"id\":2,\"type\":\"bitmap\"}]",
+        "[{\"id\":1,\"type\":\"bool\"},{\"id\":1,\"type\":\"value\"}]",
+        "[{\"id\":0,\"type\":\"bool\"}]", "[{\"id\":256,\"type\":\"bool\"}]",
+        "[{\"id\":1.5,\"type\":\"bool\"}]", "[{\"id\":1,\"id\":2,\"type\":\"bool\"}]",
+        "[{\"id\":1,\"type\":\"bool\",\"mode\":\"bad\"}]",
+        "[{\"id\":1,\"type\":\"value\",\"property\":{\"min\":2,\"max\":1}}]",
+        "[{\"id\":1,\"type\":\"value\",\"min\":1}]",
+        "[{\"id\":1,\"type\":\"value\",\"property\":{\"step\":0}}]",
+        "[{\"id\":1,\"type\":\"string\",\"property\":{\"maxlen\":-1}}]",
+        "[{\"id\":1,\"type\":\"enum\"}]",
+        "[{\"id\":1,\"type\":\"enum\",\"property\":{\"range\":[\"a\",1]}}]",
+        "[{\"id\":1,\"type\":\"enum\",\"property\":{\"range\":[\"a\",\"a\"]}}]",
+    };
+    iot_client_config_t local_cfg = {.devid = TEST_DEVID, .secret_key = TEST_SECRET_KEY,
+                                     .local_key = TEST_LOCAL_KEY};
+    /* Empty devid keeps the restart network-free. The on-boarding suite
+     * verifies real credentials and MQTT with loopback servers. */
+    const char snapshot[] = "{\"dps\":{\"1\":true}}";
+    iot_client_config_t cfg = {.skip_version_report = true, .dp_state = snapshot,
+                               .schema_id = "saved-id"};
+    local_cfg.dp_state = snapshot;
+    local_connect_attempts = 0;
+    int result = -1;
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        cfg.schema = local_cfg.schema = bad[i];
+        iot_client_t *local = iot_client_init_local(&local_cfg);
+        char capture[1024];
+        test_log_capture_begin(capture, sizeof capture);
+        iot_client_t *restart = iot_client_init(&cfg);
+        test_log_capture_end();
+        bool omitted = !bad[i] || !bad[i][0];
+        bool local_ok = omitted ? local && !local->mqtt && dp_operations_unavailable(local, snapshot)
+                                : !local;
+        bool ok = local_ok && restart && !local_connect_attempts &&
+                  !strcmp(restart->schema_id, "saved-id") && strstr(capture, "DP operations unavailable") &&
+                  dp_operations_unavailable(restart, snapshot);
+        iot_client_deinit(local);
+        iot_client_deinit(restart);
+        if (!ok) {
+            printf("  unexpected schema fallback for case %zu\n", i);
+            goto out;
+        }
     }
-    rc = 0;
+    cfg.schema = TEST_SCHEMA;
+    iot_client_t *client = iot_client_init(&cfg);
+    iot_dp_value_t value;
+    if (client && iot_dp_get(client, 1, &value) == OPRT_OK && value.value.boolean &&
+        iot_dp_get(client, 2, &value) == OPRT_INVALID_RESULT && !local_connect_attempts) result = 0;
+    iot_client_deinit(client);
 out:
-    destroy_client(c);
-    return rc;
+    local_connect_attempts = -1;
+    return result;
+}
+
+static int test_schema_upgrade_enables_dps(void)
+{
+    iot_client_config_t cfg = {.schema = "{}", .schema_id = "saved-id", .skip_version_report = true};
+    iot_client_t *client = iot_client_init(&cfg);
+    if (!client) return -1;
+    int result = -1;
+    iot_dp_value_t value;
+    char *candidate = pal_strdup(client->pal, TEST_SCHEMA);
+    if (candidate && iot_dp_install_schema_upgrade(client, candidate) == OPRT_OK) {
+        candidate = NULL;
+        if (iot_dp_get(client, 1, &value) == OPRT_OK && !value.value.boolean &&
+            dispatch_json(client, "{\"protocol\":5,\"data\":{\"dps\":{\"1\":true}}}") &&
+            iot_dp_get(client, 1, &value) == OPRT_OK && value.value.boolean) result = 0;
+    }
+    if (candidate) client->pal->free(candidate);
+    iot_client_deinit(client);
+    return result;
 }
 
 /* [5] validation error codes. */
@@ -619,8 +701,9 @@ static int test_empty_reports_do_not_warn_when_utc_unavailable(void)
     for (int repeat = 0; repeat < 3; repeat++) {
         if (iot_dp_report_all_dirty(restored) != OPRT_OK) reports_ok = 0;
         for (size_t i = 0; i < sizeof empty / sizeof empty[0]; i++) {
-            if (iot_dp_report_all_dirty(empty[i]) != OPRT_OK) reports_ok = 0;
-            if (iot_dp_report_all(empty[i]) != OPRT_OK) reports_ok = 0;
+            int expected = i == 0 ? OPRT_OK : OPRT_DP_INVALID_ID;
+            if (iot_dp_report_all_dirty(empty[i]) != expected) reports_ok = 0;
+            if (iot_dp_report_all(empty[i]) != expected) reports_ok = 0;
         }
     }
     test_log_capture_end();
@@ -670,7 +753,7 @@ static int test_local_activation_and_restore(void)
 
     const iot_dp_write_t local = {.dp_id = 2, .value = {.type = IOT_DP_TYPE_VALUE, .value.integer = 18}};
     const char cloud[] = "{\"protocol\":5,\"data\":{\"dps\":{\"2\":19}}}";
-    if (iot_client_apply_local_dp_values(client, &local, 1) != OPRT_OK ||
+    if (iot_dp_apply_local_batch(client, &local, 1) != OPRT_OK ||
         iot_dp_get(client, 2, &state) != OPRT_OK || state.value.integer != 18 ||
         !iot_dp_dispatch_downlink(client, NULL, 0, (const uint8_t *)cloud, sizeof(cloud) - 1) ||
         iot_dp_get(client, 2, &state) != OPRT_OK || state.value.integer != 19) goto out;
@@ -714,7 +797,7 @@ static int test_local_dps_apply(void)
         {.dp_id = 2, .value = {.type = IOT_DP_TYPE_VALUE, .value.integer = 250}},
         {.dp_id = 3, .value = {.type = IOT_DP_TYPE_ENUM, .value.enum_index = 2}},
     };
-    if (iot_client_apply_local_dp_values(c, request, sizeof(request) / sizeof(request[0])) != OPRT_OK ||
+    if (iot_dp_apply_local_batch(c, request, sizeof(request) / sizeof(request[0])) != OPRT_OK ||
         dp_cb_count != 3 || save_cb_count != 1 ||
         dp_cb_ids[0] != 1 || dp_cb_ids[1] != 2 || dp_cb_ids[2] != 3 ||
         !dp_cb_vals[0].value.boolean || dp_cb_vals[1].value.integer != 250 ||
@@ -759,15 +842,15 @@ static int test_local_dps_reject_atomically(void)
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         request[1] = cases[i].write;
-        int rt = iot_client_apply_local_dp_values(c, request, 2);
+        int rt = iot_dp_apply_local_batch(c, request, 2);
         if (rt != cases[i].error) {
             printf("  reject case %zu returned %d, expected %d\n", i, rt, cases[i].error); goto out;
         }
     }
-    if (iot_client_apply_local_dp_values(c, NULL, 1) != OPRT_INVALID_PARAMETER ||
-        iot_client_apply_local_dp_values(c, request, 0) != OPRT_INVALID_PARAMETER ||
-        iot_client_apply_local_dp_values(c, request, UINT8_MAX + 1u) != OPRT_INVALID_PARAMETER ||
-        iot_client_apply_local_dp_values(NULL, request, 1) != OPRT_INVALID_PARAMETER) {
+    if (iot_dp_apply_local_batch(c, NULL, 1) != OPRT_INVALID_PARAMETER ||
+        iot_dp_apply_local_batch(c, request, 0) != OPRT_INVALID_PARAMETER ||
+        iot_dp_apply_local_batch(c, request, UINT8_MAX + 1u) != OPRT_INVALID_PARAMETER ||
+        iot_dp_apply_local_batch(NULL, request, 1) != OPRT_INVALID_PARAMETER) {
         printf("  invalid batch arguments accepted\n"); goto out;
     }
     iot_dp_value_t got;
@@ -790,9 +873,9 @@ static int test_local_dps_requires_schema(void)
     int rc = -1;
     if (!c) return -1;
     const iot_dp_write_t request = {.dp_id = 1, .value = {.type = IOT_DP_TYPE_BOOL, .value.boolean = true}};
-    if (iot_client_apply_local_dp_values(c, &request, 1) != OPRT_DP_INVALID_ID) goto out;
+    if (iot_dp_apply_local_batch(c, &request, 1) != OPRT_DP_INVALID_ID) goto out;
     iot_dp_deinit(c);
-    if (iot_client_apply_local_dp_values(c, &request, 1) != OPRT_UNINITIALIZED) goto out;
+    if (iot_dp_apply_local_batch(c, &request, 1) != OPRT_UNINITIALIZED) goto out;
     rc = 0;
 out:
     destroy_client(c);
@@ -846,7 +929,7 @@ static int test_local_dps_callback_ownership(void)
         {.dp_id = 4, .value = {.type = IOT_DP_TYPE_STRING, .value.string = "original"}},
         {.dp_id = 5, .value = {.type = IOT_DP_TYPE_RAW, .value.raw = {bytes, sizeof(bytes)}}},
     };
-    int rt = iot_client_apply_local_dp_values(c, request, sizeof(request) / sizeof(request[0]));
+    int rt = iot_dp_apply_local_batch(c, request, sizeof(request) / sizeof(request[0]));
     iot_dp_value_t got;
     int ok = rt == OPRT_OK && state.callbacks == 2 && !state.failed && local_lock_depth == 0 &&
              iot_dp_get(c, 4, &got) == OPRT_OK && strcmp(got.value.string, "replacement") == 0 &&
@@ -874,7 +957,7 @@ static int test_local_dps_allocation_rollback(void)
         iot_dp_set_callback(c, dp_callback, NULL);
         iot_dp_set_save_callback(c, save_callback, NULL);
         local_alloc_fail_after = fail_at;
-        int rt = iot_client_apply_local_dp_values(c, request, sizeof(request) / sizeof(request[0]));
+        int rt = iot_dp_apply_local_batch(c, request, sizeof(request) / sizeof(request[0]));
         local_alloc_fail_after = -1;
         if (rt == OPRT_OK) {
             int ok = fail_at > 0 && dp_cb_count == 3 && save_cb_count == 1;
@@ -1427,7 +1510,8 @@ int main(void)
     RUN_TEST(test_schema_rebuild_and_set);
     RUN_TEST(test_downlink_dp_set);
     RUN_TEST(test_non_dp_passthrough);
-    RUN_TEST(test_loose_passthrough);
+    RUN_TEST(test_activation_schema_fallback);
+    RUN_TEST(test_schema_upgrade_enables_dps);
     RUN_TEST(test_validation_errors);
     RUN_TEST(test_rebuild_idempotent);
     RUN_TEST(test_dump_restore_roundtrip);

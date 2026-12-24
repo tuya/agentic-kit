@@ -377,6 +377,7 @@ static int bound_control_and_query(void)
     uint8_t key[16], command[512], reply[512], ids[] = {1, 3};
     size_t len;
     CHECK(handshake(&state, &peer, key) == 0);
+    state.cfg.schema = NULL; /* Dual-mode products can use a cloud schema. */
     size_t n = dp_command(command, all_types, sizeof(all_types));
     CHECK(receive(&state, 15, key, 0x27, 3, command, n) == 0);
     CHECK(peer.writes == 1 && peer.written_len == sizeof(all_types));
@@ -722,11 +723,17 @@ static int report_app_init(report_app_t *app, tuya_ble_prov_state_t *state, cons
 
 static int example_applies_typed_dp_writes(void)
 {
-    static const char schema[] =
+    /* Keep exercising a two-byte enum index with a complete label table. */
+    char schema[2048] =
         "[{\"id\":1,\"type\":\"raw\"},{\"id\":2,\"type\":\"bool\"},"
         "{\"id\":3,\"property\":{\"type\":\"value\",\"min\":-42,\"max\":0}},"
-        "{\"id\":4,\"type\":\"string\"},{\"id\":5,\"type\":\"enum\"},"
-        "{\"id\":6,\"type\":\"bool\",\"mode\":\"ro\"}]";
+        "{\"id\":4,\"type\":\"string\"},{\"id\":5,\"type\":\"enum\",\"property\":{\"range\":[";
+    size_t used = strlen(schema);
+    for (int i = 0; i <= 258; ++i) {
+        used += snprintf(schema + used, sizeof(schema) - used, "%s\"%d\"", i ? "," : "", i);
+        CHECK(used < sizeof(schema));
+    }
+    snprintf(schema + used, sizeof(schema) - used, "]}},{\"id\":6,\"type\":\"bool\",\"mode\":\"ro\"}]");
     iot_client_config_t cfg = {.schema = schema, .devid = "typed-dp-test"};
     memcpy(cfg.local_key, local_key, sizeof(local_key));
     memcpy(cfg.secret_key, secret_key, sizeof(secret_key));
@@ -1182,9 +1189,10 @@ static int single_mode_pair_rejects_malformed_v48_tail(void)
 }
 
 
-static int pair_binding_requires_pre_provisioned_schema(void)
+static int pair_binding_validates_supplied_schema(void)
 {
-    const char *schemas[] = {NULL, "[", "[]", "[null]", "[{}] trailing", " [{\"id\":1}]"};
+    const char *schemas[] = {"[", "[]", "[null]", "[{}] trailing", " [{\"id\":1}]",
+                             "[{\"id\":1,\"type\":\"bool\"},{}]", schema_json};
     for (size_t i = 0; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
         tuya_ble_prov_state_t state;
         control_peer_t peer;
@@ -1199,6 +1207,44 @@ static int pair_binding_requires_pre_provisioned_schema(void)
         CHECK((state.cfg.local_key != NULL) == valid);
         CHECK(response(&peer, 0, key12, 12, 1, 2, reply, &len) == 0);
         CHECK(len == 1 && reply[0] == (valid ? 0 : 1));
+    }
+    return 0;
+}
+
+static int single_mode_binding_without_schema(void)
+{
+    const char *schemas[] = {NULL, ""};
+    for (size_t i = 0; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
+        tuya_ble_prov_state_t state;
+        control_peer_t peer;
+        uint8_t key[16], binding[98], command[512], reply[512];
+        const uint8_t data[] = {0, 1, 2};
+        size_t len;
+        CHECK(single_mode_device_info(&state, &peer, key) == 0);
+        state.cfg.schema = schemas[i];
+        CHECK(make_pair_binding(binding, 0) == 0);
+        binding[82] = 0; /* v4.8 AppFlagLength */
+        CHECK(receive(&state, 12, key, 1, 2, binding, 83) == 0);
+        CHECK(response(&peer, 0, key, 12, 1, 2, reply, &len) == 0 && len == 1 && reply[0] == 0);
+        CHECK(peer.activations == 1 && tuya_ble_prov_is_bound_session_ready(&state));
+        CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) != 0);
+
+        tuya_ble_prov_close(&state);
+        clear_packets(&peer);
+        CHECK(pair_bound(&state, &peer, key) == 0 && peer.activations == 1);
+        CHECK(receive(&state, 15, key, 3, 3, NULL, 0) == 0);
+        CHECK(response(&peer, 0, key, 15, 3, 3, reply, &len) == 0 && len == 1 && reply[0] == 1);
+        size_t n = dp_command(command, all_types, sizeof(all_types));
+        CHECK(receive(&state, 15, key, 0x27, 4, command, n) == 0);
+        CHECK(response(&peer, 1, key, 15, 0x27, 4, reply, &len) == 0 && len == 6 && reply[5] == 1);
+        CHECK(!peer.queries && !peer.writes);
+        CHECK(tuya_ble_dp_report_with_time(&state, all_types, sizeof(all_types), 1700000000, true) != 0);
+        CHECK(!state.dp_report_sn && peer.complete == 2);
+        CHECK(receive(&state, 15, key, 0x1d, 5, data, sizeof(data)) == 0);
+        CHECK(peer.passthrough_events == 1 && peer.passthrough_len == sizeof(data));
+        CHECK(tuya_ble_send_passthrough(&state, data, sizeof(data)) == 0);
+        CHECK(response(&peer, 2, key, 15, 0x1d, 0, reply, &len) == 0);
+        CHECK(len == sizeof(data) && !memcmp(reply, data, len));
     }
     return 0;
 }
@@ -1777,7 +1823,8 @@ int test_control(void)
     RUN(device_info_capability_and_v2_flags);
     RUN(voice_control_roundtrip);
     RUN(voice_control_is_gated);
-    RUN(pair_binding_requires_pre_provisioned_schema);
+    RUN(pair_binding_validates_supplied_schema);
+    RUN(single_mode_binding_without_schema);
     RUN(single_mode_pair_accepts_v48_tail);
     RUN(single_mode_pair_rejects_malformed_v48_tail);
     RUN(single_mode_pair_binds_and_reconnects);

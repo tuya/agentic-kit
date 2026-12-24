@@ -258,8 +258,8 @@ typedef struct {
     iot_ota_confirm_callback_t ota_confirm_callback; // APP-confirmed OTA (protocol 15) callback
     void *ota_confirm_user_data;                      // Opaque pointer passed back to ota_confirm_callback
 
-    /* ---- DP layer restore (all caller-owned, may be NULL) ---- */
-    const char *schema;            // Persisted DP schema JSON to restore on restart (NULL = none / loose mode)
+    /* ---- DP layer restore (caller-owned) ---- */
+    const char *schema;            // Optional DP schema JSON array
     const char *schema_id;         // Persisted schema id (stable key for schema upgrade query)
     const char *dp_state;          // Persisted DP current state {"dps":{...}} to restore (no dirty, no report)
     const char *sw_ver;            // Application firmware version (e.g. "1.2.3"); NULL = use SDK default IOT_SDK_SW_VER
@@ -314,7 +314,7 @@ struct iot_dp_context;
 
     char https_url[64];           // HTTPS endpoint URL for ATOP (inline; "" = unresolved)
     char mqtt_url[64];            // MQTT broker URL (inline, mqtt://|mqtts://; "" = unresolved)
-    char *schema;                 // Device schema JSON (dynamically allocated)
+    char *schema;                 // Validated schema JSON, NULL when DP operations are unavailable
 
     iot_region_t region;           // Server region (AY/AZ/UEAZ/EU/WEAZ/IN/SG)
     iot_env_t env;                 // Environment (PROD or PRE)
@@ -340,6 +340,9 @@ struct iot_dp_context;
 /**
  * @brief Initialize IoT client with existing device credentials.
  *
+ * Cloud Activation and restart validate the whole DP schema. A missing or
+ * invalid schema leaves client->schema NULL and skips DP state restoration.
+ * Non-DP services remain available. A later schema upgrade can enable DPs.
  * Resolves MQTT/HTTPS endpoints via IoT DNS and establishes the MQTT
  * connection automatically when devid is set.
  *
@@ -351,54 +354,23 @@ IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config);
 /**
  * @brief Install Activation credentials and DP state for a local-only device.
  *
- * Call after iot_init(). Requires nonempty credentials and a usable schema.
- * The optional saved DP snapshot is validated against that schema before it is
- * restored. DPs without saved values receive schema defaults. Initialization
- * performs no IoT DNS, ATOP or MQTT operations. Use the returned client for
- * local DP operations and release it with iot_client_deinit().
+ * Call after iot_init() with nonempty credentials. A NULL or empty schema
+ * disables DP operations and skips snapshot restoration. A supplied schema
+ * must be valid and match any saved DP snapshot. DPs without saved values
+ * receive schema defaults. Initialization performs no IoT DNS, ATOP or MQTT
+ * operations. Release the client with iot_client_deinit().
  *
  * @return The local client on success, NULL on invalid credentials, schema,
  *         snapshot, or allocation failure.
  */
 IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config);
 
-struct iot_dp_write;
-
-/**
- * @brief Apply an authenticated local DP set supplied as typed values.
- *
- * Include iot_dp.h for iot_dp_write_t. Supply 1 to 255 writes with unique DP
- * IDs in 1..255. Strings are NUL-terminated UTF-8, enum values are schema
- * indices, and raw values are byte spans. The caller owns the array and its
- * buffers through the call. The SDK copies values into the DP state.
- *
- * The whole batch is validated and its storage and notification snapshots
- * prepared before commit. Success marks each supplied DP dirty and invokes the
- * save callback once, then the DP callback once per supplied DP in request order.
- * Callbacks run outside the lock using borrowed snapshots. Raw DPs are omitted
- * from the persistence snapshot. On failure, DP state and dirty flags are
- * untouched and no callback fires.
- *
- * The application owns authentication, access mode policy, and cloud reporting.
- * Serialize callback-initiated MQTT operations with the IoT process loop.
- * Keep @p client alive through all callbacks and until the call returns.
- *
- * @return OPRT_OK on success. OPRT_INVALID_PARAMETER for NULL arguments, an
- *         empty or oversized batch, or duplicate IDs. OPRT_UNINITIALIZED when
- *         the DP context is unavailable. OPRT_DP_INVALID_ID for a zero or
- *         unregistered ID or loose mode. OPRT_DP_TYPE_MISMATCH or
- *         OPRT_DP_VALUE_OUT_OF_RANGE for schema violations. OPRT_MALLOC_FAILED
- *         if staging or notification allocation fails.
- */
-IOT_API int iot_client_apply_local_dp_values(iot_client_t *client,
-                                             const struct iot_dp_write *writes, size_t count);
-
 /**
  * @brief Initialize IoT client via QR code on-boarding (first-time activation).
  *
  * Blocks until a user scans the QR code and the device is activated, or
  * until the configured timeout expires. The returned client retains its
- * Activation credentials and schema even if the initial device MQTT
+ * Activation credentials and any valid schema even if the initial device MQTT
  * connection fails. Call iot_client_connect() to check or retry that connection.
  * Set mqtt_disable_auto_connect to persist the Activation artefact before
  * the first device MQTT connection attempt.
@@ -430,7 +402,7 @@ IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boardi
  *
  * Set region and env in @p config for the target data centre. The SDK sends
  * the fixed ATOP token "open_sdk" and sets "opensdk":true in options.
- * After Activation, the returned client retains its credentials and schema
+ * After Activation, the returned client retains its credentials and any valid schema
  * if the first device MQTT connection fails. Call iot_client_connect() to
  * retry, or set mqtt_disable_auto_connect to connect after persistence.
  *

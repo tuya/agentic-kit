@@ -180,30 +180,28 @@ ordinary changes.
 
 ### iot-client — DP state and schema
 
-- **`schema` and `dp_state` are one artefact; persist and restore them together.** With a NULL,
-  empty, `"[]"` or unparseable schema, cloud Activation and `iot_client_init()` can still use
-  *loose mode*. Local Activation requires a usable schema, and a rejected upgrade preserves
-  the active registry. In loose mode
-  cloud DP-sets are never dispatched, every `iot_dp_get`/`set` returns `OPRT_DP_INVALID_ID`,
-  `iot_dp_restore_json()` discards the whole snapshot and still returns `OPRT_OK`, and
-  `iot_dp_dump_json()` returns `{"dps":{}}` — which an app that periodically persists writes over
-  its own good snapshot, making the loss permanent.
+- **`schema` and `dp_state` are one artefact. Persist and restore them together.** Every
+  Activation and restart validates the whole schema. Cloud Activation and restart can
+  continue with `client->schema == NULL`. In that case DP sets pass through to
+  `message_callback`, DP value, report and snapshot operations return `OPRT_DP_INVALID_ID`,
+  and a later schema upgrade can enable DPs. Keep the saved snapshot on errors.
+  Local Activation and single-mode BLE Pair binding accept a NULL or empty schema
+  with DPs disabled. A nonempty schema must be valid, and Local Activation
+  validates any supplied snapshot against it.
+  A rejected upgrade preserves the active registry.
 - **Dirty bits are never persisted.** A snapshot restore seeds values as clean, so call
   `iot_dp_report_all()` after every successful (re)connect. Schema upgrade carries over dirty
   bits for compatible values and marks defaults dirty. In `iot_schema_update_callback_t`, dump
   the committed DP state and persist it with the new schema before reporting. A mismatched pair
   can cause `iot_dp_validate_json()` to reject the entire snapshot on the next boot.
 - **Schema constraints are read only from the entry's `property` object** — `range` (enum only),
-  `min`, `max`, `maxlen`. An enum DP without `property.range` loses its upper-bound check *and*
-  switches wire form from the label string to a bare integer (`"4":2`, not `"4":"charging"`),
-  which the cloud ignores; top-level `min`/`max`/`maxlen` on a `value`/`string` DP means no range
-  check at all. Publishing succeeds either way and dump/restore stays self-consistent, so
-  persistence tests pass too.
+  `min`, `max`, `maxlen`. Enums require a nonempty list of unique labels. Misplaced constraints
+  at the top level fail validation.
 - **Access mode is application policy.** `iot_dp_get_schema_info()` exposes whether the
   schema marks a DP `ro`. The BLE-only examples reject local writes to read-only DPs in
   their adapter. The IoT write, downlink, and report APIs do not enforce direction; preserve
   their existing contract and enforce any additional product rules in the application.
-- **A protocol-5 downlink is always "consumed", even when nothing was applied.**
+- **With an active schema, a protocol-5 downlink is consumed even when nothing was applied.**
   `iot_dp_dispatch_downlink()` returns consumed for every protocol-5 envelope — non-object `dps`,
   every DP rejected, or the callback snapshot's malloc failing — with per-DP rejections at
   `IOT_LOGW` only. No DP callback, no `message_callback`, no error return, and the cloud already
@@ -296,13 +294,11 @@ ordinary changes.
 
 ## Notes
 
-- **`OPRT_DP_INVALID_ID` (-9) for a DP that *is* in your schema** means the registry does not
-  contain it: the schema failed to parse (loose mode), or neither `property.type` nor the
-  top-level `type` names one of `bool`/`value`/`string`/`enum`/`raw` — a Tuya `bitmap` DP, or an
-  entry left with only the transfer category `"obj"`, is dropped by a bare `continue` **with no
-  log at all**. Diagnose from the `dp: registry rebuilt (N DPs, schema|loose)` line and compare N
-  with your schema's length. DP-state keys also go through `atoi()`, so a snapshot keyed by DP
-  codes (`"switch_1"`) maps to DP 0 — gate every restore on `iot_dp_validate_json()`.
+- **Schema validation** requires unique integer DPID values in 1–255 and a supported
+  `property.type` or top-level data type. A bare transfer category (`"obj"`) or a `bitmap`
+  rejects the entire schema.
+  DP-state keys must be numeric IDs. Gate manual restores on `iot_dp_validate_json()` to
+  avoid silently dropping entries keyed by DP codes.
 - **`ctest -j` is unsupported.** Mock ports are compile-time constants shared across suites
   (five bind 8443, plus 8198 and 11885) and `add_test` declares no `RESOURCE_LOCK`, so parallel
   runs collide — sometimes loudly, sometimes by passing against the wrong server. After a
