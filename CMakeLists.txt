@@ -435,6 +435,10 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     add_test(NAME freertos_pal_cache_test
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_freertos_pal.py")
 
+    # The DP function-point file to schema header extractor runs in both CI CTest jobs.
+    add_test(NAME extract_dp_schema_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_extract_dp_schema.py")
+
     # Explicit networked check, separate from the offline CTest suite.
     add_custom_target(check_freertos_pal
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_freertos_pal.py"

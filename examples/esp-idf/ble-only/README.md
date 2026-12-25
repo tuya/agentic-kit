@@ -26,6 +26,8 @@ Open **AI earphones (judaytxe)** or **Curtain (b9pa4ubn)**. Enter the **Device U
 
 For earphones, check the [ES7210 wiring](ai-earphones/README.md#record-audio-in-the-app) before flashing. Disable the microphone option for panel-only tests on other boards.
 
+To build for another BLE-only product, download its DP function-point file from the IoT platform and generate the function-point header from the repository root with `python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>`. Include the generated header in a project like `ai-earphones` and pass the array it defines as the schema. See [Generate a product function-point header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md).
+
 ```sh
 idf.py build
 idf.py flash monitor

@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Offline regression tests for the DP function-point file to schema header extractor."""
+
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+
+
+sys.dont_write_bytecode = True
+
+SCRIPT = Path(__file__).with_name("extract_dp_schema.py")
+
+# Two DPs of a real product DP function-point file, as quoted in the extraction guide.
+EXPORT = {
+    "Pro_Key": "product_id_1",
+    "Dp_Data": [
+        {"attr": 0, "code": "switch", "defaultValue": "", "desc": "", "editPermission": False,
+         "extContent": "", "iconname": "icon-dp_power2", "id": 1, "mode": "rw", "name": "开关",
+         "property": {"type": "bool"}, "subType": "bool", "type": "obj"},
+        {"attr": 512, "code": "battery_percentage", "defaultValue": "", "desc": "",
+         "editPermission": False, "extContent": "", "iconname": "icon-dp_battery", "id": 2,
+         "mode": "ro", "name": "电量",
+         "property": {"max": 100, "min": 0, "scale": 0, "step": 1, "type": "value"},
+         "subType": "value", "type": "obj"},
+    ],
+}
+EXTRACTED = [
+    {"id": 1, "mode": "rw", "type": "obj", "property": {"type": "bool"}},
+    {"id": 2, "mode": "ro", "type": "obj",
+     "property": {"type": "value", "min": 0, "max": 100, "scale": 0, "step": 1}},
+]
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location("extract_dp_schema", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_tool(argv, export=EXPORT):
+    """Run the tool on an export; return (standard output, standard error, header file)."""
+    out, err = io.StringIO(), io.StringIO()
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "export.json"
+        path.write_text(json.dumps(export), encoding="utf-8")
+        target = Path(directory) / "schema.h"
+        if "-o" in argv:
+            argv = [arg for arg in argv if arg != "-o"] + ["-o", str(target)]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            load_tool().main([str(path)] + argv)
+        text = target.read_text(encoding="utf-8")
+    return out.getvalue(), err.getvalue(), text
+
+
+def schema_of(header):
+    """Decode the concatenated string literals of the generated array into a schema."""
+    body = header.split("static const char", 1)[1].split("[] =", 1)[1]
+    # Adjacent string literals concatenate; a comma between them would not compile.
+    return json.loads("".join(json.loads(quoted)
+                              for quoted in re.findall(r'^\s*(".*")\s*;?$', body, flags=re.M)))
+
+
+class TypeSpecTest(unittest.TestCase):
+    def setUp(self):
+        self.type_spec = load_tool().type_spec
+
+    def test_keys_each_type_keeps(self):
+        full = {"type": "value", "min": 1, "max": 9, "scale": 0, "step": 2, "maxlen": 5,
+                "range": ["a"], "maxSize": 3, "unitName": "s", "unit": "%", "extra": 0}
+        cases = {
+            "bool": {"type": "bool"},
+            "enum": {"type": "enum", "range": ["a"]},
+            "value": {"type": "value", "min": 1, "max": 9, "scale": 0, "step": 2},
+            "double": {"type": "double", "min": 1, "max": 9, "step": 2, "unitName": "s"},
+            "string": {"type": "string", "maxlen": 5},
+            "bitmap": {"type": "bitmap", "maxlen": 5},
+            "date": {"type": "date"},
+        }
+        for data_type, expected in cases.items():
+            with self.subTest(data_type=data_type):
+                self.assertEqual(self.type_spec(dict(full, type=data_type)), expected)
+
+    def test_absent_optional_keys_are_not_output(self):
+        self.assertEqual(self.type_spec({"type": "value", "min": 1}), {"type": "value", "min": 1})
+
+    def test_types_without_a_definition(self):
+        for data_type in ("raw", "file", "float", "long", "weather"):
+            with self.subTest(data_type=data_type):
+                self.assertIsNone(self.type_spec({"type": data_type, "maxlen": 4}, data_type))
+
+    def test_keys_come_from_the_file_not_the_data_type(self):
+        # The data type may come from subType, and optional keys stay absent.
+        self.assertEqual(self.type_spec({"maxlen": 4}, "string"), {"maxlen": 4})
+        self.assertIsNone(self.type_spec({"maxlen": 4}, "raw"))
+
+    def test_nested_definitions(self):
+        element = {"type": "value", "min": 0, "max": 1, "scale": 0, "step": 1, "unit": "%"}
+        struct = {"type": "struct", "properties": {
+            "speed": {"id": 1, "name": "Speed", "typeSpec": dict(element)},
+            "label": {"id": 2, "name": "Label", "typeSpec": {"type": "string", "maxlen": 8}},
+        }}
+        complex_spec = {"type": "complex", "complex": [{"type": "bool"}, {"type": "raw"}]}
+        self.assertEqual(self.type_spec({"type": "array", "maxSize": 3,
+                                         "elementTypeSpec": dict(element)}),
+                         {"type": "array", "maxSize": 3, "elementTypeSpec": {
+                             "type": "value", "min": 0, "max": 1, "scale": 0, "step": 1}})
+        self.assertEqual(self.type_spec(struct), {"type": "struct", "properties": {
+            "speed": {"id": 1, "typeSpec": {"type": "value", "min": 0, "max": 1, "scale": 0,
+                                            "step": 1, "unit": "%"}},
+            "label": {"id": 2, "typeSpec": {"type": "string", "maxlen": 8}},
+        }})
+        self.assertEqual(self.type_spec(complex_spec),
+                         {"type": "complex", "complex": [{"type": "bool"}]})
+
+
+class ExtractTest(unittest.TestCase):
+    def test_guide_example(self):
+        self.assertEqual(load_tool().extract(EXPORT), EXTRACTED)
+
+    def test_advanced_fields_are_copied_only_when_configured(self):
+        dp = dict(EXPORT["Dp_Data"][0], id=6, passive=None, trigger=None, route=1, canTrigger=True)
+        del dp["property"]
+        dp["subType"] = "raw"
+        dp["type"] = "raw"
+        self.assertEqual(load_tool().extract_dp(dp),
+                         {"id": 6, "mode": "rw", "type": "raw", "route": 1})
+        dp.update(passive=False, trigger="dp")
+        self.assertEqual(load_tool().extract_dp(dp),
+                         {"id": 6, "mode": "rw", "type": "raw", "passive": False, "trigger": "dp",
+                          "route": 1})
+
+    def test_export_without_dps_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            load_tool().extract({"Pro_Key": "product_id_1", "Dp_Data": []})
+        with self.assertRaises(SystemExit):
+            load_tool().extract(["not", "an", "export"])
+
+
+class HeaderTest(unittest.TestCase):
+    def test_default_header_round_trips(self):
+        out, err, header = run_tool(["-o"])
+        self.assertTrue(out.startswith("wrote ") and out.endswith("/schema.h\n"))
+        self.assertEqual(err, "")
+        self.assertEqual(schema_of(header), EXTRACTED)
+        self.assertIn("#ifndef BLE_ONLY_PRODUCT_SCHEMA_H\n#define BLE_ONLY_PRODUCT_SCHEMA_H\n", header)
+        self.assertIn('static const char BLE_ONLY_PRODUCT_SCHEMA[] =\n    "["\n', header)
+        self.assertIn('    "]";\n', header)
+        self.assertEqual(len(re.findall(r'^\s+"\{', header, flags=re.M)), len(EXTRACTED))
+        self.assertTrue(header.endswith("    \"]\";\n\n#endif /* BLE_ONLY_PRODUCT_SCHEMA_H */\n"))
+
+    def test_name_selects_the_array_and_its_guard(self):
+        _, _, header = run_tool(["-o", "--name", "TOY_SCHEMA"])
+        self.assertIn("static const char TOY_SCHEMA[] =", header)
+        self.assertIn("#ifndef TOY_SCHEMA_H\n", header)
+        self.assertIn("#endif /* TOY_SCHEMA_H */", header)
+        self.assertEqual(schema_of(header), EXTRACTED)
+
+    def test_output_file_is_required(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            load_tool().main(["export.json"])
+        self.assertIn("usage: python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>",
+                       err.getvalue())
+        self.assertIn("required: -o/--output", err.getvalue())
+
+    def test_existing_file_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            export = Path(directory) / "export.json"
+            export.write_text(json.dumps(EXPORT), encoding="utf-8")
+            target = Path(directory) / "schema.h"
+            target.write_text("keep me\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as raised:
+                load_tool().main([str(export), "-o", str(target)])
+            self.assertIn(f"{target} already exists; choose another file name", raised.exception.code)
+            self.assertIn("example: python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>",
+                          raised.exception.code)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
+
+    def test_quotes_backslashes_and_non_ascii_survive_the_c_string(self):
+        module = load_tool()
+        entry = {"id": 9, "mode": "rw", "type": "obj",
+                 "property": {"type": "enum", "range": ['say "hi"', "a\\b", "低"]}}
+        header = module.render([entry], "X_SCHEMA")
+        self.assertIn("低".encode("utf-8"), header.encode("utf-8"))
+        self.assertNotIn("\\u", header)
+        self.assertEqual(schema_of(header), [entry])
+
+    def test_invalid_name_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            run_tool(["-o", "--name", "9-schema"])
+
+    def test_unsupported_type_is_kept_without_a_warning(self):
+        bitmap = dict(EXPORT["Dp_Data"][0], id=104, subType="bitmap")
+        bitmap["property"] = {"type": "bitmap", "maxlen": 1}
+        export = {"Dp_Data": [bitmap, EXPORT["Dp_Data"][1]]}
+        _, err, written = run_tool(["-o"], export)
+        self.assertEqual(err, "")
+        self.assertEqual(schema_of(written), [
+            {"id": 104, "mode": "rw", "type": "obj", "property": {"type": "bitmap", "maxlen": 1}},
+            EXTRACTED[1]])
+
+
+if __name__ == "__main__":
+    unittest.main()
