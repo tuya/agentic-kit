@@ -147,9 +147,9 @@ schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`�
 | Enum | `IOT_DP_TYPE_ENUM` | schema `range[]` 的下标 |
 | String | `IOT_DP_TYPE_STRING` | UTF-8 字符串，可选 maxlen |
 | Raw | `IOT_DP_TYPE_RAW` | 不透明字节，可选 maxlen |
-| Fault | —— | 当前版本未单独建模 |
+| Fault | `IOT_DP_TYPE_BITMAP` | `uint32_t` 无符号位图，可选 maxlen（1–32 位） |
 
-约束映射：`property.min`/`max` → vmin/vmax（强校验）；枚举 `range` → 合法值表；raw/string 的 `maxlen`。
+约束映射：`property.min`/`max` → vmin/vmax（强校验）；枚举 `range` → 合法值表；raw/string 的 `maxlen`（字节数）；bitmap 的 `maxlen`（位数，1–32）。
 
 ### 核心 API {#核心-api}
 

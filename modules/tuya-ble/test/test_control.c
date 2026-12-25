@@ -1,5 +1,6 @@
 /* Independent bound-device peer: public GATT input, locally built Frames and
  * independently decrypted notifications. All credentials are synthetic. */
+#include "ble_only_dp.h"
 #include "ble_only_reports.h"
 #include "test_log.h"
 #include "ai_earphones.h"
@@ -956,12 +957,13 @@ static int curtain_panel_roundtrip(void)
     control_peer_t peer;
     uint8_t key[16], reply[512], command[512];
     size_t len;
-    report_app_t app = {.reports = {.bitmap_id = CURTAIN_FAULT_DP, .bitmap_bits = CURTAIN_FAULT_BITS}};
+    report_app_t app = {0};
     CHECK(handshake(&state, &peer, key) == 0);
     CHECK(report_app_init(&app, &state, CURTAIN_SCHEMA) == 0);
     state.cfg.dp_write = curtain_write;
     iot_dp_value_t dp;
-    CHECK(iot_dp_get(app.client, 12, &dp) == OPRT_DP_INVALID_ID);
+    CHECK(iot_dp_get(app.client, 12, &dp) == OPRT_OK &&
+          dp.type == IOT_DP_TYPE_BITMAP && dp.value.bitmap == 0);
 
     const uint8_t batch[] = {
         1, 4, 0, 1, 0, 2, 2, 0, 4, 0, 0, 0, 75, 101, 1, 0, 1, 1,
@@ -994,7 +996,9 @@ static int curtain_panel_roundtrip(void)
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 3, 63) == OPRT_OK);
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 7, 0) == OPRT_OK);
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 5) == OPRT_OK);
-    CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 8) != OPRT_OK);
+    CHECK(iot_dp_get(app.client, 12, &dp) == OPRT_OK &&
+          dp.type == IOT_DP_TYPE_BITMAP && dp.value.bitmap == 5);
+    CHECK(ble_only_reports_set_status(&app.reports, app.client, 12, 8) == OPRT_DP_VALUE_OUT_OF_RANGE);
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 10, 30) == OPRT_OK);
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 110, 2) == OPRT_OK);
     CHECK(ble_only_reports_set_status(&app.reports, app.client, 111, 900) == OPRT_OK);
@@ -1031,7 +1035,10 @@ static int example_applies_typed_dp_writes(void)
         used += snprintf(schema + used, sizeof(schema) - used, "%s\"%d\"", i ? "," : "", i);
         CHECK(used < sizeof(schema));
     }
-    snprintf(schema + used, sizeof(schema) - used, "]}},{\"id\":6,\"type\":\"bool\",\"mode\":\"ro\"}]");
+    snprintf(schema + used, sizeof(schema) - used,
+             "]}},{\"id\":6,\"type\":\"bool\",\"mode\":\"ro\"},"
+             "{\"id\":7,\"type\":\"obj\",\"mode\":\"rw\",\"property\":{\"type\":\"bitmap\",\"maxlen\":32}},"
+             "{\"id\":8,\"type\":\"obj\",\"mode\":\"rw\",\"property\":{\"type\":\"bitmap\",\"maxlen\":3}}]");
     iot_client_config_t cfg = {.schema = schema, .devid = "typed-dp-test"};
     memcpy(cfg.local_key, local_key, sizeof(local_key));
     memcpy(cfg.secret_key, secret_key, sizeof(secret_key));
@@ -1045,6 +1052,8 @@ static int example_applies_typed_dp_writes(void)
         3, TUYA_BLE_DP_TYPE_VALUE,  0, 4, 255, 255, 255, 214,
         4, TUYA_BLE_DP_TYPE_STRING, 0, 4, 'h', 'i', 0xc3, 0xa9,
         5, TUYA_BLE_DP_TYPE_ENUM,   0, 2, 1, 2,
+        7, TUYA_BLE_DP_TYPE_BITMAP, 0, 4, 0x80, 0x00, 0x00, 0x01,
+        8, TUYA_BLE_DP_TYPE_BITMAP, 0, 1, 0x05,
     };
     CHECK(ble_only_reports_apply_write(&reports, client, tlv, sizeof(tlv)) == OPRT_OK);
     memset(tlv, 0, sizeof(tlv));
@@ -1056,14 +1065,36 @@ static int example_applies_typed_dp_writes(void)
     CHECK(iot_dp_get(client, 4, &got) == OPRT_OK && got.type == IOT_DP_TYPE_STRING &&
           !strcmp(got.value.string, "hi\xc3\xa9"));
     CHECK(iot_dp_get(client, 5, &got) == OPRT_OK && got.type == IOT_DP_TYPE_ENUM && got.value.enum_index == 258);
+    CHECK(iot_dp_get(client, 7, &got) == OPRT_OK && got.type == IOT_DP_TYPE_BITMAP &&
+          got.value.bitmap == 0x80000001u);
+    CHECK(iot_dp_get(client, 8, &got) == OPRT_OK && got.type == IOT_DP_TYPE_BITMAP &&
+          got.value.bitmap == 5u);
+
+    /* Verify 1-, 2-, and 4-byte BLE TLV bitmap encoding. */
+    uint8_t encoded[16];
+    const iot_dp_value_t bm1 = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 0x05u};
+    const iot_dp_value_t bm2 = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 0x0102u};
+    const iot_dp_value_t bm4 = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 0x80000001u};
+    const uint8_t exp1[] = {8, TUYA_BLE_DP_TYPE_BITMAP, 0, 1, 0x05};
+    const uint8_t exp2[] = {7, TUYA_BLE_DP_TYPE_BITMAP, 0, 2, 0x01, 0x02};
+    const uint8_t exp4[] = {7, TUYA_BLE_DP_TYPE_BITMAP, 0, 4, 0x80, 0x00, 0x00, 0x01};
+    CHECK(ble_only_encode_dp(8, &bm1, encoded, sizeof(encoded)) == sizeof(exp1) &&
+          !memcmp(encoded, exp1, sizeof(exp1)));
+    CHECK(ble_only_encode_dp(7, &bm2, encoded, sizeof(encoded)) == sizeof(exp2) &&
+          !memcmp(encoded, exp2, sizeof(exp2)));
+    CHECK(ble_only_encode_dp(7, &bm4, encoded, sizeof(encoded)) == sizeof(exp4) &&
+          !memcmp(encoded, exp4, sizeof(exp4)));
 
     ble_only_reports_clear(&reports);
     const uint8_t out_of_range[] = {2, 1, 0, 1, 0, 3, 2, 0, 4, 255, 255, 255, 213};
     const uint8_t enum_overflow[] = {2, 1, 0, 1, 0, 5, 4, 0, 4, 0x80, 0, 0, 0};
+    const uint8_t bitmap_overflow[] = {2, 1, 0, 1, 0, 8, TUYA_BLE_DP_TYPE_BITMAP, 0, 1, 0x08};
     const uint8_t read_only[] = {2, 1, 0, 1, 0, 6, 1, 0, 1, 1};
     CHECK(ble_only_reports_apply_write(&reports, client, out_of_range, sizeof(out_of_range)) ==
           OPRT_DP_VALUE_OUT_OF_RANGE);
     CHECK(ble_only_reports_apply_write(&reports, client, enum_overflow, sizeof(enum_overflow)) ==
+          OPRT_DP_VALUE_OUT_OF_RANGE);
+    CHECK(ble_only_reports_apply_write(&reports, client, bitmap_overflow, sizeof(bitmap_overflow)) ==
           OPRT_DP_VALUE_OUT_OF_RANGE);
     CHECK(ble_only_reports_apply_write(&reports, client, read_only, sizeof(read_only)) == OPRT_NOT_SUPPORTED);
     CHECK(iot_dp_get(client, 2, &got) == OPRT_OK && got.value.boolean);
@@ -1084,7 +1115,7 @@ static int example_dp_operation_logs(void)
     tuya_ble_prov_state_t state;
     control_peer_t peer;
     uint8_t key[16];
-    report_app_t app = {.reports = {.bitmap_id = CURTAIN_FAULT_DP, .bitmap_bits = CURTAIN_FAULT_BITS}};
+    report_app_t app = {0};
     CHECK(handshake(&state, &peer, key) == 0);
     CHECK(report_app_init(&app, &state, CURTAIN_SCHEMA) == 0);
     const uint8_t batch[] = {
@@ -1606,14 +1637,19 @@ static int unbind_clears_binding_and_session_state(void)
 
 static int pair_binding_validates_supplied_schema(void)
 {
-    const char *schemas[] = {"[", "[]", "[null]", "[{}] trailing", " [{\"id\":1}]",
-                             "[{\"id\":1,\"type\":\"bool\"},{}]", schema_json};
+    const char *schemas[] = {
+        "[", "[]", "[null]", "[{}] trailing", " [{\"id\":1}]",
+        "[{\"id\":1,\"type\":\"bool\"},{}]",
+        "[{\"id\":1,\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":33}}]",
+        "[{\"id\":1,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":3}}]",
+        schema_json,
+    };
     for (size_t i = 0; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
         tuya_ble_prov_state_t state;
         control_peer_t peer;
         uint8_t key12[16], binding[98], reply[512];
         size_t len;
-        bool valid = i == sizeof(schemas) / sizeof(schemas[0]) - 1;
+        bool valid = i >= sizeof(schemas) / sizeof(schemas[0]) - 2;
         CHECK(single_mode_device_info(&state, &peer, key12) == 0);
         state.cfg.schema = schemas[i];
         CHECK(make_pair_binding(binding, 0) == 0);

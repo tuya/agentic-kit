@@ -4,7 +4,7 @@ From the repository root, run `cd examples/esp-idf/ble-only/curtain` to enter th
 
 This demo implements the BLE panel and device state for schema `000002c84v`. It has no audio dependency or voice control callback.
 
-The [product definitions](../../../common/ble-only/curtain.h) put 18 DPs in the IoT registry. The BLE adapter handles the remaining read-only three-bit fault bitmap. All 19 DPs use their original wire types.
+The [product definitions](../../../common/ble-only/curtain.h) put all 19 DPs in the IoT registry, including the read-only three-bit fault bitmap (DP 12). All 19 DPs use their original wire types.
 
 | DP | Access | Values |
 | --- | --- | --- |

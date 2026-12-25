@@ -117,37 +117,28 @@ int ble_only_reports_set_status(ble_only_reports_t *reports, iot_client_t *clien
                                 uint8_t id, uint32_t value)
 {
     if (!client || !id) return OPRT_INVALID_PARAMETER;
-    if (id == reports->bitmap_id) {
-        if (!reports->bitmap_bits || reports->bitmap_bits > 8 ||
-            (value >> reports->bitmap_bits)) return OPRT_DP_VALUE_OUT_OF_RANGE;
-        reports->bitmap_value = (uint8_t)value;
+    iot_dp_value_t dp = {0};
+    bool read_only;
+    int rc = iot_dp_get_schema_info(client, id, &dp.type, &read_only);
+    if (rc != OPRT_OK) return rc;
+    if (!read_only) return OPRT_NOT_SUPPORTED;
+    if (dp.type == IOT_DP_TYPE_BITMAP) {
+        dp.value.bitmap = value;
     } else {
-        iot_dp_value_t dp = {0};
-        bool read_only;
-        int rc = iot_dp_get_schema_info(client, id, &dp.type, &read_only);
-        if (rc != OPRT_OK) return rc;
-        if (!read_only) return OPRT_NOT_SUPPORTED;
         if (value > INT32_MAX) return OPRT_DP_VALUE_OUT_OF_RANGE;
         if (dp.type == IOT_DP_TYPE_ENUM) dp.value.enum_index = (int32_t)value;
         else if (dp.type == IOT_DP_TYPE_VALUE) dp.value.integer = (int32_t)value;
         else return OPRT_DP_TYPE_MISMATCH;
-        rc = iot_dp_set(client, id, &dp);
-        if (rc != OPRT_OK) return rc;
     }
+    rc = iot_dp_set(client, id, &dp);
+    if (rc != OPRT_OK) return rc;
     mark_dp(reports->measured, id);
     mark_dp(reports->writes, id);
     return OPRT_OK;
 }
 
-static size_t encode(const ble_only_reports_t *reports, iot_client_t *client,
-                     uint8_t id, uint8_t *tlv, size_t cap)
+static size_t encode(iot_client_t *client, uint8_t id, uint8_t *tlv, size_t cap)
 {
-    if (id == reports->bitmap_id) {
-        const uint8_t bitmap[] = {id, TUYA_BLE_DP_TYPE_BITMAP, 0, 1, reports->bitmap_value};
-        if (cap < sizeof(bitmap)) return 0;
-        if (tlv) memcpy(tlv, bitmap, sizeof(bitmap));
-        return sizeof(bitmap);
-    }
     iot_dp_value_t value;
     if (iot_dp_get(client, id, &value) != OPRT_OK) return 0;
     return ble_only_encode_dp(id, &value, tlv, cap);
@@ -180,8 +171,7 @@ int ble_only_reports_queue_query(ble_only_reports_t *reports, iot_client_t *clie
         if (count) log_tag_info("ble_only", "DP query id=%u", id);
         bool read_only = true;
         iot_dp_type_t type;
-        if (!id || (id != reports->bitmap_id &&
-                    iot_dp_get_schema_info(client, id, &type, &read_only) != OPRT_OK)) {
+        if (!id || iot_dp_get_schema_info(client, id, &type, &read_only) != OPRT_OK) {
             if (count) {
                 log_tag_warn("ble_only", "DP query rejected id=%u (unknown ID)", id);
                 return -1;
@@ -192,7 +182,7 @@ int ble_only_reports_queue_query(ble_only_reports_t *reports, iot_client_t *clie
             if (count) log_tag_info("ble_only", "DP query skipped id=%u (no measurement)", id);
             continue;
         }
-        if (!encode(reports, client, id, NULL, REPORT_TLV_CAPACITY)) {
+        if (!encode(client, id, NULL, REPORT_TLV_CAPACITY)) {
             log_tag_warn("ble_only", "DP query cannot encode id=%u", id);
             if (count) return -1;
             continue;
@@ -203,7 +193,7 @@ int ble_only_reports_queue_query(ble_only_reports_t *reports, iot_client_t *clie
     return 0;
 }
 
-static void send_batch(ble_only_reports_t *reports, tuya_ble_prov_state_t *state, iot_client_t *client,
+static void send_batch(tuya_ble_prov_state_t *state, iot_client_t *client,
                        uint8_t *pending, bool query)
 {
     uint8_t tlv[REPORT_TLV_CAPACITY];
@@ -212,7 +202,7 @@ static void send_batch(ble_only_reports_t *reports, tuya_ble_prov_state_t *state
     for (unsigned id = 1; id <= UINT8_MAX; id++) {
         uint8_t bit = (uint8_t)(1u << (id % 8));
         if (!(pending[id / 8] & bit)) continue;
-        size_t encoded = encode(reports, client, (uint8_t)id, tlv + len, sizeof(tlv) - len);
+        size_t encoded = encode(client, (uint8_t)id, tlv + len, sizeof(tlv) - len);
         if (!encoded) {
             if (len) break;
             log_tag_warn("ble_only", "DP %u cannot fit in a BLE report", id);
@@ -248,8 +238,8 @@ void ble_only_reports_poll(ble_only_reports_t *reports, iot_client_t *client,
         return;
     }
     if (!sync_session(reports, state)) return;
-    send_batch(reports, state, client, reports->queries, true);
+    send_batch(state, client, reports->queries, true);
     /* A fatal notification failure can close the session during a send. */
-    if (sync_session(reports, state)) send_batch(reports, state, client, reports->writes, false);
+    if (sync_session(reports, state)) send_batch(state, client, reports->writes, false);
     sync_session(reports, state);
 }

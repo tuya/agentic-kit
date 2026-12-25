@@ -37,7 +37,7 @@ At the default INFO level, filter the serial monitor for `ble_only: DP` to see `
 
 ## Curtain DPs {#dps}
 
-The SDK validates 18 entries in product schema `000002c84v`. The BLE adapter handles read-only DP 12 separately to preserve its bitmap type.
+The SDK validates all 19 entries in product schema `000002c84v`, including the read-only three-bit fault bitmap (DP 12).
 
 | DP | Access | Values |
 | --- | --- | --- |

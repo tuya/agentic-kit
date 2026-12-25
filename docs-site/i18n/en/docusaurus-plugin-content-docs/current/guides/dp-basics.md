@@ -147,9 +147,9 @@ The top-level `type:"obj"` marks an object DP; the data type lives in `property.
 | Enum | `IOT_DP_TYPE_ENUM` | Index into the schema `range[]` |
 | String | `IOT_DP_TYPE_STRING` | UTF-8 string, optional maxlen |
 | Raw | `IOT_DP_TYPE_RAW` | Opaque bytes, optional maxlen |
-| Fault | — | Not modeled separately in the current version |
+| Fault | `IOT_DP_TYPE_BITMAP` | `uint32_t` unsigned bitmask, optional maxlen (1–32 bits) |
 
-Constraint mapping: `property.min`/`max` → vmin/vmax (strictly validated); the Enum `range` → the table of legal values; `maxlen` for raw/string.
+Constraint mapping: `property.min`/`max` → vmin/vmax (strictly validated); the Enum `range` → the table of legal values; `maxlen` for raw/string (bytes) and bitmap (bits, 1–32).
 
 ### Core API {#核心-api}
 

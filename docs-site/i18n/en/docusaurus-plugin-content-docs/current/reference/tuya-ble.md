@@ -129,8 +129,7 @@ For example, bool `true` for DP 1 is `01 01 00 01 01`, producing bare DP JSON
 caller-owned bounded buffer and returns the JSON length excluding the NUL terminator.
 
 BLE validates the wire representation. The application still checks schema types, ranges
-and product authorization policy. The existing IoT registry has no bitmap type; products
-may handle bitmap TLVs directly in their BLE callback without using that registry.
+and product authorization policy.
 
 ## Reusing IoT DP state {#integration}
 

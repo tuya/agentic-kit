@@ -54,6 +54,7 @@ typedef enum {
     IOT_DP_TYPE_STRING,     // UTF-8 string (with optional maxlen)
     IOT_DP_TYPE_ENUM,       // enumeration (stored as an index into the schema range[])
     IOT_DP_TYPE_RAW,        // opaque bytes (with optional maxlen)
+    IOT_DP_TYPE_BITMAP,     // unsigned bitmask (with optional maxlen in bits, 1..32)
 } iot_dp_type_t;
 
 /**
@@ -68,8 +69,8 @@ typedef enum {
  *    until the next set/dispatch for that dp_id (or deinit). Do not free, and do
  *    NOT retain the pointer: the next iot_dp_set/iot_dp_report or downlink for that
  *    dp_id frees the backing buffer, leaving any stored pointer dangling. Copy the
- *    bytes out if you need them beyond the immediate read. (Scalar bool/value/enum
- *    values are returned by copy and carry no such hazard.)
+ *    bytes out if you need them beyond the immediate read. (Scalar bool/value/enum/
+ *    bitmap values are returned by copy and carry no such hazard.)
  */
 typedef struct {
     iot_dp_type_t type;
@@ -82,6 +83,7 @@ typedef struct {
             const uint8_t *data;
             size_t         len;
         } raw;                     // IOT_DP_TYPE_RAW
+        uint32_t    bitmap;        // IOT_DP_TYPE_BITMAP: unsigned bitmask
     } value;
 } iot_dp_value_t;
 
@@ -171,9 +173,10 @@ IOT_API int iot_dp_set(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t
  * @brief Atomically apply an authenticated batch of local DP writes.
  *
  * Supply 1 to 255 writes with unique DP IDs in 1..255. Strings are
- * NUL-terminated UTF-8, enum values are schema indices, and raw values
- * are byte spans. The caller owns the array and its buffers through the
- * call. The SDK copies values into the DP state.
+ * NUL-terminated UTF-8, enum values are schema indices, bitmap values are
+ * unsigned bitmasks, and raw values are byte spans. The caller owns the
+ * array and its buffers through the call. The SDK copies values into the DP
+ * state.
  *
  * The whole batch is validated and its storage and notification snapshots
  * prepared before commit. Success marks each supplied DP dirty and invokes the
@@ -210,7 +213,7 @@ IOT_API int iot_dp_apply_local_batch(iot_client_t *client,
  *   - Multi-threaded: a concurrent write to the same dp_id on another thread can
  *     free the buffer WHILE you read it. The caller MUST serialize its read-and-use
  *     against writes to that dp_id, or copy the bytes out under its own lock.
- * Scalar (bool/value/enum) results are returned by copy and carry no such hazard.
+ * Scalar (bool/value/enum/bitmap) results are returned by copy and carry no such hazard.
  *
  * @return OPRT_OK, OPRT_DP_INVALID_ID if unknown, OPRT_INVALID_RESULT if no value yet.
  */

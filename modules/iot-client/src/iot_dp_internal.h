@@ -40,8 +40,8 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
 
 /**
  * @brief Seed every value-less DP with a schema-derived default (bool=false,
- *        value=clamp(0,min,max), enum=index 0, string="", raw=empty), marking
- *        each dirty. Existing DP values are preserved. Safe for empty registries.
+ *        value=clamp(0,min,max), enum=index 0, string="", raw=empty, bitmap=0),
+ *        marking each dirty. Existing DP values are preserved. Safe for empty registries.
  */
 int iot_dp_init_defaults(iot_client_t *client);
 

@@ -10,10 +10,8 @@ typedef struct {
     uint8_t queries[BLE_ONLY_DP_MASK_SIZE];
     uint8_t writes[BLE_ONLY_DP_MASK_SIZE];
     uint32_t connection_generation;
-    /* Read-only registry defaults are not measurements. Optional bitmap
-     * metadata describes a single read-only status outside the registry. */
+    /* Read-only registry defaults are not measurements. */
     uint8_t measured[BLE_ONLY_DP_MASK_SIZE];
-    uint8_t bitmap_id, bitmap_bits, bitmap_value;
 } ble_only_reports_t;
 
 /* Zero-initialize and keep this state on the same owner as BLE and the local

@@ -307,7 +307,7 @@ def handle_activate_request(request_data, config, url_params):
         elif 'BLANKSCHEMA' in token:
             response['result']['schema'] = ''
         elif 'BADSCHEMA' in token:
-            response['result']['schema'].append({'id': 2, 'type': 'bitmap'})
+            response['result']['schema'].append({'id': 2, 'type': 'unknown'})
         elif 'WITHSCHEMA' in token or expect_opensdk:
             response['result']['schema'] = json.dumps([
                 {'id': 1, 'type': 'obj', 'mode': 'rw', 'property': {'type': 'bool'}},
@@ -541,7 +541,7 @@ def handle_schema_newest_get(request_data, config):
         if version == 'NOUPDATE':
             result = []
         elif request_json.get('schemaId') == 'dp_invalid_upgrade':
-            result = [{"id": 1, "type": "obj", "property": {"type": "bitmap"}}]
+            result = [{"id": 1, "type": "obj", "property": {"type": "unknown"}}]
         else:
             result = [
                 {"id": 1, "type": "bool",   "mode": "rw"},

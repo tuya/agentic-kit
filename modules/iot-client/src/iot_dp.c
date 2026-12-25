@@ -39,7 +39,7 @@ typedef struct {
     uint8_t       id;
     iot_dp_type_t type;
     int32_t       vmin, vmax;      /* value range (enforced) */
-    size_t        maxlen;          /* string/raw max length (0 = unbounded) */
+    size_t        maxlen;          /* string/raw max bytes, bitmap max bits (0 = unbounded) */
     char        **enum_range;      /* enum labels (owned) */
     size_t        enum_count;
     bool          dirty;
@@ -175,6 +175,7 @@ static bool dp_type_from_str(const char *s, iot_dp_type_t *out)
     else if (strcmp(s, "string") == 0) *out = IOT_DP_TYPE_STRING;
     else if (strcmp(s, "enum")   == 0) *out = IOT_DP_TYPE_ENUM;
     else if (strcmp(s, "raw")    == 0) *out = IOT_DP_TYPE_RAW;
+    else if (strcmp(s, "bitmap") == 0) *out = IOT_DP_TYPE_BITMAP;
     else return false;
     return true;
 }
@@ -295,6 +296,10 @@ static int dp_validate(const iot_dp_entry_t *e, const iot_dp_value_t *v)
         if (e->maxlen > 0 && v->value.raw.len > e->maxlen)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
+    case IOT_DP_TYPE_BITMAP:
+        if (e->maxlen > 0 && e->maxlen < 32 && (v->value.bitmap >> e->maxlen) != 0)
+            return OPRT_DP_VALUE_OUT_OF_RANGE;
+        break;
     case IOT_DP_TYPE_BOOL:
     default:
         break;
@@ -314,6 +319,9 @@ static int dp_store(const pal_t *pal, iot_dp_entry_t *e, const iot_dp_value_t *v
         break;
     case IOT_DP_TYPE_ENUM:
         e->cur.value.enum_index = v->value.enum_index;
+        break;
+    case IOT_DP_TYPE_BITMAP:
+        e->cur.value.bitmap = v->value.bitmap;
         break;
     case IOT_DP_TYPE_STRING: {
         char *copy = pal_strdup(pal, v->value.string ? v->value.string : "");
@@ -414,6 +422,15 @@ static int dp_decode_json_value(const pal_t *pal, const iot_dp_entry_t *e,
         v->value.raw.data = raw;
         break;
     }
+    case IOT_DP_TYPE_BITMAP: {
+        if (!cJSON_IsNumber(jv)) return OPRT_DP_TYPE_MISMATCH;
+        double d = jv->valuedouble;
+        if (!(d >= 0.0 && d <= (double)UINT32_MAX)) return OPRT_DP_VALUE_OUT_OF_RANGE;
+        uint32_t mask = (uint32_t)d;
+        if ((double)mask != d) return OPRT_DP_TYPE_MISMATCH;
+        v->value.bitmap = mask;
+        break;
+    }
     }
     return OPRT_OK;
 }
@@ -469,6 +486,9 @@ static int dp_add_value(cJSON *dps, const char *key, const iot_dp_entry_t *e, co
         if (!added) return OPRT_MALLOC_FAILED;
         break;
     }
+    case IOT_DP_TYPE_BITMAP:
+        if (!cJSON_AddNumberToObject(dps, key, (double)e->cur.value.bitmap)) return OPRT_MALLOC_FAILED;
+        break;
     }
     return OPRT_OK;
 }
@@ -992,6 +1012,9 @@ static int dp_seed_defaults(const pal_t *pal, iot_dp_entry_t *entries, size_t co
         case IOT_DP_TYPE_RAW:
             v.value.raw.data = NULL;
             v.value.raw.len = 0;
+            break;
+        case IOT_DP_TYPE_BITMAP:
+            v.value.bitmap = 0;
             break;
         }
         int rc = dp_validate(e, &v);

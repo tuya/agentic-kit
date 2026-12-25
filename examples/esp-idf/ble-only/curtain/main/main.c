@@ -8,9 +8,7 @@
 static ble_only_persistence_t s_persistence = {
     .schema = CURTAIN_SCHEMA, .initial_dp_state = CURTAIN_INITIAL_STATE,
 };
-static ble_only_reports_t s_reports = {
-    .bitmap_id = CURTAIN_FAULT_DP, .bitmap_bits = CURTAIN_FAULT_BITS,
-};
+static ble_only_reports_t s_reports;
 
 static int on_dp_write(const uint8_t *tlv, size_t len, void *ctx)
 {

@@ -41,7 +41,7 @@ the key used to fetch the newest schema.
 _Avoid_: product key (a different credential).
 
 **DP type**:
-The data kind of a DP: one of `bool`, `value` (integer), `string`, `enum`, `raw`.
+The data kind of a DP: one of `bool`, `value` (integer), `string`, `enum`, `raw`, `bitmap`.
 
 **Access mode**:
 A DP's read/write direction from the cloud/app's point of view: `ro` (report-only —

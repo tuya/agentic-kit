@@ -103,8 +103,6 @@ DPID 必须非零且批次内不重复；转换与回调前均校验整个批次
 有界缓冲，并返回不含 NUL 终止符的 JSON 长度。
 
 BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策略仍由应用判断。
-现有 IoT registry 不支持 bitmap 类型；产品可在自己的 BLE 回调中处理 bitmap TLV，
-无需把它送入该 registry。
 
 ## 复用 IoT DP {#integration}
 

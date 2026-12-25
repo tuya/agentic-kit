@@ -44,7 +44,7 @@ static inline bool dp_schema_valid_entry(const cJSON *item)
 
     const char *type = dp_schema_type(item);
     if (!type || (strcmp(type, "bool") && strcmp(type, "value") && strcmp(type, "string") &&
-                  strcmp(type, "raw") && strcmp(type, "enum"))) return false;
+                  strcmp(type, "raw") && strcmp(type, "enum") && strcmp(type, "bitmap"))) return false;
 
     const cJSON *category = cJSON_GetObjectItemCaseSensitive(item, "type");
     if (category && (!cJSON_IsString(category) ||
@@ -64,7 +64,8 @@ static inline bool dp_schema_valid_entry(const cJSON *item)
         (min && max && min->valueint > max->valueint) ||
         (step && (!dp_schema_integer(step) || step->valueint <= 0)) ||
         (scale && (!dp_schema_integer(scale) || scale->valueint < 0)) ||
-        (limit && (!dp_schema_integer(limit) || limit->valueint <= 0))) return false;
+        (limit && (!dp_schema_integer(limit) || limit->valueint <= 0 ||
+                   (!strcmp(type, "bitmap") && limit->valueint > 32)))) return false;
 
     const cJSON *range = cJSON_GetObjectItemCaseSensitive(prop, "range");
     if (strcmp(type, "enum")) return !range;

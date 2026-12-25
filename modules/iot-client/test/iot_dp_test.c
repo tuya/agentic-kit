@@ -346,7 +346,7 @@ static int test_activation_schema_fallback(void)
 {
     const char *bad[] = {
         NULL, "", "[]", "{}", "null", "[null]", "[{}]", "[{\"id\":1,\"type\":\"bool\"}] junk",
-        "[{\"id\":1,\"type\":\"bool\"},{\"id\":2,\"type\":\"bitmap\"}]",
+        "[{\"id\":1,\"type\":\"bool\"},{\"id\":2,\"type\":\"unknown\"}]",
         "[{\"id\":1,\"type\":\"bool\"},{\"id\":1,\"type\":\"value\"}]",
         "[{\"id\":0,\"type\":\"bool\"}]", "[{\"id\":256,\"type\":\"bool\"}]",
         "[{\"id\":1.5,\"type\":\"bool\"}]", "[{\"id\":1,\"id\":2,\"type\":\"bool\"}]",
@@ -355,6 +355,11 @@ static int test_activation_schema_fallback(void)
         "[{\"id\":1,\"type\":\"value\",\"min\":1}]",
         "[{\"id\":1,\"type\":\"value\",\"property\":{\"step\":0}}]",
         "[{\"id\":1,\"type\":\"string\",\"property\":{\"maxlen\":-1}}]",
+        "[{\"id\":1,\"type\":\"bitmap\",\"property\":{\"maxlen\":0}}]",
+        "[{\"id\":1,\"type\":\"bitmap\",\"property\":{\"maxlen\":33}}]",
+        "[{\"id\":1,\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":1.5}}]",
+        "[{\"id\":1,\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"range\":[\"a\"]}}]",
+        "[{\"id\":1,\"type\":\"bitmap\",\"maxlen\":3}]",
         "[{\"id\":1,\"type\":\"enum\"}]",
         "[{\"id\":1,\"type\":\"enum\",\"property\":{\"range\":[\"a\",1]}}]",
         "[{\"id\":1,\"type\":\"enum\",\"property\":{\"range\":[\"a\",\"a\"]}}]",
@@ -1049,6 +1054,149 @@ static int test_schema_upgrade_allocation_rollback(void)
     return -1;
 }
 
+static int test_bitmap_dp(void)
+{
+    static const char bitmap_schema[] =
+        "[{\"id\":1,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":3,\"label\":[\"a\",\"b\",\"c\"]}},"
+        "{\"id\":2,\"mode\":\"rw\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":32}},"
+        "{\"id\":3,\"type\":\"bitmap\"}]";
+    const pal_t *pal = get_default_pal();
+    iot_client_t *c = make_client(pal, bitmap_schema);
+    iot_client_t *c2 = NULL;
+    char *dump = NULL;
+    char *upgrade = NULL;
+    int rc = -1;
+    if (!c) return -1;
+
+    /* Schema info & defaults */
+    iot_dp_type_t type;
+    bool read_only;
+    if (iot_dp_get_schema_info(c, 1, &type, &read_only) != OPRT_OK ||
+        type != IOT_DP_TYPE_BITMAP || !read_only ||
+        iot_dp_get_schema_info(c, 2, &type, &read_only) != OPRT_OK ||
+        type != IOT_DP_TYPE_BITMAP || read_only ||
+        iot_dp_get_schema_info(c, 3, &type, &read_only) != OPRT_OK ||
+        type != IOT_DP_TYPE_BITMAP || read_only) {
+        printf("  bitmap schema info mismatch\n"); goto out;
+    }
+
+    iot_dp_value_t got;
+    if (iot_dp_init_defaults(c) != OPRT_OK ||
+        iot_dp_get(c, 1, &got) != OPRT_OK || got.type != IOT_DP_TYPE_BITMAP || got.value.bitmap != 0 ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.type != IOT_DP_TYPE_BITMAP || got.value.bitmap != 0 ||
+        iot_dp_get(c, 3, &got) != OPRT_OK || got.type != IOT_DP_TYPE_BITMAP || got.value.bitmap != 0) {
+        printf("  bitmap defaults failed\n"); goto out;
+    }
+
+    /* Set / get & validation boundaries (including bit 31) */
+    iot_dp_value_t v = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 7u};
+    iot_dp_value_t oor = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 8u};
+    iot_dp_value_t wrong = {.type = IOT_DP_TYPE_VALUE, .value.integer = 1};
+    iot_dp_value_t high = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = UINT32_MAX};
+    if (iot_dp_set(c, 1, &v) != OPRT_OK ||
+        iot_dp_set(c, 1, &oor) != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_set(c, 1, &high) != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_set(c, 1, &wrong) != OPRT_DP_TYPE_MISMATCH ||
+        iot_dp_set(c, 2, &high) != OPRT_OK ||
+        iot_dp_set(c, 3, &high) != OPRT_OK ||
+        iot_dp_get(c, 1, &got) != OPRT_OK || got.value.bitmap != 7u ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.value.bitmap != UINT32_MAX ||
+        iot_dp_get(c, 3, &got) != OPRT_OK || got.value.bitmap != UINT32_MAX) {
+        printf("  bitmap set/validate failed\n"); goto out;
+    }
+
+    /* Local batch atomic commit and rollback */
+    reset_dp_cb();
+    save_cb_count = 0;
+    iot_dp_set_callback(c, dp_callback, NULL);
+    iot_dp_set_save_callback(c, save_callback, NULL);
+    const iot_dp_write_t ok_batch[] = {
+        {.dp_id = 1, .value = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 5u}},
+        {.dp_id = 2, .value = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 0x80000005u}},
+    };
+    const iot_dp_write_t bad_batch[] = {
+        {.dp_id = 2, .value = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 1u}},
+        {.dp_id = 1, .value = {.type = IOT_DP_TYPE_BITMAP, .value.bitmap = 8u}},
+    };
+    if (iot_dp_apply_local_batch(c, ok_batch, 2) != OPRT_OK ||
+        dp_cb_count != 2 || dp_cb_vals[0].value.bitmap != 5u ||
+        dp_cb_vals[1].value.bitmap != 0x80000005u || save_cb_count != 1 ||
+        !strstr(save_cb_last, "\"2\":2147483653") ||
+        iot_dp_apply_local_batch(c, bad_batch, 2) != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.value.bitmap != 0x80000005u) {
+        printf("  bitmap local batch failed\n"); goto out;
+    }
+
+    /* Downlink protocol-5 valid & invalid JSON numbers */
+    reset_dp_cb();
+    if (!dispatch_json(c, "{\"protocol\":5,\"data\":{\"dps\":{"
+                          "\"1\":6,\"2\":2147483648,\"3\":4294967295}}}") ||
+        dp_cb_count != 3 ||
+        iot_dp_get(c, 1, &got) != OPRT_OK || got.value.bitmap != 6u ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.value.bitmap != 0x80000000u ||
+        iot_dp_get(c, 3, &got) != OPRT_OK || got.value.bitmap != 0xFFFFFFFFu) {
+        printf("  bitmap valid downlink failed\n"); goto out;
+    }
+    reset_dp_cb();
+    if (!dispatch_json(c, "{\"protocol\":5,\"data\":{\"dps\":{"
+                          "\"1\":8,\"2\":-1,\"3\":4294967296}}}") ||
+        !dispatch_json(c, "{\"protocol\":5,\"data\":{\"dps\":{"
+                          "\"1\":1.5,\"2\":\"5\",\"3\":true}}}") ||
+        dp_cb_count != 0 ||
+        iot_dp_get(c, 1, &got) != OPRT_OK || got.value.bitmap != 6u ||
+        iot_dp_get(c, 2, &got) != OPRT_OK || got.value.bitmap != 0x80000000u ||
+        iot_dp_get(c, 3, &got) != OPRT_OK || got.value.bitmap != 0xFFFFFFFFu) {
+        printf("  bitmap invalid downlink was not rejected\n"); goto out;
+    }
+
+    /* Persistence dump, validate, and restore */
+    if (iot_dp_dump_json(c, &dump) != OPRT_OK || !dump ||
+        !strstr(dump, "\"1\":6") || !strstr(dump, "\"2\":2147483648") ||
+        !strstr(dump, "\"3\":4294967295")) {
+        printf("  bitmap dump mismatch: %s\n", dump ? dump : "(null)"); goto out;
+    }
+    c2 = make_client(pal, bitmap_schema);
+    if (!c2) goto out;
+    if (iot_dp_validate_json(c2, dump) != OPRT_OK ||
+        iot_dp_validate_json(c2, "{\"dps\":{\"1\":8}}") != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_validate_json(c2, "{\"dps\":{\"2\":-1}}") != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_validate_json(c2, "{\"dps\":{\"2\":4294967296}}") != OPRT_DP_VALUE_OUT_OF_RANGE ||
+        iot_dp_validate_json(c2, "{\"dps\":{\"2\":1.5}}") != OPRT_DP_TYPE_MISMATCH ||
+        iot_dp_validate_json(c2, "{\"dps\":{\"2\":\"5\"}}") != OPRT_DP_TYPE_MISMATCH ||
+        iot_dp_get(c2, 1, &got) != OPRT_INVALID_RESULT ||
+        iot_dp_restore_json(c2, dump) != OPRT_OK ||
+        iot_dp_get(c2, 1, &got) != OPRT_OK || got.value.bitmap != 6u ||
+        iot_dp_get(c2, 2, &got) != OPRT_OK || got.value.bitmap != 0x80000000u ||
+        iot_dp_get(c2, 3, &got) != OPRT_OK || got.value.bitmap != 0xFFFFFFFFu ||
+        iot_dp_report_all_dirty(c2) != OPRT_OK) {
+        printf("  bitmap validate/restore failed\n"); goto out;
+    }
+
+    /* Schema upgrade: compatible value kept, shrunk maxlen resets to 0, new DP seeded */
+    upgrade = pal_strdup(pal,
+        "[{\"id\":1,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":2}},"
+        "{\"id\":2,\"mode\":\"rw\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":32}},"
+        "{\"id\":4,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":8}}]");
+    if (!upgrade || iot_dp_install_schema_upgrade(c2, upgrade) != OPRT_OK) {
+        printf("  bitmap schema upgrade failed\n"); goto out;
+    }
+    upgrade = NULL;
+    if (iot_dp_get(c2, 1, &got) != OPRT_OK || got.value.bitmap != 0u ||
+        iot_dp_get(c2, 2, &got) != OPRT_OK || got.value.bitmap != 0x80000000u ||
+        iot_dp_get(c2, 3, &got) != OPRT_DP_INVALID_ID ||
+        iot_dp_get(c2, 4, &got) != OPRT_OK || got.value.bitmap != 0u ||
+        iot_dp_report_all_dirty(c2) != OPRT_UNINITIALIZED) {
+        printf("  bitmap schema upgrade state mismatch\n"); goto out;
+    }
+    rc = 0;
+out:
+    if (upgrade) pal->free(upgrade);
+    if (dump) pal->free(dump);
+    destroy_client(c2);
+    destroy_client(c);
+    return rc;
+}
+
 /* ============================================================================
  * Mock-backed tests
  * ============================================================================ */
@@ -1171,6 +1319,35 @@ static int connect_report_mock(iot_client_t *client)
     msg_cb_count = 0;
     msg_cb_data[0] = '\0';
     return 0;
+}
+
+/* [10a] bitmap report round-trip via message_mock (unsigned 32-bit value > INT32_MAX). */
+static int test_bitmap_report_roundtrip(void)
+{
+    static const char schema[] =
+        "[{\"id\":6,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":32}}]";
+    const pal_t *pal = get_default_pal();
+    iot_client_t *client = make_client(pal, schema);
+    if (!client) return -1;
+    snprintf(client->mqtt_url, sizeof(client->mqtt_url), "%s", MSG_MOCK_URL);
+    client->cacert = g_cacert;
+    client->message_callback = msg_callback;
+
+    int rc = -1;
+    if (connect_report_mock(client) != 0) { printf("  connect failed\n"); goto out; }
+
+    iot_dp_value_t v = { .type = IOT_DP_TYPE_BITMAP, .value.bitmap = 0x80000005u };
+    if (iot_dp_report(client, 6, &v) != OPRT_OK) { printf("  iot_dp_report(bitmap) failed\n"); goto out; }
+    for (int i = 0; i < 40 && msg_cb_count == 0; i++) iot_client_message_process(client, 50);
+    if (msg_cb_count == 0) { printf("  no echo received\n"); goto out; }
+    printf("  echoed bitmap report: %s\n", msg_cb_data);
+    if (!strstr(msg_cb_data, "\"protocol\":4") || !strstr(msg_cb_data, "\"6\":2147483653")) {
+        printf("  bitmap report payload mismatch\n"); goto out;
+    }
+    rc = 0;
+out:
+    iot_client_deinit(client);
+    return rc;
 }
 
 static iot_client_t *make_connected_report_client(void)
@@ -1529,9 +1706,11 @@ int main(void)
     RUN_TEST(test_local_dps_callback_ownership);
     RUN_TEST(test_local_dps_allocation_rollback);
     RUN_TEST(test_schema_upgrade_allocation_rollback);
+    RUN_TEST(test_bitmap_dp);
 
     /* mock-backed */
     RUN_TEST(test_report_roundtrip);
+    RUN_TEST(test_bitmap_report_roundtrip);
     RUN_TEST(test_report_warns_when_utc_unavailable);
     RUN_TEST(test_report_queue_full_restores_dirty);
     RUN_TEST(test_report_disconnect_restores_dirty);

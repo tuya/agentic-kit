@@ -343,9 +343,9 @@ static int schema_dp_type(const char *schema_json, int dp_id, iot_dp_type_t *out
                           long *out_min, long *out_max)
 {
     static const struct { const char *name; iot_dp_type_t type; } TYPES[] = {
-        { "bool",   IOT_DP_TYPE_BOOL   }, { "value", IOT_DP_TYPE_VALUE },
-        { "string", IOT_DP_TYPE_STRING }, { "enum",  IOT_DP_TYPE_ENUM  },
-        { "raw",    IOT_DP_TYPE_RAW    },
+        { "bool",   IOT_DP_TYPE_BOOL   }, { "value",  IOT_DP_TYPE_VALUE  },
+        { "string", IOT_DP_TYPE_STRING }, { "enum",   IOT_DP_TYPE_ENUM   },
+        { "raw",    IOT_DP_TYPE_RAW    }, { "bitmap", IOT_DP_TYPE_BITMAP },
     };
     cJSON *root = cJSON_Parse(schema_json);
     if (!cJSON_IsArray(root)) {
@@ -595,6 +595,9 @@ static void on_dp_downlink(uint8_t dp_id, const iot_dp_value_t *value, void *use
     case IOT_DP_TYPE_STRING:
         printf("[dp] <- DP %u = \"%s\"\n", dp_id,
                value->value.string ? value->value.string : "");
+        break;
+    case IOT_DP_TYPE_BITMAP:
+        printf("[dp] <- DP %u = bitmap(0x%lX)\n", dp_id, (unsigned long)value->value.bitmap);
         break;
     default:
         printf("[dp] <- DP %u (raw/%d)\n", dp_id, (int)value->type);

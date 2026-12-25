@@ -415,15 +415,11 @@ _Avoid_: net-status (`0x001E`, the separate legacy notification), activation res
 - DP TLV validation rejects a malformed batch before invoking the application.
   The [BLE-only product examples](../../examples/esp-idf/ble-only/README.md)
   submit ordinary DP writes to the IoT Client for schema validation and atomic
-  commit. The earphones handle recording commands separately. The curtain
-  adapter keeps its read-only fault bitmap outside the registry. The
+  commit. The earphones handle recording commands separately. The
   [Activation example](../../examples/esp-idf/pair/pair-by-ble-only/README.md)
   binds without a schema and installs no DP callbacks.
   `tuya_ble_dp_to_json()` serializes a validated batch as bare JSON, using Base64
-  for raw values.
-  The current IoT registry has no bitmap type. A product may handle bitmap TLVs directly in
-  its BLE callback instead of feeding them to that registry. Query requests and
-  writes do not automatically report state.
+  for raw values. Query requests and writes do not automatically report state.
 
 ## Example dialogue
 

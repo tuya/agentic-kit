@@ -129,6 +129,9 @@ static void format_dp_value(const iot_dp_value_t *v, char *out, size_t out_len)
             snprintf(out + off, out_len - (size_t)off, "..");
         break;
     }
+    case IOT_DP_TYPE_BITMAP:
+        snprintf(out, out_len, "bitmap=0x%lX", (unsigned long)v->value.bitmap);
+        break;
     default:                 snprintf(out, out_len, "?"); break;
     }
 }

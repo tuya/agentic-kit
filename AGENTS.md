@@ -295,8 +295,9 @@ ordinary changes.
 ## Notes
 
 - **Schema validation** requires unique integer DPID values in 1–255 and a supported
-  `property.type` or top-level data type. A bare transfer category (`"obj"`) or a `bitmap`
-  rejects the entire schema.
+  `property.type` or top-level data type (`bool`, `value`, `string`, `enum`, `raw`,
+  `bitmap` with optional `maxlen` 1–32). A bare transfer category (`"obj"`) or an
+  unsupported type rejects the entire schema.
   DP-state keys must be numeric IDs. Gate manual restores on `iot_dp_validate_json()` to
   avoid silently dropping entries keyed by DP codes.
 - **`ctest -j` is unsupported.** Mock ports are compile-time constants shared across suites

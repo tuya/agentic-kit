@@ -12,6 +12,7 @@ static const uint8_t BLE_DP_WIRE_TYPE[] = {
     [IOT_DP_TYPE_STRING] = TUYA_BLE_DP_TYPE_STRING,
     [IOT_DP_TYPE_ENUM] = TUYA_BLE_DP_TYPE_ENUM,
     [IOT_DP_TYPE_RAW] = TUYA_BLE_DP_TYPE_RAW,
+    [IOT_DP_TYPE_BITMAP] = TUYA_BLE_DP_TYPE_BITMAP,
 };
 
 static inline int ble_only_apply_dps(iot_client_t *client, const uint8_t *tlv, size_t len)
@@ -68,6 +69,9 @@ static inline int ble_only_apply_dps(iot_client_t *client, const uint8_t *tlv, s
             value->value.raw.data = item.raw;
             value->value.raw.len = item.len;
             break;
+        case IOT_DP_TYPE_BITMAP:
+            value->value.bitmap = item.scalar.u32;
+            break;
         }
     }
     rc = iot_dp_apply_local_batch(client, writes, count);
@@ -109,6 +113,24 @@ static inline size_t ble_only_encode_dp(uint8_t id, const iot_dp_value_t *dp,
         data = dp->value.raw.data;
         len = dp->value.raw.len;
         break;
+    case IOT_DP_TYPE_BITMAP: {
+        uint32_t value = dp->value.bitmap;
+        if (value <= UINT8_MAX) {
+            len = 1;
+            scalar[0] = (uint8_t)value;
+        } else if (value <= UINT16_MAX) {
+            len = 2;
+            scalar[0] = (uint8_t)(value >> 8);
+            scalar[1] = (uint8_t)value;
+        } else {
+            len = 4;
+            scalar[0] = (uint8_t)(value >> 24);
+            scalar[1] = (uint8_t)(value >> 16);
+            scalar[2] = (uint8_t)(value >> 8);
+            scalar[3] = (uint8_t)value;
+        }
+        break;
+    }
     default:
         return 0;
     }

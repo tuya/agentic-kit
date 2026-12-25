@@ -37,7 +37,7 @@ idf.py flash monitor
 
 ## 窗帘 DP 表 {#dps}
 
-产品 schema 为 `000002c84v`。SDK 校验其中 18 个 DP，BLE 适配层单独处理只读的 DP 12，保留其位图类型。
+产品 schema 为 `000002c84v`。SDK 校验全部 19 个 DP，包括只读的三位故障位图 DP 12。
 
 | DP | 权限 | 取值 |
 | --- | --- | --- |
