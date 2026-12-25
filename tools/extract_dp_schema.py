@@ -2,13 +2,14 @@
 """Extract the product schema from an IoT platform DP function-point file into a C header.
 
 Usage:
-    extract_dp_schema.py <downloaded.json> -o <schema.h> [--name <C_IDENTIFIER>]
+    extract_dp_schema.py <downloaded.json> [<schema.h>] [--name <C_IDENTIFIER>]
 
 The input is the DP function-point file downloaded from the IoT platform:
-{"Pro_Key": "<product key>", "Dp_Data": [DP, DP, ...]}. Each DP is reduced to
-the fields the Apollo Activation response carries (see
-apollo-active-schema-extract-guide.md), and the resulting array is written as a
-NUL-terminated C string:
+{"Pro_Key": "<product key>", "Dp_Data": [DP, DP, ...]}. Each DP the SDK can
+represent is reduced to the fields the Apollo Activation response carries (see
+apollo-active-schema-extract-guide.md); DPs the SDK rejects (the "file"
+category, double/date/array/struct/complex data types) are skipped. The
+resulting array is written as a NUL-terminated C string:
 
     static const char <name>[] = "[...]";
 
@@ -22,58 +23,47 @@ import re
 import sys
 
 DEFAULT_NAME = "BLE_ONLY_PRODUCT_SCHEMA"
+DEFAULT_OUTPUT_NAME = "ble_only_product_schema.h"
 COMMAND = "python3 tools/extract_dp_schema.py"
-EXAMPLE = COMMAND + " <downloaded.json> -o <schema.h>"
-# Keys each data type keeps in its type definition. A data type missing here
-# outputs no type definition at all.
-TYPE_KEYS = {
+EXAMPLE = COMMAND + " <downloaded.json> [<schema.h>]"
+# Transfer categories kept in the output: an "obj" DP needs a property type the
+# SDK parses, a "raw" DP passes bytes through without a property. Every other
+# category (e.g. "file") is rejected by the SDK and skipped whole.
+DP_TYPE = {"obj", "raw"}
+# Data types mapped to the property keys each keeps; a DP whose data type is
+# not listed is skipped whole. The SDK does not parse bitmap DPs yet but will,
+# so they are kept.
+DP_PROPERTY_TYPE = {
     "bool": ("type",),
     "enum": ("type", "range"),
     "value": ("type", "min", "max", "scale", "step"),
-    "double": ("type", "min", "max", "step", "unitName"),
     "string": ("type", "maxlen"),
     "bitmap": ("type", "maxlen"),
-    "date": ("type",),
-    "array": ("type", "maxSize"),
-    "struct": ("type", "properties"),
-    "complex": ("type", "complex"),
 }
 ADVANCED_KEYS = ("passive", "trigger", "route", "cloudless", "frequency")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
-def type_spec(spec, data_type=None, keep_unit=False):
+def type_spec(spec, data_type=None):
     """Reduce one type definition to the keys its data type keeps, or None."""
     data_type = spec.get("type", data_type)
-    if data_type not in TYPE_KEYS:
+    if data_type not in DP_PROPERTY_TYPE:
         return None
-    out = {key: spec[key] for key in TYPE_KEYS[data_type] if key in spec}
-    if data_type == "value" and keep_unit and "unit" in spec:
-        out["unit"] = spec["unit"]
-    if data_type == "array" and "elementTypeSpec" in spec:
-        element = type_spec(spec["elementTypeSpec"])
-        if element is not None:
-            out["elementTypeSpec"] = element
-    if data_type == "complex" and isinstance(spec.get("complex"), list):
-        out["complex"] = [item for item in (type_spec(member) for member in spec["complex"])
-                          if item is not None]
-    if data_type == "struct" and isinstance(spec.get("properties"), dict):
-        out["properties"] = {}
-        for code, member in spec["properties"].items():
-            reduced = {"id": member["id"]}
-            member_spec = type_spec(member["typeSpec"], keep_unit=True)
-            if member_spec is not None:
-                reduced["typeSpec"] = member_spec
-            out["properties"][code] = reduced
-    return out
+    return {key: spec[key] for key in DP_PROPERTY_TYPE[data_type] if key in spec}
 
 
 def extract_dp(dp):
-    """Return the reduced DP."""
-    prop = dp.get("property")
+    """Return the reduced DP, or None when the SDK cannot represent it."""
+    if dp["type"] not in DP_TYPE:
+        return None
     entry = {"id": dp["id"], "mode": dp["mode"], "type": dp["type"]}
-    spec = type_spec(prop, dp.get("subType")) if isinstance(prop, dict) else None
-    if spec is not None:
+    # A "raw" DP passes bytes through and takes no property; any other kept
+    # category is only representable with a property type the SDK parses.
+    if dp["type"] == "obj":
+        prop = dp.get("property")
+        spec = type_spec(prop, dp.get("subType")) if isinstance(prop, dict) else None
+        if spec is None:
+            return None
         entry["property"] = spec
     # A null advanced field is an unconfigured one, as absent as a missing key.
     for key in ADVANCED_KEYS:
@@ -83,11 +73,14 @@ def extract_dp(dp):
 
 
 def extract(export):
-    """Return the reduced DPs in export order."""
+    """Return the kept DPs in export order."""
     dps = export.get("Dp_Data") if isinstance(export, dict) else None
     if not isinstance(dps, list) or not dps:
         sys.exit("error: the export has no Dp_Data array")
-    return [extract_dp(dp) for dp in dps]
+    schema = [dp for dp in (extract_dp(dp) for dp in dps) if dp is not None]
+    if not schema:
+        sys.exit("error: no DP with a type the SDK supports")
+    return schema
 
 
 def render(schema, name):
@@ -110,11 +103,14 @@ def main(argv=None):
                     " into a C header.")
     parser.add_argument("export", type=Path,
                         help="DP function-point file downloaded from the IoT platform")
-    parser.add_argument("-o", "--output", type=Path, required=True,
-                        help="header file to write; an existing file is never replaced")
+    parser.add_argument("output", type=Path, nargs="?", default=Path(DEFAULT_OUTPUT_NAME),
+                        help="header file to write, defaulting to " + DEFAULT_OUTPUT_NAME
+                             + " in the current directory; an existing file is never replaced")
     parser.add_argument("--name", default=DEFAULT_NAME,
                         help="C identifier of the schema array (default: %(default)s)")
-    args = parser.parse_args(argv)
+    # parse_intermixed_args: --name must also work between the two positionals,
+    # which plain parse_args cannot do alongside the nargs="?" output default.
+    args = parser.parse_intermixed_args(argv)
     if not IDENTIFIER.match(args.name):
         parser.error(f"--name must be a C identifier, not {args.name!r}")
 

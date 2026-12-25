@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -15,6 +16,7 @@ import unittest
 sys.dont_write_bytecode = True
 
 SCRIPT = Path(__file__).with_name("extract_dp_schema.py")
+DEFAULT_OUTPUT = "ble_only_product_schema.h"
 
 # Two DPs of a real product DP function-point file, as quoted in the extraction guide.
 EXPORT = {
@@ -51,10 +53,9 @@ def run_tool(argv, export=EXPORT):
         path = Path(directory) / "export.json"
         path.write_text(json.dumps(export), encoding="utf-8")
         target = Path(directory) / "schema.h"
-        if "-o" in argv:
-            argv = [arg for arg in argv if arg != "-o"] + ["-o", str(target)]
+        argv = [str(path)] + argv + [str(target)]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            load_tool().main([str(path)] + argv)
+            load_tool().main(argv)
         text = target.read_text(encoding="utf-8")
     return out.getvalue(), err.getvalue(), text
 
@@ -78,10 +79,8 @@ class TypeSpecTest(unittest.TestCase):
             "bool": {"type": "bool"},
             "enum": {"type": "enum", "range": ["a"]},
             "value": {"type": "value", "min": 1, "max": 9, "scale": 0, "step": 2},
-            "double": {"type": "double", "min": 1, "max": 9, "step": 2, "unitName": "s"},
             "string": {"type": "string", "maxlen": 5},
             "bitmap": {"type": "bitmap", "maxlen": 5},
-            "date": {"type": "date"},
         }
         for data_type, expected in cases.items():
             with self.subTest(data_type=data_type):
@@ -91,7 +90,8 @@ class TypeSpecTest(unittest.TestCase):
         self.assertEqual(self.type_spec({"type": "value", "min": 1}), {"type": "value", "min": 1})
 
     def test_types_without_a_definition(self):
-        for data_type in ("raw", "file", "float", "long", "weather"):
+        for data_type in ("raw", "file", "float", "long", "weather",
+                          "double", "date", "array", "struct", "complex"):
             with self.subTest(data_type=data_type):
                 self.assertIsNone(self.type_spec({"type": data_type, "maxlen": 4}, data_type))
 
@@ -99,25 +99,6 @@ class TypeSpecTest(unittest.TestCase):
         # The data type may come from subType, and optional keys stay absent.
         self.assertEqual(self.type_spec({"maxlen": 4}, "string"), {"maxlen": 4})
         self.assertIsNone(self.type_spec({"maxlen": 4}, "raw"))
-
-    def test_nested_definitions(self):
-        element = {"type": "value", "min": 0, "max": 1, "scale": 0, "step": 1, "unit": "%"}
-        struct = {"type": "struct", "properties": {
-            "speed": {"id": 1, "name": "Speed", "typeSpec": dict(element)},
-            "label": {"id": 2, "name": "Label", "typeSpec": {"type": "string", "maxlen": 8}},
-        }}
-        complex_spec = {"type": "complex", "complex": [{"type": "bool"}, {"type": "raw"}]}
-        self.assertEqual(self.type_spec({"type": "array", "maxSize": 3,
-                                         "elementTypeSpec": dict(element)}),
-                         {"type": "array", "maxSize": 3, "elementTypeSpec": {
-                             "type": "value", "min": 0, "max": 1, "scale": 0, "step": 1}})
-        self.assertEqual(self.type_spec(struct), {"type": "struct", "properties": {
-            "speed": {"id": 1, "typeSpec": {"type": "value", "min": 0, "max": 1, "scale": 0,
-                                            "step": 1, "unit": "%"}},
-            "label": {"id": 2, "typeSpec": {"type": "string", "maxlen": 8}},
-        }})
-        self.assertEqual(self.type_spec(complex_spec),
-                         {"type": "complex", "complex": [{"type": "bool"}]})
 
 
 class ExtractTest(unittest.TestCase):
@@ -136,6 +117,26 @@ class ExtractTest(unittest.TestCase):
                          {"id": 6, "mode": "rw", "type": "raw", "passive": False, "trigger": "dp",
                           "route": 1})
 
+    def test_dps_the_sdk_rejects_are_skipped(self):
+        double = dict(EXPORT["Dp_Data"][0], id=9)
+        double["property"] = {"type": "double", "min": 0, "max": 9, "step": 1}
+        file_dp = dict(EXPORT["Dp_Data"][0], id=10, type="file")
+        bare_obj = {key: value for key, value in EXPORT["Dp_Data"][0].items()
+                    if key != "property"}
+        export = {"Dp_Data": [double, file_dp, bare_obj, EXPORT["Dp_Data"][1]]}
+        self.assertEqual(load_tool().extract(export), [EXTRACTED[1]])
+
+    def test_raw_dp_is_kept_without_a_property(self):
+        raw = dict(EXPORT["Dp_Data"][0], id=11, type="raw",
+                   property={"type": "bool"})
+        self.assertEqual(load_tool().extract({"Dp_Data": [raw]}),
+                         [{"id": 11, "mode": "rw", "type": "raw"}])
+
+    def test_export_with_no_supported_dp_is_rejected(self):
+        double = dict(EXPORT["Dp_Data"][0], property={"type": "double"})
+        with self.assertRaises(SystemExit):
+            load_tool().extract({"Dp_Data": [double]})
+
     def test_export_without_dps_is_rejected(self):
         with self.assertRaises(SystemExit):
             load_tool().extract({"Pro_Key": "product_id_1", "Dp_Data": []})
@@ -145,7 +146,7 @@ class ExtractTest(unittest.TestCase):
 
 class HeaderTest(unittest.TestCase):
     def test_default_header_round_trips(self):
-        out, err, header = run_tool(["-o"])
+        out, err, header = run_tool([])
         self.assertTrue(out.startswith("wrote ") and out.endswith("/schema.h\n"))
         self.assertEqual(err, "")
         self.assertEqual(schema_of(header), EXTRACTED)
@@ -156,19 +157,28 @@ class HeaderTest(unittest.TestCase):
         self.assertTrue(header.endswith("    \"]\";\n\n#endif /* BLE_ONLY_PRODUCT_SCHEMA_H */\n"))
 
     def test_name_selects_the_array_and_its_guard(self):
-        _, _, header = run_tool(["-o", "--name", "TOY_SCHEMA"])
+        _, _, header = run_tool(["--name", "TOY_SCHEMA"])
         self.assertIn("static const char TOY_SCHEMA[] =", header)
         self.assertIn("#ifndef TOY_SCHEMA_H\n", header)
         self.assertIn("#endif /* TOY_SCHEMA_H */", header)
         self.assertEqual(schema_of(header), EXTRACTED)
 
-    def test_output_file_is_required(self):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            load_tool().main(["export.json"])
-        self.assertIn("usage: python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>",
-                       err.getvalue())
-        self.assertIn("required: -o/--output", err.getvalue())
+    def test_default_output_name_is_used(self):
+        with tempfile.TemporaryDirectory() as directory:
+            export = Path(directory) / "export.json"
+            export.write_text(json.dumps(EXPORT), encoding="utf-8")
+            cwd = os.getcwd()
+            os.chdir(directory)
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    load_tool().main([str(export)])
+            finally:
+                os.chdir(cwd)
+            self.assertEqual(out.getvalue(), f"wrote {DEFAULT_OUTPUT}\n")
+            header = (Path(directory) / DEFAULT_OUTPUT).read_text(encoding="utf-8")
+        self.assertEqual(schema_of(header), EXTRACTED)
+        self.assertIn("static const char BLE_ONLY_PRODUCT_SCHEMA[] =", header)
 
     def test_existing_file_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -177,9 +187,9 @@ class HeaderTest(unittest.TestCase):
             target = Path(directory) / "schema.h"
             target.write_text("keep me\n", encoding="utf-8")
             with self.assertRaises(SystemExit) as raised:
-                load_tool().main([str(export), "-o", str(target)])
+                load_tool().main([str(export), str(target)])
             self.assertIn(f"{target} already exists; choose another file name", raised.exception.code)
-            self.assertIn("example: python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>",
+            self.assertIn("example: python3 tools/extract_dp_schema.py <downloaded.json> [<schema.h>]",
                           raised.exception.code)
             self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
 
@@ -194,13 +204,13 @@ class HeaderTest(unittest.TestCase):
 
     def test_invalid_name_is_rejected(self):
         with self.assertRaises(SystemExit):
-            run_tool(["-o", "--name", "9-schema"])
+            run_tool(["--name", "9-schema"])
 
     def test_unsupported_type_is_kept_without_a_warning(self):
         bitmap = dict(EXPORT["Dp_Data"][0], id=104, subType="bitmap")
         bitmap["property"] = {"type": "bitmap", "maxlen": 1}
         export = {"Dp_Data": [bitmap, EXPORT["Dp_Data"][1]]}
-        _, err, written = run_tool(["-o"], export)
+        _, err, written = run_tool([], export)
         self.assertEqual(err, "")
         self.assertEqual(schema_of(written), [
             {"id": 104, "mode": "rw", "type": "obj", "property": {"type": "bitmap", "maxlen": 1}},

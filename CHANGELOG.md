@@ -14,7 +14,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 - tools — `tools/extract_dp_schema.py` generates the product function-point header from an IoT platform DP function-point file for BLE-only firmware (GitLab MR pending).
   - `--name` selects the C identifier of the schema array; the default is `BLE_ONLY_PRODUCT_SCHEMA`.
-  - `-o` names the header to write; an existing file is never replaced.
+  - The header is written to the `<schema.h>` argument, defaulting to `ble_only_product_schema.h` in the current directory; an existing file is never replaced.
 - tuya-ble — add `tuya_ble_try_send_voice_frame()` so applications can discard unsent live audio on stop (GitLab MR pending).
 - tuya-ble — add ESP-IDF BLE-only AI earphones with Opus uplink (`judaytxe`) and curtain control (`b9pa4ubn`), both with DP operation logs (GitLab MR pending).
 - iot-client — `iot_dp_apply_local_batch()` atomically applies authenticated local DP writes (GitLab MR pending).

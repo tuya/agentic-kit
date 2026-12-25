@@ -19,14 +19,14 @@ On the development details page, open **Hardware Development** and find **Downlo
 
 ## Generate a C header {#extract}
 
-From the repository root, run the following command, replacing `<downloaded.json>` with the downloaded file and `<schema.h>` with the header to generate:
+From the repository root, run the following command, replacing `<downloaded.json>` with the downloaded file and `<schema.h>` with the header to generate; the header defaults to `ble_only_product_schema.h` in the current directory:
 
 ```sh
-python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>
+python3 tools/extract_dp_schema.py <downloaded.json> <schema.h>
 ```
 
 - The tool needs only the Python standard library.
-- It stops with an error when the file named by `-o` already exists, so it never replaces an existing file.
+- It stops with an error when the output file already exists, so it never replaces an existing file.
 - Pass `--name` to select the C identifier of the schema array; it also names the include guard. The default is `BLE_ONLY_PRODUCT_SCHEMA`.
 - The generated header looks like this:
 

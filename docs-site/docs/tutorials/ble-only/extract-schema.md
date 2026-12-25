@@ -19,14 +19,14 @@ sidebar_label: 生成产品功能点头文件
 
 ## 生成 C 头文件 {#extract}
 
-在仓库根目录运行以下命令，将 `<downloaded.json>` 替换为下载的功能点调试文件，通过 `<schema.h>` 来指定生成的头文件：
+在仓库根目录运行以下命令，将 `<downloaded.json>` 替换为下载的功能点调试文件，`<schema.h>` 为生成的头文件名，省略时默认为 `ble_only_product_schema.h`：
 
 ```sh
-python3 tools/extract_dp_schema.py <downloaded.json> -o <schema.h>
+python3 tools/extract_dp_schema.py <downloaded.json> <schema.h>
 ```
 
 - 工具只依赖 Python 标准库。
-- `-o` 指定的目标文件已存在时会报错退出，不会覆盖已有文件。
+- 输出文件已存在时会报错退出，不会覆盖已有文件。
 - `--name` 可以指定 schema 数组的 C 标识符，同时决定头文件的保护宏，默认是 `BLE_ONLY_PRODUCT_SCHEMA`。
 - 生成的头文件内容如：
 
