@@ -2,7 +2,6 @@
 #include "tuya_ble_bigdata.h"
 
 #include "cJSON.h"
-#include "dp_schema.h"
 #include "mbedtls/aes.h"
 #include "mbedtls/md5.h"
 
@@ -373,6 +372,8 @@ int tuya_ble_prov_send_report_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
     /* Reports ride the bound KEY_15 session, which requires a handshake that
      * happened in the bound form (not the stale pre-bind unbound one). */
     if (!state || !state->handshake_bound) return -1;
+    /* A full TX queue is transient, as for the other send APIs. */
+    if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
     return send_frame_with_ack(state, cmd, data, len, ENCRYPTION_MODE_KEY_15, 0);
 }
 
@@ -402,6 +403,8 @@ int tuya_ble_send_voice_control(tuya_ble_prov_state_t *state, uint8_t opcode)
                           opcode);
         return -1;
     }
+    /* A full TX queue is transient, as for the other send APIs. */
+    if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
     uint8_t payload[3] = {0, 0, opcode}; /* Version=0, Type=0 (reserved). */
     return tuya_ble_send(state, TUYA_BLE_CMD_VOICE_CTRL, payload, sizeof(payload),
                          session_mode(state));
@@ -567,14 +570,6 @@ static void handle_dev_info_req(tuya_ble_prov_state_t *state, uint16_t cmd,
 #define PAIR_V48_NODE_ID_MAX  8
 #define PAIR_V48_NET_KEY_MAX  32
 
-static bool usable_schema(const char *schema)
-{
-    cJSON *root = dp_schema_parse(schema);
-    bool usable = root != NULL;
-    cJSON_Delete(root);
-    return usable;
-}
-
 static bool add_hex_json_field(cJSON *root, const char *key,
                                const uint8_t *bytes, size_t len)
 {
@@ -594,12 +589,6 @@ static int accept_pair_binding(tuya_ble_prov_state_t *state, const uint8_t *data
                                bool *app_dp_transport)
 {
     if (!state->cfg.activation_info || data_len < 82) return -1;
-    /* Pairing carries credentials only. Validate a firmware schema when supplied. */
-    const char *schema = state->cfg.schema;
-    if (schema && schema[0] && !usable_schema(schema)) {
-        TUYA_BLE_HAL_LOGW("[PROTO] Pair binding rejected: invalid pre-provisioned schema");
-        return -1;
-    }
     size_t beacon_len = data[44];
     if ((beacon_len != 0 && beacon_len != 16) || data_len < 82 + beacon_len)
         return -1;
@@ -1201,9 +1190,6 @@ void tuya_ble_recv(tuya_ble_prov_state_t *state, const uint8_t *packet, uint16_t
 
     uint8_t encrypt_mode = packet[0];
     TUYA_BLE_HAL_LOGD("[RX] encrypt_mode=0x%02X", encrypt_mode);
-    if (encrypt_mode != ENCRYPTION_MODE_NONE) {
-        TUYA_BLE_HAL_HEXDUMP(packet, packet_len > 64 ? 64 : packet_len);
-    }
 
     uint8_t candidate_key[16] = {0};
     uint8_t *frame = state->rx_frame;

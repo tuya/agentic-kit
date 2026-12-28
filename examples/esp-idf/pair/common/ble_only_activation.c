@@ -130,7 +130,6 @@ static void ble_only_start_impl(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext
     cfg.uuid = CONFIG_BLE_ONLY_DEVICE_UUID;
     cfg.auth_key = CONFIG_BLE_ONLY_AUTH_KEY;
     cfg.comm_ability = TUYA_BLE_COMM_ABILITY_BLE;
-    cfg.schema = p->schema;
     cfg.local_key = bound ? p->credentials.local_key : NULL;
     cfg.secret_key = bound ? p->credentials.secret_key : NULL;
     cfg.activation_info = save_activation;

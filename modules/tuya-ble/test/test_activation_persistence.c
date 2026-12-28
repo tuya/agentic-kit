@@ -333,12 +333,41 @@ done:
     return result;
 }
 
+/* The BLE module is schema-agnostic: this adapter is the only place that
+ * rejects a nonempty but invalid firmware schema. */
+static int invalid_firmware_schema_rejects_activation(void)
+{
+    test_storage_t store = {0};
+    ble_only_persistence_t p = persistence(&store);
+    const char *const invalid[] = {"[]", "[{\"id\":1,\"type\":\"unknown\"}]", "{"};
+    int result = 1;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        p.schema = invalid[i];
+        CHECK(ble_only_accept_activation(&p, &device_activation) == OPRT_INVALID_RESULT);
+        CHECK(!p.client && !p.credentials.devid[0] && !store.writes && !store.len);
+    }
+
+    /* The same schema gap keeps a saved binding uninstalled but leaves the
+     * record for a firmware that carries a valid schema. */
+    p.schema = AI_EARPHONES_SCHEMA;
+    CHECK(ble_only_accept_activation(&p, &device_activation) == OPRT_OK && p.client && store.len);
+    reboot(&p, &store);
+    p.schema = "[]";
+    CHECK(ble_only_restore_activation(&p) == OPRT_INVALID_RESULT);
+    CHECK(!p.client && !p.credentials.devid[0] && store.len && store.writes == 1);
+    result = 0;
+done:
+    iot_client_deinit(p.client);
+    return result;
+}
+
 int test_activation_persistence(void)
 {
     unsigned passed = 0;
 #define RUN(fn) do { if (fn() != 0) return 1; ++passed; } while (0)
     RUN(binding_survives_missing_ack);
     RUN(binding_survives_reboot_without_schema);
+    RUN(invalid_firmware_schema_rejects_activation);
     RUN(curtain_initial_state_and_restore);
     RUN(retry_snapshot_after_disconnect);
     RUN(unbind_marker_recovers_before_ack);

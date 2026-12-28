@@ -11,13 +11,13 @@ sidebar_label: 窗帘
 
 按[纯 BLE 工程配置表](../ble-only-activate.md#panel-validation)选择 **Curtain (b9pa4ubn)**，填写该产品的设备授权。
 
-完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按串口状态[添加或重连窗帘](../ble-only-activate.md#binding)。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
+窗帘每次启动都会清除本地绑定。完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，请按 [`(unbound)` 步骤](../ble-only-activate.md#binding)重新添加窗帘。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
 
 ## 验证面板控制 {#panel}
 
 1. 首次绑定后，查询 DP 1 和 DP 109，初始值均为 `stop`。
 2. 下发打开命令，将 DP 2 设为 75%，检查串口中的 `Target position 75%`。查询 DP 1 和 DP 2，确认面板通过 `0x8006` 收到当前值。
-3. 重启后重连，查询保存的目标位置。固件恢复与 schema 匹配的非 RAW 快照。只读、越界或类型不匹配的写入会导致整批被拒绝。
+3. 断开蓝牙后在 App 中重连并查询目标位置（不重启开发板）。只读、越界或类型不匹配的写入会导致整批被拒绝。重启开发板会清除绑定以便重复配网测试；如需跨重启恢复绑定和匹配的 DP 快照，将 `main/main.c` 中的 `ble_only_start_unbound()` 改为 `ble_only_start()`。
 
 默认 INFO 级别下，串口过滤 `ble_only: DP` 可看到 `DP write accepted id=2 type=VALUE len=4 value=75`。查询目标位置时，`DP query reply queued id=2` 表示应答已入队。首次测量前查询实际位置会显示 `DP query skipped id=3 (no measurement)`。整批写入被拒绝时，查看 `DP write batch rejected` 后的错误码和原因。
 

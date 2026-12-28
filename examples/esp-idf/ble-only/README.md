@@ -1,6 +1,6 @@
 # BLE-only products on ESP-IDF
 
-Choose one ESP-IDF project. Both products support single-mode binding and Unbind. The curtain restores its binding on reboot. The earphones clear their local record on every boot and require pairing again. You can flash either product directly.
+Choose one ESP-IDF project. Both products support single-mode binding and Unbind, and both clear their local NVS binding record on every boot so you can pair again directly. Use the Activation-only project (`pair/pair-by-ble-only`) or call `ble_only_start()` in custom product firmware to restore bindings across reboots.
 
 | Project | Product ID | Capabilities |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ For subsequent builds, run `idf.py build flash monitor` in the configured projec
 Check the serial log for `Started BLE-only activation example`.
 
 - `(unbound)` — Enable Bluetooth, connect the phone to the network and add `AKBLE` in the Tuya App. Look for `Accepted BLE Activation credentials`.
-- `(bound)` — Open the existing device in the App and reconnect. To reuse a curtain binding from the Activation example, keep the same product ID, Device UUID and Auth Key and preserve NVS.
+- `(bound)` — Open the existing device in the App and reconnect (used by `pair/pair-by-ble-only` and custom products calling `ble_only_start()`).
 
 Before changing the device identity, remove the connected device in the App and wait for `Unbound and cleared local state`. The earphones use the original `ble_only` NVS namespace. Other products use a namespace derived from the product ID and UUID.
 
@@ -59,7 +59,7 @@ Before changing the device identity, remove the connected device in the App and 
 
 The BLE owner validates each write batch against the schema and rejects writes to read-only DPs. A successful write ACK confirms acceptance. For recording commands, check the separate DP 63 result. Queries and changes are reported to the panel via `0x8006`. Reconnect and query to refresh the panel after a disconnect.
 
-The curtain restores the most recent matching non-RAW DP snapshot and retries failed NVS writes. A schema change retains the credentials and starts with new defaults. The earphones initialize battery levels (DPs 2–4) to 100% and Bluetooth status (DP 33) to `connected` for demonstration. Recording commands and audio are transient.
+Both shipped product examples start unbound on every boot. When a custom product calls `ble_only_start()`, it restores the most recent matching non-RAW DP snapshot and retries failed NVS writes; a schema change retains the credentials and starts with new defaults. The earphones initialize battery levels (DPs 2–4) to 100% and Bluetooth status (DP 33) to `connected` for demonstration. Recording commands and audio are transient.
 
 ## DP logs
 

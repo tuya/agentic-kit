@@ -200,7 +200,6 @@ bool ble_only_voice_poll(ble_only_voice_t *v, tuya_ble_prov_state_t *state,
         v->pending[0] = 0;
     }
     while (v->reply_count) {
-        if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return !current;
         uint8_t tlv[8] = {BLE_RECORD_DP, TUYA_BLE_DP_TYPE_STRING, 0, 4};
         memcpy(tlv + 4, v->replies[0], 4);
         if (tuya_ble_dp_report_to(state, tlv, sizeof(tlv), false, TUYA_BLE_DP_REPORT_PANEL_ONLY))

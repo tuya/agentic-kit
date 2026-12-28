@@ -60,8 +60,8 @@ work; any other result sends a failure ACK to the app. Callbacks must not block,
 the BLE state or call MQTT. Reject work when the application queue is full. The ACK
 means the request was accepted; the application handles later schema or hardware results.
 
-This runtime configuration is independent of `AGENTIC_KIT_ENABLE_LAN`: disabling LAN
-still allows BLE local control. Rebuild consumers for the updated public config/state layout.
+This runtime configuration is independent of any optional LAN build capability: disabling
+LAN still allows BLE local control. Rebuild consumers for the updated public config/state layout.
 
 ## Authentication and protocol {#authentication}
 
@@ -92,10 +92,11 @@ The [BLE-only Activation example](../tutorials/ble-only-activate.md) demonstrate
 Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE-only product.
 Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
 
-For binding, reconnects and data passthrough alone, set `tuya_ble_prov_cfg_ext_t.schema`
-to `NULL` or an empty string. DP writes and queries receive a failure ACK without
-invoking application callbacks. DP reports return `-1`. To enable DPs, supply a valid
-product schema in firmware. An invalid nonempty schema, including `[]`, fails binding.
+For binding, reconnects and data passthrough alone, leave `dp_write` and `dp_query`
+as `NULL`. DP writes and queries receive a failure ACK without affecting binding,
+reconnects or data passthrough. The BLE transport neither holds nor validates a
+product schema; when DPs are needed, validate the firmware schema and manage DP
+state in `iot-client` (`iot_client_init_local()`) or the application.
 
 - The SDK validates Activation credentials before calling
   `activation_info(const tuya_ble_activation_info_t *info, void *ctx)`.
@@ -135,7 +136,8 @@ nonzero and unique within a batch. The whole batch is validated before conversio
 
 For example, bool `true` for DP 1 is `01 01 00 01 01`, producing bare DP JSON
 `{"1":true}`. `tuya_ble_dp_to_json(tlv, len, out, capacity, &written)` writes into a
-caller-owned bounded buffer and returns the JSON length excluding the NUL terminator.
+caller-owned bounded buffer. It returns `0` on success and reports the JSON length
+excluding the NUL terminator through `*written`; it returns `-1` on failure.
 
 BLE validates the wire representation. The application still checks schema types, ranges
 and product authorization policy.
@@ -181,7 +183,9 @@ report functions request both cloud and panel forwarding.
 `tuya_ble_dp_report(state, tlv, len, query_response)` sends `0x8006`.
 `tuya_ble_dp_report_with_time(state, tlv, len, utc_seconds, query_response)` sends
 `0x8007`, using application-supplied Unix UTC seconds. Both require a bound connection
-with successful Pairing and use the same TLV validation and bounded TX queue.
+with successful Pairing and use the same TLV validation and bounded TX queue. They return
+`0` once queued, `TUYA_BLE_SEND_BUSY` while the TX queue is full (retry later) and `-1`
+on any other failure.
 
 `query_response = true` marks query results; `false` marks unsolicited status. Write ACKs,
 query ACKs and actual state reports are separate steps. The module does not generate

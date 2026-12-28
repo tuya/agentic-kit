@@ -120,8 +120,10 @@ typedef struct pal {
     /* --- Mutex -----------------------------------------------------------
      * mutex_create: allocate and initialise a RECURSIVE mutex (the same thread
      *   may lock it more than once); return handle. Recursion is REQUIRED, not
-     *   optional: iot-client's DP schema-update path locks ctx->mutex and, while
-     *   holding it, re-locks via nested helpers -- a plain mutex deadlocks there.
+     *   optional: the SDK logs from inside locked regions (each DP a local
+     *   batch rejects, each TAI send), so an AGENTIC_KIT_LOG sink that calls
+     *   back into the SDK re-enters a mutex the same thread already holds --
+     *   a plain mutex self-deadlocks there.
      * mutex_lock / mutex_unlock: standard lock / unlock.
      * mutex_destroy: release resources.
      */
@@ -156,10 +158,9 @@ typedef struct pal {
  *
  * This checks PRESENCE, never behaviour.  A port whose mutex_create()
  * returns a non-recursive mutex passes here, activates, reports DPs and
- * handles downlinks -- then hard-deadlocks the first time the cloud offers a
- * newer schema (see the mutex_create contract above).  No test covers it:
- * the only path that needs the recursion is iot-client's, and every pal in
- * the test suite is already recursive.
+ * handles downlinks -- then self-deadlocks the first time an AGENTIC_KIT_LOG
+ * sink re-enters the SDK from a locked region (see the mutex_create contract
+ * above).  No test covers it: every pal in the test suite is already recursive.
  * ------------------------------------------------------------------------- */
 static inline bool pal_is_valid(const pal_t *p)
 {

@@ -52,8 +52,8 @@ DP 回调中的缓冲只在本次调用有效。返回 0 表示已复制并接�
 收到失败 ACK。回调不能阻塞、重入该 BLE state 或调用 MQTT；队列已满应返回失败。
 ACK 表示请求已被接受，后续 schema 校验和硬件操作的结果由应用另行处理。
 
-这是运行时配置，不依赖 `AGENTIC_KIT_ENABLE_LAN`；关闭 LAN 编译选项仍可使用 BLE
-本地控制。使用方需重新编译以匹配更新后的公共配置和 state 布局。
+这是运行时配置，与任何可选的 LAN 编译能力无关；关闭 LAN 仍可使用 BLE 本地控制。
+使用方需重新编译以匹配更新后的公共配置和 state 布局。
 
 ## 鉴权与协议 {#authentication}
 
@@ -79,9 +79,9 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
 
-只需绑定、重连和数据透传时，可将 `tuya_ble_prov_cfg_ext_t.schema` 设为 `NULL` 或空字符串。
-此时 DP 写入和查询返回失败应答，不触发应用回调，DP 上报返回 `-1`。
-需要 DP 功能时，请在固件中预置有效的产品 schema。非空但无效的配置（包括 `[]`）会导致绑定失败。
+只需绑定、重连和数据透传时，可不注册 `dp_write` / `dp_query` 回调（保持为 `NULL`）。
+此时 DP 写入和查询返回失败应答，不影响绑定、重连和数据透传。
+BLE 通道本身不持有也不校验产品 schema；需要 DP 功能时，由应用或 `iot-client`（`iot_client_init_local()`）负责校验预置 schema 并维护 DP 状态。
 
 - SDK 校验激活凭据并调用 `activation_info(const tuya_ble_activation_info_t *info, void *ctx)`。
   `info` 中的设备 ID、凭据和 SDK 生成的 JSON 都是借用数据。应用复制需要持久化的字段，
@@ -109,7 +109,7 @@ DPID 必须非零且批次内不重复；转换与回调前均校验整个批次
 
 例如 DP 1 的 bool `true` 编码为 `01 01 00 01 01`，转换结果为裸 DP JSON
 `{"1":true}`。`tuya_ble_dp_to_json(tlv, len, out, capacity, &written)` 写入调用方的
-有界缓冲，并返回不含 NUL 终止符的 JSON 长度。
+有界缓冲，成功返回 `0`，不含 NUL 终止符的 JSON 长度经 `*written` 输出；失败返回 `-1`。
 
 BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策略仍由应用判断。
 
@@ -144,7 +144,8 @@ state；通过队列传递 generation，或在各所属上下文维护应用自�
 `tuya_ble_dp_report(state, tlv, len, query_response)` 发送 `0x8006`；
 `tuya_ble_dp_report_with_time(state, tlv, len, utc_seconds, query_response)` 发送
 `0x8007`，时间由应用提供 Unix UTC 秒。两者都要求当前已绑定连接完成 Pairing，并
-使用同样的 TLV 校验与有界 TX 队列。
+使用同样的 TLV 校验与有界 TX 队列。返回 `0` 表示已入队；TX 队列满时返回
+`TUYA_BLE_SEND_BUSY`，稍后重试；其他失败返回 `-1`。
 
 `query_response = true` 表示查询结果，`false` 表示主动状态通知。写入 ACK、查询 ACK
 和实际状态报告是不同步骤；模块不会在写入或查询后自行生成报告。报告成功入队也不

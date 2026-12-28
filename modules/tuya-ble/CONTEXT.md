@@ -131,13 +131,12 @@ and authorizes the current connection's KEY_15 session using the existing
 `pair_rand`. The App can query/control immediately without reconnecting.
 `close()` preserves credentials but requires a fresh bound-form handshake. WiFi Pairing and
 Pairing with the BLE ID alone retain their existing behavior. Single-mode BLE does not
-send the WiFi-only network-status frame `0x001E`. The pair payload carries no
-schema. Single-mode firmware can omit `tuya_ble_prov_cfg_ext_t.schema` (NULL
-or an empty string) for binding, reconnects and data passthrough without DPs.
-DP writes and queries then receive failure ACKs without application callbacks,
-and DP reports fail locally. A supplied schema must be a borrowed, nonempty
-JSON array of valid DP definitions. An invalid schema fails binding before
-the Activation callback and the App receives a failure ACK.
+send the WiFi-only network-status frame `0x001E`. The pair payload carries no schema, and BLE is schema-agnostic: it validates
+only wire TLV framing and delegates DP writes/queries to `dp_write` /
+`dp_query` when configured (leaving them NULL returns failure ACKs while
+binding, reconnects, and data passthrough still work). Product schema
+validation and DP state belong to the application or `iot-client`
+(`iot_client_init_local()`).
 The separate Activation delivery command (`0x001B`) is currently unsupported.
 _Avoid_: WiFi credentials, BLE bonding.
 
@@ -293,15 +292,37 @@ issued with its request; it must not borrow the current token from a newer reque
 _Avoid_: token (the cloud provisioning credential), Frame SN, connection handle.
 
 **Radio capability** (`comm_ability`):
-The bands advertised in scan response data and device-info: 2.4 GHz (`0x0004`) and
-5 GHz (`0x0008`). Zero selects the 2.4-GHz default; advertising a band does not enable it.
+The capability bits advertised in scan response data and device-info: single-mode BLE
+(`TUYA_BLE_COMM_ABILITY_BLE`, `0x0001`) and the bands 2.4 GHz (`0x0004`) and 5 GHz
+(`0x0008`). `0x0001` is not a band: it makes the app classify the device as single-mode
+BLE, so Pairing installs a Pair binding over BLE and the app never sends WiFi credentials.
+Zero selects the 2.4-GHz default; advertising a band does not enable it.
 _Avoid_: WiFi-list capability, PSK3.0 support.
+
+**Device capability** (`dev_capability`):
+The 3-byte device-capability field of the device-info (`0x0000`) response
+(`TUYA_BLE_DEV_CAP_*`). `TUYA_BLE_DEV_CAP_TRANSPORT_DP` (bit 19) makes the app claim the
+transparent DP channel through `AppFlag` bit 0 of the pair request and route DP over
+`0x801E`/`0x801F`; `TUYA_BLE_DEV_CAP_BLE_MESH_CTRL` (bit 21) makes it append `node_id`
+and `ble_net_key` to the pair request. Zero falls back to the legacy default
+`TUYA_BLE_DEV_CAP_LEGACY` (bit 8). Set a bit only when the port implements the behaviour.
+_Avoid_: radio capability (the `comm_ability` bits), device type.
 
 **Provisioning status**:
 The `type`/`stage`/`status` report on big-data subcommand `0x0004`. The current query
 response is fixed at `{"type":1,"stage":0,"status":0}` (CFG); it is not live WiFi-join
 or activation progress, and there is no active stage-reporting API.
 _Avoid_: net-status (`0x001E`, the separate legacy notification), activation result.
+
+**BT device info** (cmd `0x0060`):
+A Classic Bluetooth state query answered on any paired session. The reply is
+`[Status][mac:6][ctkd:1][paired:1][connection_state:1][name_len:1][name]` — 11 bytes plus
+`name_len`. The `bt_info` callback fills `tuya_ble_bt_info_t` on the BLE owner;
+`connection_state` is 0 disconnected, 1 connecting, 2 connected, and `name` holds UTF-8
+bytes without a required terminator. `Status=0` only when a callback is registered and
+returns 0, `name_len` fits `TUYA_BLE_BT_NAME_MAX_LEN`, `connection_state` is at most 2 and
+`mac` is not all zeros; otherwise the reply is `Status=1` followed by ten zero bytes.
+_Avoid_: device info (the BLE `0x0000` response), BT status.
 
 ### Flagged ambiguities
 

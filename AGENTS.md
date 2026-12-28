@@ -185,9 +185,11 @@ ordinary changes.
   continue with `client->schema == NULL`. In that case DP sets pass through to
   `message_callback`, DP value, report and snapshot operations return `OPRT_DP_INVALID_ID`,
   and a later schema upgrade can enable DPs. Keep the saved snapshot on errors.
-  Local Activation and single-mode BLE Pair binding accept a NULL or empty schema
-  with DPs disabled. A nonempty schema must be valid, and Local Activation
-  validates any supplied snapshot against it.
+  Local Activation accepts a NULL or empty schema with DPs disabled. A nonempty
+  schema must be valid, and Local Activation validates any supplied snapshot
+  against it. `tuya-ble` is schema-agnostic; BLE-only applications validate
+  their firmware schema through `iot_client_init_local()` in the activation
+  callback.
   A rejected upgrade preserves the active registry.
 - **Dirty bits are never persisted.** A snapshot restore seeds values as clean, so call
   `iot_dp_report_all()` after every successful (re)connect. Schema upgrade carries over dirty

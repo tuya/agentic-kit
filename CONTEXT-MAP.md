@@ -15,8 +15,9 @@ and decisions.
   real-time audio/video/text transport: the Connection, Session, Event lifecycle and the
   binary packet/frame framing. Design decisions live in CONTEXT.md and the callback-contract
   block in `modules/rtc-tcp-client/include/tuya_ai.h`.
-- [Tuya BLE](./modules/tuya-ble/CONTEXT.md) — device ↔ app BLE provisioning: advertising,
-  the pairing handshake, and WiFi-credential delivery.
+- [Tuya BLE](./modules/tuya-ble/CONTEXT.md) — device ↔ app BLE provisioning and
+  Bound control: advertising, the pairing handshake, WiFi-credential delivery, and
+  DP control over the bound session after Activation.
 
 ## Relationships
 

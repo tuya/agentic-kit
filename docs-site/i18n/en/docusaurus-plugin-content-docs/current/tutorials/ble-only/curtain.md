@@ -11,13 +11,13 @@ Use the Tuya App to test curtain commands, target position and status queries. T
 
 Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for **Curtain (b9pa4ubn)**. Enter the credentials issued for this product.
 
-After [building and flashing](../ble-only-activate.md#esp-idf-build), [add the curtain or reconnect](../ble-only-activate.md#binding) according to the serial log. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
+After [building and flashing](../ble-only-activate.md#esp-idf-build), add the curtain using the [`(unbound)` steps](../ble-only-activate.md#binding). Every boot clears its local binding. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
 
 ## Verify panel control {#panel}
 
 1. On a fresh binding, query DP 1 and DP 109. Both start at `stop`.
 2. Send an open command and set DP 2 to 75%. Look for `Target position 75%` on the monitor. Query DP 1 and DP 2 and verify the panel receives the current values via `0x8006`.
-3. Reboot and reconnect to query the saved target. The firmware restores the matching non-RAW snapshot. A read-only, out-of-range or mistyped write rejects the entire batch.
+3. Disconnect Bluetooth and reconnect from the App without rebooting the board to query the target again. A read-only, out-of-range or mistyped write rejects the entire batch. Rebooting clears the local binding for repeated pairing; switch `ble_only_start_unbound()` to `ble_only_start()` in `main/main.c` to persist bindings and matching non-RAW snapshots across reboots.
 
 At the default INFO level, filter the serial monitor for `ble_only: DP` to see `DP write accepted id=2 type=VALUE len=4 value=75`. Querying the target logs `DP query reply queued id=2` when the reply enters the BLE queue. Querying the actual position before the first measurement logs `DP query skipped id=3 (no measurement)`. For rejected batches, check the error code and reason after `DP write batch rejected`.
 

@@ -59,9 +59,10 @@ int tuya_ble_dp_to_json(const uint8_t *tlv, size_t len,
  * mutate IoT DP state. Call only on the BLE owner context, outside callbacks.
  * An accepted write/query ACK does not automatically send a report.
  *
- * Returns 0 after the bounded TX queue accepts the Packet, -1 for invalid
- * TLVs, absent authorization, missing single-mode product schema, exhausted
- * counters, insufficient capacity or send failure.
+ * Returns 0 after the bounded TX queue accepts the Packet, TUYA_BLE_SEND_BUSY
+ * while that queue is full (retry later; nothing is consumed), -1 for invalid
+ * TLVs, absent authorization, exhausted counters, insufficient capacity or
+ * send failure.
  * The report sequence is independent of the Frame SN. */
 int tuya_ble_dp_report(tuya_ble_prov_state_t *state,
                        const uint8_t *tlv, size_t len, bool query_response);
@@ -75,7 +76,11 @@ typedef enum {
 } tuya_ble_dp_report_target_t;
 
 /* Select whether the App should forward the report to the cloud. The
- * existing report functions use TUYA_BLE_DP_REPORT_CLOUD_AND_PANEL. */
+ * existing report functions use TUYA_BLE_DP_REPORT_CLOUD_AND_PANEL. Same
+ * contract as tuya_ble_dp_report(): call only on the BLE owner context outside
+ * callbacks, tlv is borrowed only for the call, 0 after the bounded TX queue
+ * accepts the Packet, TUYA_BLE_SEND_BUSY while it is full and -1 otherwise,
+ * including for an unknown target. */
 int tuya_ble_dp_report_to(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,
                           bool query_response, tuya_ble_dp_report_target_t target);
 int tuya_ble_dp_report_with_time_to(tuya_ble_prov_state_t *state, const uint8_t *tlv, size_t len,

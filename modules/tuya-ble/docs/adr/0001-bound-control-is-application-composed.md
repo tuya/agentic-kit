@@ -10,7 +10,7 @@ The BLE module therefore validates the wire representation and exposes bounded
 `dp_write` / `dp_query` callbacks. The application copies accepted work to its
 IoT owner. The BLE-only product examples decode ordinary DP TLV into typed DP
 values and submit the batch with `iot_dp_apply_local_batch()`. Products may handle TLVs
-directly where their state model differs, including bitmap DPs unsupported by the IoT registry.
+directly where their state model differs.
 The BLE module imports no IoT private API and creates no worker.
 
 Bound control is selected at initialization by supplying both borrowed

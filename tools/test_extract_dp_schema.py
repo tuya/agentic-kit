@@ -96,8 +96,9 @@ class TypeSpecTest(unittest.TestCase):
                 self.assertIsNone(self.type_spec({"type": data_type, "maxlen": 4}, data_type))
 
     def test_keys_come_from_the_file_not_the_data_type(self):
-        # The data type may come from subType, and optional keys stay absent.
-        self.assertEqual(self.type_spec({"maxlen": 4}, "string"), {"maxlen": 4})
+        # The data type may come from subType, optional keys stay absent, and
+        # "type" is always written because the SDK reads it from the property.
+        self.assertEqual(self.type_spec({"maxlen": 4}, "string"), {"type": "string", "maxlen": 4})
         self.assertIsNone(self.type_spec({"maxlen": 4}, "raw"))
 
 
@@ -131,6 +132,17 @@ class ExtractTest(unittest.TestCase):
                    property={"type": "bool"})
         self.assertEqual(load_tool().extract({"Dp_Data": [raw]}),
                          [{"id": 11, "mode": "rw", "type": "raw"}])
+
+    def test_property_without_a_type_takes_it_from_subtype(self):
+        # A property that names its data type only through subType must still
+        # be written with a "type": the SDK validator rejects it otherwise.
+        dp = dict(EXPORT["Dp_Data"][0], id=7, property={"maxlen": 4}, subType="string")
+        self.assertEqual(load_tool().extract_dp(dp),
+                         {"id": 7, "mode": "rw", "type": "obj", "property": {"type": "string", "maxlen": 4}})
+        _, err, header = run_tool([], {"Dp_Data": [dp, EXPORT["Dp_Data"][1]]})
+        self.assertEqual(err, "")
+        for entry in schema_of(header):
+            self.assertIn("type", entry["property"])
 
     def test_export_with_no_supported_dp_is_rejected(self):
         double = dict(EXPORT["Dp_Data"][0], property={"type": "double"})

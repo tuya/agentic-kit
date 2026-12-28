@@ -33,4 +33,4 @@ Use `idf.py -p PORT flash monitor` to select a port. Replace `PORT` with your bo
 3. Reboot and look for `Started BLE-only activation example (bound)`. Reconnect from the App. Panel DP writes and queries are disabled in this project.
 4. To test Unbind, remove the device from the connected App. The firmware saves a removal marker before the ACK, logs `Unbound and cleared local state` and retries a failed erase even after disconnect. Verify that the next boot reports `(unbound)`.
 
-To reuse a curtain binding, skip step 4, keep product ID `b9pa4ubn`, UUID and Auth Key identical and preserve NVS when flashing. The AI earphones example clears its local binding on every boot. Add it again in the App.
+Both shipped product examples (`curtain` and `ai-earphones`) clear their local binding on every boot and must be added again in the App. A custom product calling `ble_only_start()` with the same product ID, UUID and Auth Key can reuse a preserved NVS binding if you skip step 4.

@@ -182,11 +182,6 @@ typedef struct {
      * CombosFlag bit 0), which makes the App issue 0x801E/subcommand 0x0003. */
     tuya_ble_wifi_scan_request_fn wifi_scan_request;
     void *wifi_scan_ctx;
-    /* Optional borrowed, NUL-terminated JSON array of valid DP definitions.
-     * In single-mode BLE, NULL or "" allows binding and data passthrough
-     * but disables DP writes, queries and reports. An invalid nonempty
-     * schema fails Pair binding. Dual-mode products can use a cloud schema. */
-    const char *schema;
     /* Device-capability bits for the 0x0000 response's 3-byte field
      * (TUYA_BLE_DEV_CAP_*). Zero keeps the legacy fixed byte (bit 8), which
      * is what a plain 4.4-era product advertised. Set explicit bits only for
@@ -200,11 +195,14 @@ typedef struct {
      * with changed Activation credentials; do not mutate borrowed strings live. */
     const char *local_key;
     const char *secret_key;
-    /* Called on the BLE owner context with a validated, borrowed TLV batch
-     * (tuya_ble_dp.h) or queried DPID list (empty means all). Return 0 after
-     * copying/accepting work, otherwise the phone receives a failure ACK.
-     * Callbacks must not reenter this state or call MQTT. Queue work to the IoT
-     * owner and explicitly queue any reports back to the BLE owner. */
+    /* Optional DP callbacks. Called on the BLE owner context with a validated,
+     * borrowed TLV batch (tuya_ble_dp.h) or queried DPID list (empty means all).
+     * Return 0 after copying/accepting work, otherwise the phone receives a
+     * failure ACK. Callbacks must not reenter this state or call MQTT. Queue
+     * work to the IoT owner and explicitly queue any reports back to the BLE
+     * owner. Leaving either callback NULL keeps binding, reconnects and data
+     * passthrough available; an incoming DP write or query then receives a
+     * failure ACK. */
     int (*dp_write)(const uint8_t *tlv, size_t len, void *ctx);
     int (*dp_query)(const uint8_t *ids, size_t count, void *ctx);
     void *dp_ctx;
@@ -408,8 +406,10 @@ int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
  * App — REQUEST_START to ask for a recording turn, REQUEST_STOP to end one.
  * The App answers with a fresh 0x0094 frame (START_RECORD / STOP_RECORD),
  * which arrives on the voice_control callback; there is no same-frame ACK.
- * Version/Type stay at their protocol defaults (0). Returns 0 once the
- * frame is queued, negative on failure. */
+ * Version/Type stay at their protocol defaults (0). Call on the BLE owner
+ * context; requires a cryptographically paired session in either form (KEY_12
+ * or KEY_15). Returns 0 once the frame is queued, TUYA_BLE_SEND_BUSY when the
+ * bounded TX queue is full (retry unchanged), negative on failure. */
 int tuya_ble_send_voice_control(tuya_ble_prov_state_t *state, uint8_t opcode);
 
 /* Send one AI voice data frame (cmd 0x0091) after the App's START_RECORD:

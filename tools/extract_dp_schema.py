@@ -49,7 +49,9 @@ def type_spec(spec, data_type=None):
     data_type = spec.get("type", data_type)
     if data_type not in DP_PROPERTY_TYPE:
         return None
-    return {key: spec[key] for key in DP_PROPERTY_TYPE[data_type] if key in spec}
+    kept = {"type": data_type}
+    kept.update((key, spec[key]) for key in DP_PROPERTY_TYPE[data_type] if key in spec)
+    return kept
 
 
 def extract_dp(dp):

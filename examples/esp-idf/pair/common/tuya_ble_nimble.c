@@ -369,7 +369,15 @@ static int prov_gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_MTU:
         ESP_LOGI(TAG, "[GAP] MTU=%d", event->mtu.value);
-        tuya_ble_prov_set_gatt_payload(&s_prov, event->mtu.value - 3);
+        /* ATT MTU minus the 3-byte handle, capped at the SDK's 512-byte
+         * budget: a larger value would be rejected and silently keep the
+         * previous (initially 20-byte) budget. */
+        {
+            uint16_t budget = event->mtu.value > 515 ? 512 : event->mtu.value - 3;
+            if (tuya_ble_prov_set_gatt_payload(&s_prov, budget) != 0)
+                ESP_LOGW(TAG, "[GAP] unusable MTU %d, keeping the previous payload budget",
+                         event->mtu.value);
+        }
         break;
 
     case BLE_GAP_EVENT_ENC_CHANGE:

@@ -344,7 +344,10 @@ struct iot_dp_context;
  * invalid schema leaves client->schema NULL and skips DP state restoration.
  * Non-DP services remain available. A later schema upgrade can enable DPs.
  * Resolves MQTT/HTTPS endpoints via IoT DNS and establishes the MQTT
- * connection automatically when devid is set.
+ * connection automatically when devid is set. With auto-connect enabled
+ * (the default), a failed IoT DNS lookup or an unresolved MQTT endpoint
+ * frees the client and returns NULL; set mqtt_disable_auto_connect to keep
+ * the client and call iot_client_connect() later.
  *
  * @param config Client configuration (devid, secret_key, local_key, region, etc.)
  * @return Pointer to iot_client_t on success, NULL on error

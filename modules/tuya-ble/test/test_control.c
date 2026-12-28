@@ -263,7 +263,6 @@ static int setup(tuya_ble_prov_state_t *state, control_peer_t *peer, int bound)
         .device_name = "test", .product_key = product, .uuid = identity, .auth_key = auth,
         .send_fn = capture, .send_ctx = peer, .random_fn = random_bytes, .random_ctx = peer,
         .cb = credentials, .local_key = bound ? local_key : NULL, .secret_key = bound ? secret_key : NULL,
-        .schema = schema_json,
         .dp_write = write_dps, .dp_query = query_dps, .dp_ctx = peer,
         .activation_info = activation_reply, .activation_ctx = peer,
         .voice_control = voice_reply, .voice_ctx = peer,
@@ -384,7 +383,6 @@ static int bound_control_and_query(void)
     uint8_t key[16], command[512], reply[512], ids[] = {1, 3};
     size_t len;
     CHECK(handshake(&state, &peer, key) == 0);
-    state.cfg.schema = NULL; /* Dual-mode products can use a cloud schema. */
     size_t n = dp_command(command, all_types, sizeof(all_types));
     CHECK(receive(&state, 15, key, 0x27, 3, command, n) == 0);
     CHECK(peer.writes == 1 && peer.written_len == sizeof(all_types));
@@ -672,8 +670,14 @@ static int report_capacity_and_size_boundaries(void)
         CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) == 0);
     CHECK(state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH && !peer.complete);
     uint32_t sequence = state.dp_report_sn;
-    CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) != 0);
+    CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) == TUYA_BLE_SEND_BUSY);
     CHECK(state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH && state.dp_report_sn == sequence);
+    /* The other device-originated sends report the same transient condition
+     * and consume no Frame SN. */
+    uint32_t frame_sn = state.sn;
+    CHECK(tuya_ble_send_voice_control(&state, TUYA_BLE_VOICE_OP_REQUEST_START) == TUYA_BLE_SEND_BUSY);
+    CHECK(tuya_ble_send_passthrough(&state, command, 1) == TUYA_BLE_SEND_BUSY);
+    CHECK(state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH && state.sn == frame_sn);
     CHECK(receive(&state, 15, key, 0x27, 3, command, dp_command(command, all_types, sizeof(all_types))) == 0);
     CHECK(receive(&state, 15, key, 3, 4, NULL, 0) == 0);
     CHECK(!peer.writes && !peer.queries && state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH);
@@ -1661,68 +1665,43 @@ static int unbind_clears_binding_and_session_state(void)
 }
 
 
-static int pair_binding_validates_supplied_schema(void)
+static int single_mode_binding_without_dp_callbacks(void)
 {
-    const char *schemas[] = {
-        "[", "[]", "[null]", "[{}] trailing", " [{\"id\":1}]",
-        "[{\"id\":1,\"type\":\"bool\"},{}]",
-        "[{\"id\":1,\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":33}}]",
-        "[{\"id\":1,\"mode\":\"ro\",\"type\":\"obj\",\"property\":{\"type\":\"bitmap\",\"maxlen\":3}}]",
-        schema_json,
-    };
-    for (size_t i = 0; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
-        tuya_ble_prov_state_t state;
-        control_peer_t peer;
-        uint8_t key12[16], binding[98], reply[512];
-        size_t len;
-        bool valid = i >= sizeof(schemas) / sizeof(schemas[0]) - 2;
-        CHECK(single_mode_device_info(&state, &peer, key12) == 0);
-        state.cfg.schema = schemas[i];
-        CHECK(make_pair_binding(binding, 0) == 0);
-        CHECK(receive(&state, 12, key12, 1, 2, binding, 82) == 0);
-        CHECK(peer.activations == (valid ? 1u : 0u) && peer.complete == 1);
-        CHECK((state.cfg.local_key != NULL) == valid);
-        CHECK(response(&peer, 0, key12, 12, 1, 2, reply, &len) == 0);
-        CHECK(len == 1 && reply[0] == (valid ? 0 : 1));
-    }
-    return 0;
-}
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key[16], binding[98], command[512], reply[512];
+    const uint8_t data[] = {0, 1, 2};
+    size_t len;
+    CHECK(single_mode_device_info(&state, &peer, key) == 0);
+    state.cfg.dp_write = NULL;
+    state.cfg.dp_query = NULL;
+    CHECK(make_pair_binding(binding, 0) == 0);
+    binding[82] = 0; /* v4.8 AppFlagLength */
+    CHECK(receive(&state, 12, key, 1, 2, binding, 83) == 0);
+    CHECK(response(&peer, 0, key, 12, 1, 2, reply, &len) == 0 && len == 1 && reply[0] == 0);
+    CHECK(peer.activations == 1 && tuya_ble_prov_is_bound_session_ready(&state));
 
-static int single_mode_binding_without_schema(void)
-{
-    const char *schemas[] = {NULL, ""};
-    for (size_t i = 0; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
-        tuya_ble_prov_state_t state;
-        control_peer_t peer;
-        uint8_t key[16], binding[98], command[512], reply[512];
-        const uint8_t data[] = {0, 1, 2};
-        size_t len;
-        CHECK(single_mode_device_info(&state, &peer, key) == 0);
-        state.cfg.schema = schemas[i];
-        CHECK(make_pair_binding(binding, 0) == 0);
-        binding[82] = 0; /* v4.8 AppFlagLength */
-        CHECK(receive(&state, 12, key, 1, 2, binding, 83) == 0);
-        CHECK(response(&peer, 0, key, 12, 1, 2, reply, &len) == 0 && len == 1 && reply[0] == 0);
-        CHECK(peer.activations == 1 && tuya_ble_prov_is_bound_session_ready(&state));
-        CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) != 0);
-
-        tuya_ble_prov_close(&state);
-        clear_packets(&peer);
-        CHECK(pair_bound(&state, &peer, key) == 0 && peer.activations == 1);
-        CHECK(receive(&state, 15, key, 3, 3, NULL, 0) == 0);
-        CHECK(response(&peer, 0, key, 15, 3, 3, reply, &len) == 0 && len == 1 && reply[0] == 1);
-        size_t n = dp_command(command, all_types, sizeof(all_types));
-        CHECK(receive(&state, 15, key, 0x27, 4, command, n) == 0);
-        CHECK(response(&peer, 1, key, 15, 0x27, 4, reply, &len) == 0 && len == 6 && reply[5] == 1);
-        CHECK(!peer.queries && !peer.writes);
-        CHECK(tuya_ble_dp_report_with_time(&state, all_types, sizeof(all_types), 1700000000, true) != 0);
-        CHECK(!state.dp_report_sn && peer.complete == 2);
-        CHECK(receive(&state, 15, key, 0x1d, 5, data, sizeof(data)) == 0);
-        CHECK(peer.passthrough_events == 1 && peer.passthrough_len == sizeof(data));
-        CHECK(tuya_ble_send_passthrough(&state, data, sizeof(data)) == 0);
-        CHECK(response(&peer, 2, key, 15, 0x1d, 0, reply, &len) == 0);
-        CHECK(len == sizeof(data) && !memcmp(reply, data, len));
-    }
+    tuya_ble_prov_close(&state);
+    clear_packets(&peer);
+    CHECK(pair_bound(&state, &peer, key) == 0 && peer.activations == 1);
+    CHECK(receive(&state, 15, key, 3, 3, NULL, 0) == 0);
+    CHECK(response(&peer, 0, key, 15, 3, 3, reply, &len) == 0 && len == 1 && reply[0] == 1);
+    size_t n = dp_command(command, all_types, sizeof(all_types));
+    CHECK(receive(&state, 15, key, 0x27, 4, command, n) == 0);
+    CHECK(response(&peer, 1, key, 15, 0x27, 4, reply, &len) == 0 && len == 6 && reply[5] == 1);
+    CHECK(!peer.queries && !peer.writes);
+    CHECK(receive(&state, 15, key, 0x1d, 5, data, sizeof(data)) == 0);
+    CHECK(peer.passthrough_events == 1 && peer.passthrough_len == sizeof(data));
+    CHECK(tuya_ble_send_passthrough(&state, data, sizeof(data)) == 0);
+    CHECK(response(&peer, 2, key, 15, 0x1d, 0, reply, &len) == 0);
+    CHECK(len == sizeof(data) && !memcmp(reply, data, len));
+    /* Without DP callbacks an explicit report on the bound session still
+     * succeeds and advances the report SN. */
+    clear_packets(&peer);
+    CHECK(tuya_ble_dp_report(&state, all_types, sizeof(all_types), false) == 0 &&
+          state.dp_report_sn == 1 && peer.complete == 1);
+    CHECK(tuya_ble_dp_report_with_time(&state, all_types, sizeof(all_types), 1700000000, true) == 0 &&
+          state.dp_report_sn == 2 && peer.complete == 2);
     return 0;
 }
 
@@ -2446,7 +2425,11 @@ int test_control(void)
     RUN(bound_entropy_failure);
     RUN(report_capacity_and_size_boundaries);
     RUN(example_applies_typed_dp_writes);
+#if AGENTIC_KIT_LOG_LEVEL >= 3
     RUN(example_dp_operation_logs);
+#else
+    printf("SKIP example_dp_operation_logs (AGENTIC_KIT_LOG_LEVEL < 3)\n");
+#endif
     RUN(example_reports_retry_and_drop_on_reconnect);
     RUN(example_reports_batch_query_all);
     RUN(bound_session_ignores_activation_delivery);
@@ -2461,8 +2444,7 @@ int test_control(void)
     RUN(device_info_capability_and_v2_flags);
     RUN(voice_control_roundtrip);
     RUN(voice_control_is_gated);
-    RUN(pair_binding_validates_supplied_schema);
-    RUN(single_mode_binding_without_schema);
+    RUN(single_mode_binding_without_dp_callbacks);
     RUN(single_mode_pair_accepts_v48_tail);
     RUN(single_mode_pair_rejects_malformed_v48_tail);
     RUN(single_mode_pair_binds_and_reconnects);
