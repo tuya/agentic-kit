@@ -6,22 +6,7 @@ This demo implements the BLE panel and device state for schema `000002c84v`. It 
 
 The [product definitions](../../../common/ble-only/curtain.h) put all 19 DPs in the IoT registry, including the read-only three-bit fault bitmap (DP 12). All 19 DPs use their original wire types.
 
-| DP | Access | Values |
-| --- | --- | --- |
-| 1 | Read/write | `open`, `stop`, `close`, `continue` |
-| 2 | Read/write | Target position, 0–100 |
-| 3 | Read-only | Measured position, 0–100 |
-| 7 | Read-only | `opening`, `closing`, `finish` |
-| 10, 111 | Read-only | 0–120000 |
-| 12 | Read-only | Fault bitmap, 0–7 |
-| 101, 105, 106, 108, 112 | Read/write | Boolean |
-| 102 | Read/write | RAW bytes |
-| 103 | Read/write | `left`, `right` |
-| 104 | Read/write | `none`, `start`, `end`, `continue` |
-| 107 | Read/write | 0–1440 |
-| 109 | Read/write | `left`, `stop`, `right` |
-| 110 | Read-only | `full`, `medial`, `poor` |
-| 120 | Read/write | 0–600 |
+See the [curtain DP table](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/curtain.md#dps) for access modes and valid values.
 
 ## Verify panel control
 
@@ -35,4 +20,4 @@ The demo logs accepted commands. It has no motor driver. In [main.c](main/main.c
 
 DP 12 uses the BLE bitmap type and a one-byte value. For example, a hardware fault value of 5 yields the TLV `0C 05 00 01 05`. A value of 8 is rejected.
 
-See the [curtain tutorial](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/curtain.md) for the host protocol test.
+Run the [BLE host tests](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/reference/tuya-ble.md#verification) to check the protocol without a board.

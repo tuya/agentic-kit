@@ -21,11 +21,11 @@ For an OpenSDK device that already has network access, an authorized cloud proje
 
 After Activation succeeds, the cloud assigns the device a `devid`, `secret_key`, and `local_key`; all three fields are required when using the AI SDK later.
 
-:::warning App Provisioning and MQTT
-For either QR flow and WiFi Provisioning over BLE, the App waits for the device to connect to Tuya Cloud over MQTT. If you set `.mqtt_disable_auto_connect = true`, call `iot_client_connect()` after Activation.
+## Confirm Provisioning {#mqtt}
 
-BLE-only devices do not need an MQTT connection. Add the device in the App, reboot it and reconnect to verify binding. See [AI earphones](./ble-only/ai-earphones.md) and [curtain](./ble-only/curtain.md) for panel control.
-:::
+For both QR flows and WiFi Provisioning over BLE, the App waits for the device to connect to Tuya Cloud over MQTT. The App can time out even after Token Activation succeeds. With the default `.mqtt_disable_auto_connect = false`, the SDK attempts to connect after Activation. If you set it to `true`, call `iot_client_connect()` promptly after Activation succeeds.
+
+For BLE-only devices, the App handles Activation and the device needs no MQTT connection. Follow the [binding and reconnect steps](./ble-only-activate.md#binding) to verify that the device saved its credentials.
 
 Note: The App referred to above can be any of the following:
 

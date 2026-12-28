@@ -12,6 +12,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Added
 
+- tuya-ble — add `0x0093` AI voice downlink (`voice_data` callback) with ES8311 Opus speaker playback in the ESP-IDF AI earphones example (GitLab MR pending).
 - iot-client — add `IOT_DP_TYPE_BITMAP` (`bitmap` schema type, `uint32_t` bitmask with optional `maxlen` 1–32 bits) across DP state, reporting, persistence, schema upgrades, and BLE-only adapters (GitLab MR pending).
 - tools — `tools/extract_dp_schema.py` generates the product function-point header from an IoT platform DP function-point file for BLE-only firmware (GitLab MR pending).
   - `--name` selects the C identifier of the schema array; the default is `BLE_ONLY_PRODUCT_SCHEMA`.

@@ -36,7 +36,7 @@ These modules handle device connection to and management by Tuya IoT Core:
   <thead><tr><th>Module</th><th>Header</th><th>Protocol</th><th>Responsibilities</th></tr></thead>
   <tbody>
     <tr><td><strong>iot-client</strong></td><td><code>iot_client.h</code></td><td>HTTP / MQTT</td><td>Device Activation, persistent MQTT connection, Session token retrieval, and Data Point Reports</td></tr>
-    <tr><td><strong>tuya-ble</strong></td><td><code>tuya_ble_prov.h</code></td><td>BLE</td><td>Provisioning over Bluetooth</td></tr>
+    <tr><td><strong>tuya-ble</strong></td><td><code>tuya_ble_prov.h</code></td><td>BLE</td><td>WiFi Provisioning, single-mode binding, local DP control and bidirectional voice transport</td></tr>
   </tbody>
 </table>
 
@@ -78,7 +78,7 @@ These low-level foundational libraries are shared by the IoT and RTC protocol st
 │   ├── iot-client/         # IoT client (Activation, MQTT, token)
 │   │   ├── include/iot_client.h
 │   │   └── src/
-│   └── tuya-ble/           # BLE Provisioning module
+│   └── tuya-ble/           # BLE Provisioning, binding and Bound control
 ├── examples/
 │   ├── posix/              # macOS/Linux examples
 │   │   ├── ai/
@@ -87,13 +87,16 @@ These low-level foundational libraries are shared by the IoT and RTC protocol st
 │   │   ├── pair/
 │   │   │   ├── scan-by-device/    # Provisioning by having the device scan a QR code
 │   │   │   ├── scan-by-app/       # Provisioning by having the app scan a QR code
+│   │   │   ├── ble-only-activate/ # BLE-only Activation loopback
 │   │   │   └── api-activate/      # OpenAPI Activation
 │   │   └── res/                   # Test resource files
 │   └── esp-idf/            # ESP-IDF examples
 │       ├── ai/
 │       │   └── rtc-tcp-client/    # ESP32 voice chat
+│       ├── ble-only/              # AI earphones and curtain
 │       └── pair/
-│           ├── pair-by-ble/       # Provisioning over BLE
+│           ├── pair-by-ble/       # WiFi Provisioning over BLE
+│           ├── pair-by-ble-only/  # BLE-only Activation
 │           └── scan-by-app/       # Provisioning by having the app scan a QR code
 ├── pal/                    # Platform Abstraction Layer
 ├── common/                 # Shared utility code

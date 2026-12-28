@@ -5,26 +5,30 @@ sidebar_label: 纯 BLE 激活
 
 # 纯 BLE 激活
 
-ESP-IDF 示例 `examples/esp-idf/pair/pair-by-ble-only/` 使用 NimBLE 在真机上演示单模绑定。涂鸦 App 与云端完成激活，并通过扩展 Pairing（`0x0001`）把激活凭据交给设备。固件只启用 BLE 传输。
+涂鸦 App 完成云端激活，通过扩展 Pairing（`0x0001`）将凭据交给设备。下面三个 ESP-IDF 工程都包含单模绑定流程，可直接烧录目标工程。
+
+## 选择工程 {#panel-validation}
+
+| 工程 | 从仓库根目录进入工程 | `menuconfig` 菜单 | 重启行为 |
+| --- | --- | --- | --- |
+| 仅激活，无 DP 控制 | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | 恢复绑定 |
+| [窗帘](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | 恢复绑定和匹配的 DP 快照 |
+| [AI 耳机](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | 清除本地绑定，需重新添加 |
 
 ## ESP-IDF 产品与设备配置 {#configuration}
 
-准备通过 USB 连接的 ESP32-S3 开发板，并在终端中启用 ESP-IDF 环境。示例已用 ESP-IDF 5.5.2 编译验证。
+用 USB 连接 ESP32-S3 并启用 ESP-IDF 环境（示例使用 5.5.2）。在仓库根目录运行 `git submodule update --init --recursive`，然后执行[目标工程](#panel-validation)对应的 `cd` 命令。
 
-配网示例不加载产品 schema，只处理激活凭据、重连和解绑。需要 DP 控制或录音时，请使用下方的[完整产品示例](#panel-validation)。设备 UUID 和 Auth Key 的获取方法见 [获取设备授权](../get-authkey.md)。
-
-首次配置时从仓库根目录执行以下命令。`set-target` 会重新生成 `sdkconfig`，已配置好 ESP32-S3 的工程请跳过这一步。
+各工程有独立的 `sdkconfig`。首次配置时运行以下命令。若工程已配置为 ESP32-S3，跳过会重新生成配置的 `set-target`。
 
 ```sh
-git submodule update --init --recursive
-cd examples/esp-idf/pair/pair-by-ble-only
 idf.py set-target esp32s3
 idf.py menuconfig
 ```
 
-在 `menuconfig` 中打开 **BLE-only activation example**，填写三项并保存。
+打开表中对应的菜单，按[设备授权](../get-authkey.md)填写并保存。
 
-- **Product identifier**（`CONFIG_BLE_ONLY_PRODUCT_KEY`）默认为 `judaytxe`。请按设备授权填写对应的产品标识。
+- **Product identifier**（`CONFIG_BLE_ONLY_PRODUCT_KEY`）仅在激活工程中可改，默认 `judaytxe`。产品工程使用菜单名中的固定 ID。
 - **Device UUID**（`CONFIG_BLE_ONLY_DEVICE_UUID`）填写 16 字节的设备 UUID，或由字母和数字组成的 20 字符 UUID。
 - **Device Auth Key**（`CONFIG_BLE_ONLY_AUTH_KEY`）填写与该 UUID 配套的 32 字节 Auth Key。
 
@@ -32,22 +36,23 @@ idf.py menuconfig
 
 如果目录改名后 ESP-IDF 提示构建目录仍指向旧工程，请在新工程目录中执行 `idf.py fullclean` 后重新编译。此操作会保留 `sdkconfig`。
 
+纯 BLE 激活、窗帘和 AI 耳机示例共用启动逻辑。若 NVS 初始化返回 `ESP_ERR_NVS_NO_FREE_PAGES` 或 `ESP_ERR_NVS_NEW_VERSION_FOUND`，固件会擦除整个默认 NVS 分区后重试。该分区内其他命名空间的数据也会被删除。
+
 ```sh
 idf.py build
 idf.py flash monitor
 ```
 
-开发板尚未绑定时，串口日志显示 `Started BLE-only activation example (unbound)`，固件使用 `AKBLE` 作为 BLE 广播名称。
+后续在已配置的工程目录运行 `idf.py build flash monitor` 即可。
 
 ## ESP-IDF 绑定与重连 {#binding}
 
-1. 打开手机蓝牙并确保手机联网，在涂鸦 App 中扫描并添加设备。看到 `Accepted BLE Activation credentials` 表示设备已保存激活凭据。
-2. 重启后应显示 `Started BLE-only activation example (bound)`。从 App 重新连接，确认绑定仍有效。此示例不处理 DP 写入和查询。
-3. 如需验证解绑，在设备保持连接时从 App 移除设备。若要在产品示例中沿用绑定，请跳过这一步。设备先写入解绑标记再应答，之后清除本地记录，断开后恢复未绑定广播。清除失败时，设备会在断开后继续重试。
+根据串口日志 `Started BLE-only activation example` 后的状态操作。
 
-## 选择纯 BLE 产品示例 {#panel-validation}
+- `(unbound)` — 打开手机蓝牙并确保手机联网，在涂鸦 App 中添加 `AKBLE`。看到 `Accepted BLE Activation credentials` 表示凭据已保存。
+- `(bound)` — 在 App 中打开已有设备重连。仅激活工程和窗帘工程可通过重启验证绑定恢复。若要从仅激活工程切换到窗帘并沿用绑定，两个工程都要使用 `b9pa4ubn` 和相同的 UUID、Auth Key，烧录时保留 NVS。
 
-要使用 App 面板，可直接编译[AI 耳机（`judaytxe`）](./ble-only/ai-earphones.md)或[窗帘（`b9pa4ubn`）](./ble-only/curtain.md)。两个工程都包含绑定流程。若已在本示例完成绑定，请在新工程中使用相同的产品 ID、Device UUID 和 Auth Key，保留 NVS 后即可重连。
+验证解绑时，保持连接并从 App 移除设备。固件在应答前写入解绑标记，随后清除本地记录，断开后恢复未绑定广播。清除失败时，断开后仍会重试。若要沿用绑定，请跳过解绑。
 
 ## ESP-IDF 常见问题 {#troubleshooting}
 

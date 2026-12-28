@@ -5,35 +5,21 @@ sidebar_label: AI earphones
 
 # AI earphones (`judaytxe`)
 
-Connect a Lichuang ESP32-S3 to the Tuya App. Test the switch and recording controls in the 35-DP schema, then stream ES7210 microphone audio to the App as Opus frames over BLE.
+Connect a Lichuang ESP32-S3 to the Tuya App. Test the switch and recording controls in the 35-DP schema, stream ES7210 microphone audio to the App as Opus frames over BLE (`0x0091`), and decode App-originated `0x0093` Opus audio frames for playback through the onboard ES8311 speaker.
 
 ## Configure and flash {#setup}
 
-This project includes [BLE-only Activation](../ble-only-activate.md). To configure it for the first time, activate ESP-IDF 5.5.2 and run these commands from the repository root.
+Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for **AI earphones (judaytxe)**. Enter the credentials issued for this product.
 
-```sh
-git submodule update --init --recursive
-cd examples/esp-idf/ble-only/ai-earphones
-idf.py set-target esp32s3
-idf.py menuconfig
-```
+On ESP32-S3, `CONFIG_BLE_ONLY_AUDIO` is enabled by default. I2C1 (SDA GPIO 1, SCL GPIO 2) connects the ES7210 ADC (`0x41`), ES8311 DAC (`0x18`), and PCA9557 I/O expander (`0x19`, `IO1` amplifier enable). I2S0 uses GPIO 38, 14, 13, 12 and 45 for MCLK, BCLK, WS, DIN and DOUT respectively. Disable this option to test ordinary DPs on boards with different wiring.
 
-Open **AI earphones (judaytxe)** and enter the [Device UUID and Device Auth Key](../../get-authkey.md) issued for the fixed product ID `judaytxe`. Each project has its own `sdkconfig`. Save and exit. For subsequent builds, run `idf.py build flash monitor` here. Repeating `set-target` creates a new configuration.
+After [building and flashing](../ble-only-activate.md#esp-idf-build), add the earphones using the [`(unbound)` steps](../ble-only-activate.md#binding). Every boot clears their local binding. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
 
-On ESP32-S3, `CONFIG_BLE_ONLY_AUDIO` is enabled by default. The ES7210 uses I2C1 address `0x41` with SDA and SCL on GPIO 1 and 2. I2S0 uses GPIO 38, 14, 13 and 12 for MCLK, BCLK, WS and DIN respectively. Disable this option to test ordinary DPs on boards with different wiring.
+## Record and play audio in the App {#record}
 
-```sh
-idf.py build
-idf.py flash monitor
-```
-
-If the monitor shows `(unbound)`, enable Bluetooth and network access on the phone and add `AKBLE` in the Tuya App. If the monitor shows `Started BLE-only activation example (bound)`, reconnect instead. To reuse a binding, keep the same product ID, Device UUID and Auth Key and preserve NVS. See [troubleshooting](../ble-only-activate.md#troubleshooting) for busy ports or missing devices.
-
-## Record in the App {#record}
-
-1. Check for `ES7210 ready` at boot. Toggle boolean DP 7 and compare the panel and serial log. Ordinary DPs remain available if microphone initialization fails.
-2. Select the BLE device in **Audio Input Settings** and start live recording in **AI Notes**. Look for `Voice turn start`, `record_control response` and increasing `Voice TX 0x0091` sequence numbers. The monitor logs every 50th frame, starting at zero.
-3. Pause and resume. Verify that the sequence continues. End the recording and play it back in the App to check the microphone source. Unsubscribing, disconnecting or removing the device stops capture.
+1. Check for `ES7210 ready` and `ES8311 ready` at boot. Toggle boolean DP 7 and compare the panel and serial log; adjust numeric DP 5 (`0–100`) to set speaker playback volume. Ordinary DPs remain available if audio codec initialization fails.
+2. Select the BLE device in **Audio Input Settings** and start live recording in **AI Notes**. Look for `Voice turn start`, `record_control response` and increasing `Voice TX 0x0091` sequence numbers. When the App sends downlink audio via `0x0093` (such as face-to-face translation or assistant speech), look for `Voice playback start` and `Voice RX 0x0093` while audio plays on the onboard speaker. Both directions log every 50th frame.
+3. Pause and resume. Verify that the sequence continues. End the recording and play it back in the App to check the microphone source. Unsubscribing, disconnecting or removing the device stops capture and flushes queued playback.
 
 ## Verify DP 63 and audio frames {#record-control}
 
@@ -52,11 +38,11 @@ The App writes string DP 63 (`record_control`) via `0x0027`. The write ACK confi
 
 End recording in the App while keeping BLE connected. Look for `record_control response: 3000`. The monitor logs `Voice turn end` when capture stops, either at pause or on a direct stop. No new `Voice TX 0x0091` logs should appear. A Packet already in progress can finish. A subsequent `211` returns `2111`. Only a new start reopens the microphone, with sequence zero.
 
-The device encodes 16 kHz, 16-bit mono audio in 20 ms Opus frames and sends them via `0x0091`. Recording commands and audio are never saved in NVS. The example also supports [Hey Tuya voice control](../../reference/tuya-ble.md#voice) (`0x0094`).
+The device encodes 16 kHz, 16-bit mono audio in 20 ms Opus frames for `0x0091` uplink and decodes `0x0093` Opus downlink frames for speaker playback. Recording commands and audio are never saved in NVS. The example also supports [Hey Tuya voice control and bidirectional audio](../../reference/tuya-ble.md#voice) (`0x0094` / `0x0093`).
 
 ## AI earphone DPs {#dps}
 
-Queries include read-only DPs 2, 3 and 4 once measurements are available. The recording controller handles DP 63 separately. The local registry validates the other writable DPs and holds their current values.
+The example initializes the read-only battery levels for the left earbud, right earbud and charging case (DPs 2, 3 and 4) to 100% and Bluetooth status (DP 33) to `connected`. These are demonstration values supplied by the firmware. The recording controller handles DP 63 separately. The local registry validates the other writable DPs and holds their current values.
 
 | DP | Access | Values |
 | --- | --- | --- |
@@ -79,11 +65,4 @@ Queries include read-only DPs 2, 3 and 4 once measurements are available. The re
 
 ## Host protocol tests {#host-tests}
 
-Run these commands from the repository root to test the BLE protocol and example logic on the host. No board is required.
-
-```sh
-git submodule update --init --recursive
-cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
-cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
-```
+Run the [BLE host tests](../../reference/tuya-ble.md#verification) without a board to verify recording control and voice downlink callbacks.

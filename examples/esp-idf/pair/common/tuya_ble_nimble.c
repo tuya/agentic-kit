@@ -462,7 +462,8 @@ static void transport_tick(struct ble_npl_event *event)
     if (!s_prov_done) {
         if (s_poll) s_poll(&s_prov);
         /* Service 20 ms Opus frames on the BLE owner without batching them. */
-        uint32_t interval = s_notify_enabled && s_prov.cfg.voice_control ? 10 : 100;
+        bool fast = s_notify_enabled && (s_prov.cfg.voice_control || s_prov.cfg.voice_data);
+        uint32_t interval = fast ? 10 : 100;
         ble_npl_callout_reset(&s_transport_timer, ble_npl_time_ms_to_ticks32(interval));
     }
 }

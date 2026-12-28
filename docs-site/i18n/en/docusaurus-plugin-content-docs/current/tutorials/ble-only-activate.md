@@ -5,26 +5,30 @@ sidebar_label: BLE-only activation
 
 # BLE-only activation
 
-The ESP-IDF example in `examples/esp-idf/pair/pair-by-ble-only/` demonstrates single-mode binding on hardware with NimBLE. The Tuya App handles cloud Activation and delivers the Activation credentials to the device in extended Pairing (`0x0001`). The firmware uses BLE transport for binding.
+The Tuya App handles cloud Activation and delivers credentials through extended Pairing (`0x0001`). All three ESP-IDF projects include single-mode binding. Flash the project you want to test directly.
+
+## Choose a project {#panel-validation}
+
+| Project | Run from the repository root | `menuconfig` menu | On reboot |
+| --- | --- | --- | --- |
+| Activation only, without DP control | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | Restores the binding |
+| [Curtain](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | Restores the binding and matching DP snapshot |
+| [AI earphones](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | Clears the local binding. Add the device again. |
 
 ## ESP-IDF product and device configuration {#configuration}
 
-Connect an ESP32-S3 board over USB and activate ESP-IDF in your shell. The example was built with ESP-IDF 5.5.2.
+Connect an ESP32-S3 over USB and activate ESP-IDF in your shell. The examples use ESP-IDF 5.5.2. Run `git submodule update --init --recursive` from the repository root, then use the `cd` command for [your project](#panel-validation).
 
-The Activation project runs without a product schema. It covers credentials, reconnect and Unbind. For DP control or recording, choose a [product example](#panel-validation). See the [device authorization guide](../get-authkey.md) for the UUID and Auth Key.
-
-For the first setup, run these commands from the repository root. Skip `set-target` if this project is already configured for ESP32-S3. It creates a new `sdkconfig`.
+Each project has its own `sdkconfig`. Run the following commands on first use. Skip `set-target` if the project already targets ESP32-S3 because it regenerates the configuration.
 
 ```sh
-git submodule update --init --recursive
-cd examples/esp-idf/pair/pair-by-ble-only
 idf.py set-target esp32s3
 idf.py menuconfig
 ```
 
-In `menuconfig`, open **BLE-only activation example**, fill in the three fields, and save.
+Open the menu listed above, enter the values from your [device authorization](../get-authkey.md) and save.
 
-- **Product identifier** (`CONFIG_BLE_ONLY_PRODUCT_KEY`) defaults to `judaytxe`. Use the ID on the device authorization.
+- **Product identifier** (`CONFIG_BLE_ONLY_PRODUCT_KEY`) is configurable only in the Activation project and defaults to `judaytxe`. Product projects use the fixed ID in the menu name.
 - **Device UUID** (`CONFIG_BLE_ONLY_DEVICE_UUID`) accepts a 16-byte device UUID or a 20-character alphanumeric UUID.
 - **Device Auth Key** (`CONFIG_BLE_ONLY_AUTH_KEY`) takes the 32-byte Auth Key issued for that UUID.
 
@@ -32,22 +36,23 @@ In `menuconfig`, open **BLE-only activation example**, fill in the three fields,
 
 If ESP-IDF reports that the build directory was configured for another project after a directory rename, run `idf.py fullclean` in the renamed project and rebuild. This preserves `sdkconfig`.
 
+BLE-only Activation, the curtain and the AI earphones share the same startup code. If NVS initialization returns `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, the shared startup code erases the entire default NVS partition before retrying. This also removes data from other namespaces in that partition.
+
 ```sh
 idf.py build
 idf.py flash monitor
 ```
 
-On an unbound board, the serial monitor shows `Started BLE-only activation example (unbound)`. The firmware advertises the BLE name `AKBLE`.
+For subsequent builds, run `idf.py build flash monitor` in the configured project directory.
 
 ## ESP-IDF binding and reconnect {#binding}
 
-1. Enable Bluetooth and network access on the phone. Add the device in the Tuya App. The board logs `Accepted BLE Activation credentials` after committing the credentials.
-2. Reboot and look for `Started BLE-only activation example (bound)`. Reconnect in the App. DP writes and queries are disabled in this project.
-3. To test Unbind, remove the connected device in the App. Skip this step to reuse the binding in a product example. The board writes a removal marker before the ACK and clears local state. It resumes unbound advertising on disconnect and retries a failed erase even while disconnected.
+Check the state after `Started BLE-only activation example` in the serial monitor.
 
-## Choose a BLE-only product {#panel-validation}
+- `(unbound)` — Enable Bluetooth and network access on the phone and add `AKBLE` in the Tuya App. The board logs `Accepted BLE Activation credentials` after saving the credentials.
+- `(bound)` — Open the existing device in the App and reconnect. Use the Activation or curtain project to verify binding across reboots. To carry a binding from Activation to the curtain, use `b9pa4ubn` and the same UUID and Auth Key in both projects and preserve NVS when flashing.
 
-For panel controls, build the [AI earphones (`judaytxe`)](./ble-only/ai-earphones.md) or [curtain (`b9pa4ubn`)](./ble-only/curtain.md) project directly. Each includes binding. To reuse a binding saved by this example, use the same product ID, Device UUID and Auth Key in the product project and preserve NVS when flashing.
+To test Unbind, remove the connected device in the App. The firmware writes a removal marker before the ACK, clears local state and resumes unbound advertising on disconnect. It retries a failed erase even while disconnected. Skip Unbind if you intend to reuse the binding.
 
 ## ESP-IDF troubleshooting {#troubleshooting}
 

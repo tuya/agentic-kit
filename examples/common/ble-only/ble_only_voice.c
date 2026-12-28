@@ -5,14 +5,16 @@
 #include "log.h"
 #include "tuya_ble_dp.h"
 
-/* judaytxe record_control uses ASCII hexadecimal digits. */
+/* judaytxe record_control uses ASCII hexadecimal digits:
+ * CMD(0..6) + Format(0..2) + Type(0, 1, 3, 4) + Flag. */
 static bool parse_command(const uint8_t *data, size_t len, uint8_t cmd[4])
 {
     if (len != 1 && len != 3 && len != 4) return false;
     memcpy(cmd, data, len);
     if (cmd[0] < '0' || cmd[0] > '6') return false;
     if (len == 1 && (cmd[0] == '0' || cmd[0] == '5')) return false;
-    if (cmd[1] < '0' || cmd[1] > '2' || cmd[2] < '0' || cmd[2] > '1') return false;
+    if (cmd[1] < '0' || cmd[1] > '2') return false;
+    if (cmd[2] < '0' || cmd[2] > '4' || cmd[2] == '2') return false;
     return (cmd[3] >= '0' && cmd[3] <= '9') || (cmd[3] >= 'a' && cmd[3] <= 'f') ||
            (cmd[3] >= 'A' && cmd[3] <= 'F');
 }
@@ -117,7 +119,7 @@ int ble_only_voice_write(ble_only_voice_t *v, ble_only_reports_t *reports,
         bool stopping = (cmd[0] == '1' || cmd[0] == '3') && cmd[3] == '0';
         if (!stopping && cmd[0] < '5' && v->reply_count >= BLE_RECORD_REPLIES - 1)
             return OPRT_NOT_SUPPORTED;
-        skip = item.len + 4;
+        skip = (size_t)item.len + 4;
         offset = pos - skip;
         break;
     }
@@ -154,16 +156,39 @@ void ble_only_voice_control(uint8_t opcode, uint8_t version, uint8_t type, void 
     }
 }
 
+int ble_only_voice_data(uint16_t sn, uint8_t format, const uint8_t *audio,
+                        uint16_t len, void *ctx)
+{
+    ble_only_voice_t *v = ctx;
+    if (!v || !v->play_available || !v->on_play || !audio || !len ||
+        len > BLE_PLAY_MAX_BYTES ||
+        (format != TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT &&
+         format != TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS &&
+         format != TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS)) {
+        log_tag_warn("ble_only", "Voice RX 0x0093 rejected: sn=%u format=%u len=%u avail=%d",
+                     sn, format, len, v ? (int)v->play_available : 0);
+        return -1;
+    }
+    v->session_ready = true;
+    return v->on_play(sn, format, audio, len, v->play_ctx);
+}
+
 bool ble_only_voice_poll(ble_only_voice_t *v, tuya_ble_prov_state_t *state,
                          bool subscribed, const ble_only_audio_frame_t *frame)
 {
-    if (!subscribed || !tuya_ble_prov_is_bound_session_ready(state) ||
-        v->generation != state->connection_generation) {
+    bool bound_ready = tuya_ble_prov_is_bound_session_ready(state);
+    if (!subscribed || !bound_ready || v->generation != state->connection_generation) {
+        if (v->on_play_reset &&
+            (v->session_ready || v->generation != state->connection_generation)) {
+            v->on_play_reset(v->play_ctx);
+        }
         v->turn = v->reply_count = v->pending[0] = 0;
         v->paused = false;
+        v->session_ready = false;
         v->generation = state->connection_generation;
         return true;
     }
+    v->session_ready = true;
     bool current = frame && v->turn && frame->turn == v->turn;
     if (current && (!frame->len || frame->len > sizeof(frame->data))) {
         if (v->from_dp && !v->pending[0]) reply(v, (const uint8_t *)"600", true);

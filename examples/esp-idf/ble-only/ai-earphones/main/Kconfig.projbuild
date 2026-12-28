@@ -17,11 +17,13 @@ menu "AI earphones (judaytxe)"
             The 32-byte Auth Key provisioned for this device UUID.
 
     config BLE_ONLY_AUDIO
-        bool "Enable Lichuang ESP32-S3 ES7210 microphone and Opus uplink"
+        bool "Enable Lichuang ESP32-S3 ES7210 microphone and ES8311 speaker"
         depends on IDF_TARGET_ESP32S3
         default y
         help
-            Use the onboard ES7210 for App-controlled recording on judaytxe.
-            Disable on boards with other pin assignments.
+            Use the onboard ES7210 for App-controlled Opus recording uplink
+            (0x0091) and the onboard ES8311 + PCA9557 amplifier for Opus
+            downlink playback (0x0093) on judaytxe. Disable on boards with
+            other pin assignments.
 
 endmenu

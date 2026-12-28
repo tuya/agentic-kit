@@ -177,16 +177,19 @@ it. Audio data itself rides a different
 channel (the `0x0090` family); this command only carries the turn control.
 _Avoid_: Provisioning, DP TLV, the `0x0090` audio data channel.
 
-**AI voice data** (cmd `0x0091`):
-An unsolicited KEY_15 uplink with Frame `ACK_SN=0` and payload
-`[Version=0][Sn:2 BE][Type][Flag][Length:2 BE][audio]`. The App dispatches
-`0x0091` to its AI audio consumer and `0x0031` to Alexa. Type bit 7 skips
-the per-frame business reply. Flag uses the App's `ThingAudioAudioFormat`
-codes: 1 is 16 kHz Opus at 32 kbps, 2 is 16 kHz Opus at 16 kbps, both
-20 ms CBR. These codes are distinct from a product's `record_control` DP
-profile codes (0 for 32 kbps, 1 for 16 kbps). The application supplies
-the encoded bytes and audio sequence; the SDK does not capture or encode.
-`tuya_ble_try_send_voice_frame()` leaves unsent audio with the application
+**AI voice data** (cmd `0x0091` uplink, cmd `0x0093` downlink):
+KEY_15 audio frames carrying `[Version=0][Sn:2 BE][Type][Flag][Length:2 BE][audio]`.
+Uplink `0x0091` is unsolicited with Frame `ACK_SN=0`; the App dispatches `0x0091`
+to its AI audio consumer and `0x0031` to Alexa. Downlink `0x0093` delivers
+App-originated playback frames to `voice_data` on the BLE owner; when Type bit 7
+is clear, the SDK answers on `0x0093` with `[Version=0][Sn:2 BE][Type][Flag][Status]`
+(`Status=0` accepted, `1` rejected or unhooked), and skips the reply when Type
+bit 7 is set. Flag uses the App's `ThingAudioAudioFormat` codes: 1 is 16 kHz
+Opus at 32 kbps, 2 is 16 kHz Opus at 16 kbps, both 20 ms CBR. These codes are
+distinct from a product's `record_control` DP profile codes (0 for 32 kbps,
+1 for 16 kbps). The application owns capture, encoding, decoding and playback;
+the downlink buffer is borrowed only during `voice_data`.
+`tuya_ble_try_send_voice_frame()` leaves unsent uplink audio with the application
 when the TX queue is occupied or the first notification is busy. The
 application can then discard it on stop. Once the first fragment is accepted,
 the SDK owns the Packet through completion or session close.

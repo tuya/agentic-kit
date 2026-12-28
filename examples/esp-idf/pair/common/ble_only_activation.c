@@ -84,8 +84,8 @@ static void process_ble(tuya_ble_prov_state_t *state)
     if (rc != OPRT_OK) ESP_LOGE(TAG, "Could not update BLE Activation record (%d), will retry", rc);
 }
 
-void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
-                    tuya_ble_nimble_poll_fn poll)
+static void ble_only_start_impl(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
+                                tuya_ble_nimble_poll_fn poll, bool force_unbound)
 {
     if (!CONFIG_BLE_ONLY_PRODUCT_KEY[0] || !CONFIG_BLE_ONLY_DEVICE_UUID[0] ||
         !CONFIG_BLE_ONLY_AUTH_KEY[0]) {
@@ -93,7 +93,12 @@ void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
         return;
     }
 
-    ESP_ERROR_CHECK(nvs_flash_init());
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        nvs_err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(nvs_err);
     /* Keep the original example's namespace for existing bindings. Separate
      * other identities so switching examples cannot overwrite their records. */
     char ns[16] = "ble_only";
@@ -110,6 +115,9 @@ void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
     p->pal = get_default_pal();
     if (p->schema)
         p->schema_crc = esp_crc32_le(0, (const uint8_t *)p->schema, strlen(p->schema) + 1);
+    if (force_unbound) {
+        ESP_ERROR_CHECK(erase_record(&s_nvs));
+    }
     int rc = ble_only_restore_activation(p);
     if (rc != OPRT_OK) {
         ESP_LOGE(TAG, "Could not restore BLE Activation record (%d)", rc);
@@ -132,4 +140,16 @@ void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
     cfg.unbound_ctx = p;
     ESP_ERROR_CHECK(tuya_ble_nimble_start_ext(&cfg, process_ble) == 0 ? ESP_OK : ESP_FAIL);
     ESP_LOGI(TAG, "Started BLE-only activation example (%s)", bound ? "bound" : "unbound");
+}
+
+void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
+                    tuya_ble_nimble_poll_fn poll)
+{
+    ble_only_start_impl(p, cfg, poll, false);
+}
+
+void ble_only_start_unbound(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,
+                            tuya_ble_nimble_poll_fn poll)
+{
+    ble_only_start_impl(p, cfg, poll, true);
 }

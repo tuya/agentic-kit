@@ -21,11 +21,11 @@ sidebar_position: 1
 
 激活成功后，云端会为设备分配 `devid`、`secret_key`、`local_key`，后续使用 AI SDK 时均需使用这三个字段。
 
-:::warning App 配网与 MQTT 上线
-设备扫码、App 扫码和 BLE 辅助 WiFi 配网需要设备连接涂鸦云 MQTT，App 才能确认配网成功。如果设置了 `.mqtt_disable_auto_connect = true`，请在激活成功后调用 `iot_client_connect()`。
+## 配网成功条件 {#mqtt}
 
-纯 BLE 设备无需连接 MQTT。可在 App 中添加设备后，重启并重连以验证绑定。完整面板功能见 [AI 耳机](./ble-only/ai-earphones.md)和[窗帘](./ble-only/curtain.md)。
-:::
+设备扫码、App 扫码和 BLE 辅助 WiFi 配网都需要设备连接涂鸦云 MQTT。只完成 Token 激活时，App 仍可能提示配网超时。默认 `.mqtt_disable_auto_connect = false`，SDK 在激活后自动尝试连接。若设为 `true`，应用需在激活成功后及时调用 `iot_client_connect()`。
+
+纯 BLE 设备由 App 代为激活，无需连接 MQTT。按[绑定与重连步骤](./ble-only-activate.md#binding)检查设备是否已保存凭据。
 
 注：以上说的 App，可以是以下任意一种：
 

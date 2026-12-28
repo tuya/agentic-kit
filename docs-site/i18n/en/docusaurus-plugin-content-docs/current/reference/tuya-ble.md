@@ -24,6 +24,8 @@ For WiFi onboarding, see the [BLE provisioning tutorial](../tutorials/pair-by-bl
 
 ## Configuration and modes {#configuration}
 
+Keep NUL-terminated configuration strings valid for the lifetime of the BLE state. The `product_key` is 8–16 bytes. Advertising uses the actual length before binding and a 16-byte encrypted block after binding. Supply a 32-byte `auth_key` and a `uuid` of 16 bytes or 20 alphanumeric characters.
+
 `tuya_ble_prov_cfg_ext_t` in public header `tuya_ble_prov.h` retains the existing
 Provisioning configuration and adds:
 
@@ -42,7 +44,8 @@ Provisioning configuration and adds:
 - `bt_info(info, bt_info_ctx)` supplies the Classic Bluetooth MAC, status and name for
   `0x0060`. The SDK returns a failure status if the provider is absent or fails.
 - `dev_capability`: 3-byte device-capability bitmask carried in the `0x0000` device-info response (`TUYA_BLE_DEV_CAP_*`). Zero keeps the legacy bit `TUYA_BLE_DEV_CAP_LEGACY` (bit 8). Set explicit bits only when the port implements the behavior: `TUYA_BLE_DEV_CAP_TRANSPORT_DP` (bit 19) lets the App negotiate transparent DP via `AppFlag` bit 0 in extended Pairing (recorded in `state.app_dp_transport`), and `TUYA_BLE_DEV_CAP_BLE_MESH_CTRL` (bit 21) makes it append `nodeId` / `bleNetKey`.
-- `voice_control(opcode, version, type, voice_ctx)` and `voice_ctx`: receives `0x0094` Hey Tuya voice-control commands; see [Hey Tuya voice control and audio uplink](#voice).
+- `voice_control(opcode, version, type, voice_ctx)` and `voice_ctx`: receives `0x0094` Hey Tuya voice-control commands; see [Hey Tuya voice control and bidirectional audio](#voice).
+- `voice_data(sn, format, audio, len, voice_data_ctx)` and `voice_data_ctx`: receives `0x0093` App-originated AI voice playback frames; see [Hey Tuya voice control and bidirectional audio](#voice).
 - `passthrough(data, len, passthrough_ctx)`: receives `0x001D` Tuya data
   passthrough; see [Tuya data passthrough](#passthrough).
 
@@ -218,7 +221,7 @@ This API handles `0x001D`. The transparent DP channel (`0x801E`/`0x801F`) and
 WiFi credential delivery (`0x801B`/`0x801C`) keep their separate processing
 paths; this API does not parse JSON or DP TLV.
 
-## Hey Tuya voice control and audio uplink {#voice}
+## Hey Tuya voice control and bidirectional audio {#voice}
 
 Command `0x0094` carries Hey Tuya voice-mode signaling between the device and the App as a 3-byte `[Version][Type][Opcode]` payload:
 
@@ -237,12 +240,16 @@ int rc = tuya_ble_send_voice_frame(
 
 For live audio that can be discarded on stop, use `tuya_ble_try_send_voice_frame()` with the same arguments. A nonempty queue or busy first notification returns `TUYA_BLE_SEND_BUSY` without retaining the new frame. Retry the same audio sequence number only while recording. Once the port accepts the first fragment, the SDK completes the Packet. See [AI earphone recording control](../tutorials/ble-only/ai-earphones.md#record-control).
 
+The App sends AI playback audio down to the device on `0x0093` over the bound KEY_15 session using the same `[Version=0][Sn:2 BE][Type][Flag][Length:2 BE][audio]` framing:
+
+- When `voice_data(sn, format, audio, len, voice_data_ctx)` is registered, the SDK invokes it on the BLE owner context with the sequence number, `Flag` low-nibble format (`TUYA_BLE_VOICE_FORMAT_*`), and borrowed `audio` slice. Copy retained bytes and return `0` when accepted or nonzero to reject; do not block, reenter BLE state or call MQTT.
+- When `Type` bit 7 is clear (response requested), the SDK sends the 6-byte status reply `[Version=0][Sn:2 BE][Type][Flag][Status]` on `0x0093` (`Status=0` accepted, `1` rejected or unhooked). When `Type` bit 7 is set, no per-frame reply is sent.
+
 ## Lifecycle and ports {#lifecycle}
 
-Before using JSON Provisioning, call `iot_init()` or `iot_init_default()` once to bind
-the shared PAL, RNG and cJSON allocator. The port supplies a full-fill CSPRNG and drives
-`tuya_ble_prov_on_data()`, `tuya_ble_prov_tx_ready()` and monotonic
-`tuya_ble_prov_tick()`.
+Before JSON Provisioning, call `iot_init()` or `iot_init_default()` once to bind the shared PAL, RNG and cJSON allocator. The optional `tuya_ble_prov_cfg_ext_t.random_fn` supplies a CSPRNG that reports the number of bytes written. Short output fails the handshake. If omitted, `tuya_ble_hal_random()` must fill the entire buffer.
+
+Call `tuya_ble_prov_on_data()`, `tuya_ble_prov_tx_ready()`, `tuya_ble_prov_tick()` and `tuya_ble_prov_close()` on the same BLE execution context. Pass monotonic milliseconds to `tick` periodically. The NimBLE example drives retries and timeouts on its event queue.
 
 Call `tuya_ble_prov_close()` on GATT disconnect or BLE host reset. It wipes session data,
 keys and queued Packets while retaining borrowed configuration for reconnect. Historical
@@ -257,17 +264,27 @@ with current Activation credentials. Credentials installed in-session survive `c
 on the same state but can only be restored after a reboot through configuration
 injection. Never mutate borrowed credential strings while running.
 
-Trsmitr supports segmentation even with the default 20-byte GATT budget. The port can
-update that budget through `tuya_ble_prov_set_gatt_payload()`. Send callbacks must copy
-buffers before returning: 0 means accepted, 1 means busy, and other values mean failure.
-The port retries through TX-ready/tick; timeouts close the session. The SDK has no
-background thread; the existing NimBLE Provisioning example owns its WiFi scan task.
+Trsmitr fragments notifications using a default GATT payload of 20 bytes. After MTU negotiation, call `tuya_ble_prov_set_gatt_payload(state, mtu - 3)`. Copy accepted data before returning from the send callback. Return `0` for acceptance or `TUYA_BLE_SEND_BUSY` to retry an unaccepted fragment on TX-ready or tick. Other values signal permanent failure.
+
+After 10 seconds, the SDK discards an incomplete incoming transfer or closes the session for a stalled outgoing transfer. The SDK logs out-of-order fragments and timeouts.
+
+## WiFi Provisioning {#wifi-provisioning}
+
+The SDK delivers WiFi credentials to the callback once the transport accepts the reply. While waiting, it retains the original credentials and ignores new credential requests without sending another ACK.
+
+Configuring a scan provider enables the WiFi-list and status-query capability declarations; the NimBLE example has a provider configured. The port's worker task performs the WiFi scan, copying the original scan token and results through queues, and the BLE execution context delivers them to the SDK. Cancellation does not immediately interrupt the radio scan; until the old task has finished and been handled, no new scan is accepted, so stale results cannot misappropriate a new token. The status query returns only a fixed CFG status; there is no active stage reporting or a complete PSK3.0 activation exchange.
+
+The SDK receives WiFi credentials through the `0x801B` transparent channel or the `0x0021` direct command used by pure-HarmonyOS apps. The direct command carries a bare JSON string whose trailing NUL is optional (senders vary; the SDK accepts it either way) and returns a single `0` byte on success. BLE protocol logs omit credential contents. After receiving the credentials, the application uses the provisioning token to complete cloud Activation.
 
 ## Verification and boundaries {#verification}
 
-```bash
+Run these commands from the repository root to test the BLE protocol and example logic on the host without a board.
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
 cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure
+ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
 ```
 
 Regression tests use an independent encrypted peer for Provisioning and local-control

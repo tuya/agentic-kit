@@ -9,23 +9,9 @@ Use the Tuya App to test curtain commands, target position and status queries. T
 
 ## Configure and flash {#setup}
 
-This project includes [BLE-only Activation](../ble-only-activate.md). To configure it for the first time, activate ESP-IDF 5.5.2 and run these commands from the repository root.
+Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for **Curtain (b9pa4ubn)**. Enter the credentials issued for this product.
 
-```sh
-git submodule update --init --recursive
-cd examples/esp-idf/ble-only/curtain
-idf.py set-target esp32s3
-idf.py menuconfig
-```
-
-Open **Curtain (b9pa4ubn)** and enter the [Device UUID and Device Auth Key](../../get-authkey.md) issued for the fixed product ID `b9pa4ubn`. Each project has its own `sdkconfig`. Save and exit. For subsequent builds, run `idf.py build flash monitor` here. Repeating `set-target` creates a new configuration.
-
-```sh
-idf.py build
-idf.py flash monitor
-```
-
-If the monitor shows `(unbound)`, enable Bluetooth and network access on the phone and add `AKBLE` in the Tuya App. If the monitor shows `Started BLE-only activation example (bound)`, reconnect instead. To reuse a binding, keep the same product ID, Device UUID and Auth Key and preserve NVS. See [troubleshooting](../ble-only-activate.md#troubleshooting) for busy ports or missing devices.
+After [building and flashing](../ble-only-activate.md#esp-idf-build), [add the curtain or reconnect](../ble-only-activate.md#binding) according to the serial log. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
 
 ## Verify panel control {#panel}
 
@@ -64,11 +50,4 @@ DP 12 carries three fault bits in one byte. For example, fault value 5 produces 
 
 ## Host protocol tests {#host-tests}
 
-Run these commands from the repository root to test the BLE protocol and example logic on the host. No board is required.
-
-```sh
-git submodule update --init --recursive
-cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
-cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
-```
+Run the [BLE host tests](../../reference/tuya-ble.md#verification) without a board to verify curtain panel commands and status reports.

@@ -941,6 +941,32 @@ static int example_recording_validation(void)
     const uint8_t stop[] = {63, 3, 0, 1, '3'};
     CHECK(recording_write(stop, sizeof(stop), &app) == 0 && !app.voice.paused);
     CHECK(!memcmp(app.voice.replies[BLE_RECORD_REPLIES - 1], "3000", 4));
+
+    const uint8_t dual_ear[] = {63, 3, 0, 3, '0', '1', '2'};
+    CHECK(recording_write(dual_ear, sizeof(dual_ear), &app) == OPRT_INVALID_PARAMETER);
+    CHECK(!app.voice.turn);
+
+    /* Phone and earphone translation uses type 3. */
+    clear_packets(&peer);
+    app.voice.reply_count = 0;
+    const uint8_t phone_bud_start[] = {63, 3, 0, 3, '0', '1', '3'};
+    const uint8_t phone_bud_pause[] = {63, 3, 0, 3, '1', '1', '3'};
+    const uint8_t phone_bud_resume[] = {63, 3, 0, 3, '2', '1', '3'};
+    const uint8_t phone_bud_stop[] = {63, 3, 0, 3, '3', '1', '3'};
+    CHECK(recording_write(phone_bud_start, sizeof(phone_bud_start), &app) == OPRT_OK && app.voice.turn);
+    ble_only_audio_frame_t tframe = {.turn = app.voice.turn, .len = 40};
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &tframe));
+    CHECK(record_status(&peer, 0, key, "0130") == 0);
+    CHECK(recording_write(phone_bud_pause, sizeof(phone_bud_pause), &app) == OPRT_OK && !app.voice.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    CHECK(record_status(&peer, 2, key, "1130") == 0);
+    CHECK(recording_write(phone_bud_resume, sizeof(phone_bud_resume), &app) == OPRT_OK && app.voice.turn);
+    tframe.turn = app.voice.turn;
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, &tframe));
+    CHECK(record_status(&peer, 3, key, "2130") == 0);
+    CHECK(recording_write(phone_bud_stop, sizeof(phone_bud_stop), &app) == OPRT_OK && !app.voice.turn);
+    CHECK(ble_only_voice_poll(&app.voice, &state, true, NULL));
+    CHECK(record_status(&peer, 5, key, "3130") == 0);
     iot_client_deinit(app.app.client);
     return 0;
 }
@@ -2274,6 +2300,136 @@ static int dp_next_decodes_and_rejects_malformed(void)
     return 0;
 }
 
+typedef struct {
+    unsigned frames, resets;
+    int rc;
+    uint16_t last_sn, last_len;
+    uint8_t last_format;
+    uint8_t last_data[BLE_PLAY_MAX_BYTES];
+} play_capture_t;
+
+static int capture_play(uint16_t sn, uint8_t format, const uint8_t *audio,
+                        uint16_t len, void *ctx)
+{
+    play_capture_t *cap = ctx;
+    if (cap->rc) return cap->rc;
+    cap->frames++;
+    cap->last_sn = sn;
+    cap->last_format = format;
+    cap->last_len = len;
+    memcpy(cap->last_data, audio, len);
+    return 0;
+}
+
+static void capture_play_reset(void *ctx)
+{
+    play_capture_t *cap = ctx;
+    cap->resets++;
+}
+
+static int voice_downlink_receives_and_replies(void)
+{
+    tuya_ble_prov_state_t unbound, state;
+    control_peer_t ub_peer, peer;
+    uint8_t key12[16], first[16], key15[16], data[512];
+    size_t len;
+
+    uint8_t frame_80[7 + 80] = {0, 0x01, 0x2C, 0x80, TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS, 0, 80};
+    for (size_t i = 0; i < 80; ++i) frame_80[7 + i] = (uint8_t)(0xA0 + i);
+
+    /* 1. Unbound and pre-pair sessions reject 0x0093 before dispatch. */
+    CHECK(unbound_handshake(&unbound, &ub_peer, key12) == 0);
+    CHECK(receive(&unbound, 12, key12, 0x0093, 3, frame_80, sizeof(frame_80)) == 0);
+    CHECK(!ub_peer.complete && unbound.last_rx_sn == 2);
+
+    CHECK(setup(&state, &peer, 1) == 0 && key14(first) == 0);
+    CHECK(receive(&state, 14, first, 0x0093, 1, frame_80, sizeof(frame_80)) == 0);
+    CHECK(!peer.complete && state.last_rx_sn == 0);
+
+    CHECK(handshake(&state, &peer, key15) == 0);
+    CHECK(receive(&state, 14, first, 0x0093, 3, frame_80, sizeof(frame_80)) == 0);
+    CHECK(receive(&state, 0, NULL, 0x0093, 3, frame_80, sizeof(frame_80)) == 0);
+    CHECK(!peer.complete && state.last_rx_sn == 2);
+
+    /* 2. Unhooked 0x0093: Type bit7=1 stays quiet, Type bit7=0 replies Status=1. */
+    CHECK(receive(&state, 15, key15, 0x0093, 3, frame_80, sizeof(frame_80)) == 0);
+    CHECK(!peer.complete && state.last_rx_sn == 3);
+    frame_80[3] = 0x00;
+    CHECK(receive(&state, 15, key15, 0x0093, 4, frame_80, sizeof(frame_80)) == 0);
+    CHECK(response(&peer, 0, key15, 15, 0x0093, 4, data, &len) == 0);
+    CHECK(len == 6 && data[0] == 0 && data[1] == 0x01 && data[2] == 0x2C &&
+          data[3] == 0x00 && data[4] == TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS && data[5] == 1);
+    clear_packets(&peer);
+
+    /* 3. Malformed headers/lengths produce neither callbacks nor replies. */
+    play_capture_t cap = {0};
+    ble_only_voice_t voice = {
+        .play_available = true,
+        .on_play = capture_play,
+        .on_play_reset = capture_play_reset,
+        .play_ctx = &cap,
+    };
+    state.cfg.voice_data = ble_only_voice_data;
+    state.cfg.voice_data_ctx = &voice;
+    CHECK(ble_only_voice_poll(&voice, &state, true, NULL));
+    CHECK(cap.resets == 1);
+
+    const uint8_t short_hdr[6] = {0, 0, 1, 0, 1, 0};
+    const uint8_t bad_ver[8] = {1, 0, 1, 0, 1, 0, 1, 0x55};
+    const uint8_t zero_len[7] = {0, 0, 1, 0, 1, 0, 0};
+    const uint8_t mismatch_len[9] = {0, 0, 1, 0, 1, 0, 1, 0x55, 0x66};
+    CHECK(receive(&state, 15, key15, 0x0093, 5, short_hdr, sizeof(short_hdr)) == 0);
+    CHECK(receive(&state, 15, key15, 0x0093, 6, bad_ver, sizeof(bad_ver)) == 0);
+    CHECK(receive(&state, 15, key15, 0x0093, 7, zero_len, sizeof(zero_len)) == 0);
+    CHECK(receive(&state, 15, key15, 0x0093, 8, mismatch_len, sizeof(mismatch_len)) == 0);
+    CHECK(!cap.frames && !peer.complete);
+
+    /* 4. Valid format=0 (160B packed), 32 kbps (Type=0x80, no reply) and
+     *    16 kbps (Type=0x00, Status=0). */
+    uint8_t frame_160[7 + 160] = {0, 0x01, 0xF7, 0x80, TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT, 0, 160};
+    memset(frame_160 + 7, 0x48, 160);
+    CHECK(receive(&state, 15, key15, 0x0093, 9, frame_160, sizeof(frame_160)) == 0);
+    CHECK(cap.frames == 1 && !peer.complete && cap.last_sn == 503 &&
+          cap.last_format == TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT && cap.last_len == 160);
+
+    frame_80[3] = 0x80;
+    CHECK(receive(&state, 15, key15, 0x0093, 10, frame_80, sizeof(frame_80)) == 0);
+    CHECK(cap.frames == 2 && !peer.complete && cap.last_sn == 300 &&
+          cap.last_format == TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS &&
+          cap.last_len == 80 && memcmp(cap.last_data, frame_80 + 7, 80) == 0);
+
+    uint8_t frame_40[7 + 40] = {0, 0x00, 0x0A, 0x00, TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS, 0, 40};
+    memset(frame_40 + 7, 0x5A, 40);
+    CHECK(receive(&state, 15, key15, 0x0093, 11, frame_40, sizeof(frame_40)) == 0);
+    CHECK(cap.frames == 3 && cap.last_sn == 10 &&
+          cap.last_format == TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS && cap.last_len == 40);
+    CHECK(response(&peer, 0, key15, 15, 0x0093, 11, data, &len) == 0);
+    CHECK(len == 6 && data[1] == 0x00 && data[2] == 0x0A && data[5] == 0);
+    clear_packets(&peer);
+
+    /* 5. Application rejection (unsupported format or full queue) replies Status=1. */
+    frame_40[4] = 0x03;
+    CHECK(receive(&state, 15, key15, 0x0093, 12, frame_40, sizeof(frame_40)) == 0);
+    CHECK(cap.frames == 3 && response(&peer, 0, key15, 15, 0x0093, 12, data, &len) == 0 &&
+          len == 6 && data[5] == 1);
+    clear_packets(&peer);
+
+    frame_40[4] = TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS;
+    cap.rc = -1;
+    CHECK(receive(&state, 15, key15, 0x0093, 13, frame_40, sizeof(frame_40)) == 0);
+    CHECK(cap.frames == 3 && response(&peer, 0, key15, 15, 0x0093, 13, data, &len) == 0 &&
+          len == 6 && data[5] == 1);
+    clear_packets(&peer);
+
+    /* 6. Unsubscribe or session close flushes queued playback once. */
+    CHECK(ble_only_voice_poll(&voice, &state, false, NULL) && cap.resets == 2);
+    CHECK(ble_only_voice_poll(&voice, &state, false, NULL) && cap.resets == 2);
+    CHECK(ble_only_voice_poll(&voice, &state, true, NULL) && cap.resets == 2);
+    tuya_ble_prov_close(&state);
+    CHECK(ble_only_voice_poll(&voice, &state, true, NULL) && cap.resets == 3);
+    return 0;
+}
+
 int test_control(void)
 {
     unsigned passed = 0;
@@ -2298,6 +2454,7 @@ int test_control(void)
     RUN(example_recording_roundtrip);
     RUN(example_app_stops_recording);
     RUN(example_recording_validation);
+    RUN(voice_downlink_receives_and_replies);
     RUN(curtain_panel_roundtrip);
     RUN(voice_frame_sends_and_replies);
     RUN(live_voice_preserves_partial_packet);

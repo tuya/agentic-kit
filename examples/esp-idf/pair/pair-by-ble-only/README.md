@@ -17,6 +17,8 @@ Open **BLE-only activation example**. Set **Product identifier** to your BLE-onl
 
 If ESP-IDF reports that the build directory was configured for another project after a directory rename, run `idf.py fullclean` in the renamed project and rebuild. This preserves `sdkconfig`.
 
+If NVS initialization returns `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, the shared startup code erases the entire default NVS partition before retrying. This also removes data from other namespaces in that partition.
+
 ```sh
 idf.py build
 idf.py flash monitor
@@ -31,4 +33,4 @@ Use `idf.py -p PORT flash monitor` to select a port. Replace `PORT` with your bo
 3. Reboot and look for `Started BLE-only activation example (bound)`. Reconnect from the App. Panel DP writes and queries are disabled in this project.
 4. To test Unbind, remove the device from the connected App. The firmware saves a removal marker before the ACK, logs `Unbound and cleared local state` and retries a failed erase even after disconnect. Verify that the next boot reports `(unbound)`.
 
-To continue with a product example using the existing binding, skip step 4. Use the same product ID, UUID and Auth Key in the product project and preserve NVS when flashing.
+To reuse a curtain binding, skip step 4, keep product ID `b9pa4ubn`, UUID and Auth Key identical and preserve NVS when flashing. The AI earphones example clears its local binding on every boot. Add it again in the App.

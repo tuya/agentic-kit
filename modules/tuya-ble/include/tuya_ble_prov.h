@@ -138,10 +138,12 @@ typedef struct {
     char name[TUYA_BLE_BT_NAME_MAX_LEN]; /* UTF-8 bytes, no terminator required */
 } tuya_ble_bt_info_t;
 
-/* App audio format codes (ThingAudioAudioFormat). These are different from
+/* App audio format codes (ThingAudioAudioFormat). Downlink 0x0093 also uses
+ * format 0 for packed 16 kHz mono CBR Opus frames. These are different from
  * the record_control DP's 0-based Opus profile codes. */
-#define TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS 1
-#define TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS 2
+#define TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT 0
+#define TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS  1
+#define TUYA_BLE_VOICE_FORMAT_OPUS_16KBPS  2
 #define TUYA_BLE_VOICE_FORMAT_OPUS TUYA_BLE_VOICE_FORMAT_OPUS_32KBPS
 
 /* Activation credentials and synthesized JSON from an extended single-mode
@@ -230,6 +232,18 @@ typedef struct {
      * other unhooked optional commands). */
     void (*voice_control)(uint8_t opcode, uint8_t version, uint8_t type, void *ctx);
     void *voice_ctx;
+    /* Optional AI voice downlink frame callback (cmd 0x0093).
+     * Payload format mirrors 0x0091: [Version=0][Sn:2 BE][Type][Flag][Len:2 BE][audio].
+     * Requires the authenticated bound KEY_15 session. @p audio is borrowed
+     * only during this call; copy any retained bytes and do not block, reenter
+     * this state or call MQTT. Return 0 when accepted, nonzero to reject.
+     * When the sender clears Type bit 7 (response requested), the SDK sends
+     * the 6-byte status reply [Version=0][Sn:2 BE][Type][Flag][Status] with
+     * Status=0 on acceptance or 1 on rejection or missing callback; when Type
+     * bit 7 is set, no per-frame reply is sent. */
+    int (*voice_data)(uint16_t sn, uint8_t format, const uint8_t *audio,
+                      uint16_t len, void *ctx);
+    void *voice_data_ctx;
     /* Supplying this callback enables App Unbind (0x0005) and Device reset
      * (0x0006) requests for a bound device. The callback runs on the BLE owner
      * after the ACK has drained and the unbound advertisement is restored.

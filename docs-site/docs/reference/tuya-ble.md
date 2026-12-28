@@ -22,6 +22,8 @@ WiFi 配网接入步骤见 [BLE 配网教程](../tutorials/pair-by-ble.md)。
 
 ## 配置与模式 {#configuration}
 
+配置字符串以 NUL 结尾，在 BLE state 生命周期内保持有效。`product_key` 为 8 至 16 字节，未绑定时按实际长度广播，绑定后以 16 字节加密块广播。`auth_key` 为 32 字节，`uuid` 为 16 字节或 20 个字母数字字符。
+
 公共头 `tuya_ble_prov.h` 的 `tuya_ble_prov_cfg_ext_t` 继续保留已有配网配置，增加：
 
 - `local_key`、`secret_key`：同一设备激活后保存的凭据，均为恰好 16 字节、NUL
@@ -35,7 +37,8 @@ WiFi 配网接入步骤见 [BLE 配网教程](../tutorials/pair-by-ble.md)。
 - `unbound(unbound_ctx)`：注册后启用 App 解绑及设备重置请求。成功 ACK 排空后回调，应用清理持久化凭据。
 - `bt_info(info, bt_info_ctx)`：提供 `0x0060` 需要的经典蓝牙 MAC、状态和名称。无回调或回调返回失败时，SDK 返回失败状态。
 - `dev_capability`：`0x0000` 设备信息应答中的 3 字节设备能力位（`TUYA_BLE_DEV_CAP_*`）。为 `0` 时沿用历史默认位 `TUYA_BLE_DEV_CAP_LEGACY`（bit 8）。仅在端口实际实现对应行为时才显式开启：`TUYA_BLE_DEV_CAP_TRANSPORT_DP`（bit 19）会让 App 在扩展 Pairing 中通过 `AppFlag` bit 0 协商透明 DP 通道（结果记录在 `state.app_dp_transport`），`TUYA_BLE_DEV_CAP_BLE_MESH_CTRL`（bit 21）会让 App 附带 `nodeId` / `bleNetKey`。
-- `voice_control(opcode, version, type, voice_ctx)` 与 `voice_ctx`：接收 `0x0094` Hey Tuya 语音控制命令，见[Hey Tuya 语音控制与音频上行](#voice)。
+- `voice_control(opcode, version, type, voice_ctx)` 与 `voice_ctx`：接收 `0x0094` Hey Tuya 语音控制命令，见[Hey Tuya 语音控制与双向音频](#voice)。
+- `voice_data(sn, format, audio, len, voice_data_ctx)` 与 `voice_data_ctx`：接收 `0x0093` App 下行 AI 音频帧，见[Hey Tuya 语音控制与双向音频](#voice)。
 - `passthrough(data, len, passthrough_ctx)`：接收 `0x001D` Tuya 数据透传，见
   [Tuya 数据透传](#passthrough)。
 
@@ -172,7 +175,7 @@ int rc = tuya_ble_send_passthrough(&ble_state, payload, sizeof(payload));
 该接口对应 `0x001D`。透明 DP 通道 `0x801E/0x801F` 与 WiFi 凭据下发
 `0x801B/0x801C` 继续使用各自的处理路径；这里不解析 JSON 或 DP TLV。
 
-## Hey Tuya 语音控制与音频上行 {#voice}
+## Hey Tuya 语音控制与双向音频 {#voice}
 
 `0x0094` 用于设备和 App 之间的 Hey Tuya 语音控制信令（3 字节载荷 `[Version][Type][Opcode]`）：
 
@@ -191,11 +194,16 @@ int rc = tuya_ble_send_voice_frame(
 
 需要在结束录音时丢弃待发帧的应用可使用同参数的 `tuya_ble_try_send_voice_frame()`。如果队列非空或首个通知遇忙，函数返回 `TUYA_BLE_SEND_BUSY`，SDK 不保留该帧。仅在录音仍有效时使用相同音频序号重试。端口接受首个分片后，SDK 会继续发送剩余分片。参见 [AI 耳机录音控制](../tutorials/ble-only/ai-earphones.md#record-control)。
 
+App 通过 `0x0093` 在已绑定 KEY_15 会话上下发需要设备播放的 AI 音频帧（与 `0x0091` 同构为 `[Version=0][Sn:2 BE][Type][Flag][Length:2 BE][audio]`）：
+
+- 注册 `voice_data(sn, format, audio, len, voice_data_ctx)` 后，SDK 在 BLE 所属上下文将解码后的音频序号、`Flag` 低 4 位格式码（`TUYA_BLE_VOICE_FORMAT_*`）及借用的 `audio` 切片交给应用。应用复制数据入队后返回 `0` 表示接受，非 `0` 表示拒绝；回调不能阻塞、重入 BLE state 或调用 MQTT。
+- 当发送方未置位 `Type` bit 7（请求逐帧应答）时，SDK 自动在 `0x0093` 上回复 6 字节状态帧 `[Version=0][Sn:2 BE][Type][Flag][Status]`（接受为 `0`，拒绝或未注册回调为 `1`）；置位 `Type` bit 7 时不发送逐帧应答。
+
 ## 生命周期与移植 {#lifecycle}
 
-使用 JSON 配网能力前调用一次 `iot_init()` 或 `iot_init_default()`，绑定共享 PAL、
-RNG 和 cJSON 分配器。端口提供完整填充的 CSPRNG，调用 `tuya_ble_prov_on_data()`、
-`tuya_ble_prov_tx_ready()` 和单调时钟驱动的 `tuya_ble_prov_tick()`。
+使用 JSON 配网前调用一次 `iot_init()` 或 `iot_init_default()`，绑定共享 PAL、RNG 和 cJSON 分配器。`tuya_ble_prov_cfg_ext_t.random_fn` 可提供返回实际填充字节数的 CSPRNG，输出不足会导致握手失败。省略该回调时，`tuya_ble_hal_random()` 必须填满缓冲区。
+
+在同一 BLE 执行上下文调用 `tuya_ble_prov_on_data()`、`tuya_ble_prov_tx_ready()`、`tuya_ble_prov_tick()` 和 `tuya_ble_prov_close()`。定期向 `tick` 传入单调毫秒时间。NimBLE 示例使用事件队列驱动重试和超时。
 
 GATT 断开或 BLE host 复位时调用 `tuya_ble_prov_close()`；它擦除会话数据、密钥与
 待发队列，并保留借用配置以支持重连。历史 `reset_conn()` 保留 Pairing 和密钥，
@@ -207,16 +215,32 @@ WiFi 配网完成并不自动切换为已绑定控制；单模扩展 Pairing 的
 安装的凭据在同一 state 的 `close()` 后保留，但重启后只能靠配置注入恢复。
 不要在运行中修改借用的凭据字符串。
 
-Trsmitr 在默认 20 字节 GATT 预算下也支持分段；port 可通过
-`tuya_ble_prov_set_gatt_payload()` 更新实际预算。发送回调必须复制缓冲后返回：
-0 表示接受、1 表示忙、其他值表示失败。port 继续通过 TX-ready/tick 重试；超时会
-关闭会话。SDK 无后台线程，现有 NimBLE 配网示例由 port 自己管理 WiFi 扫描任务。
+Trsmitr 默认按 20 字节的 GATT 载荷分片。协商 MTU 后调用 `tuya_ble_prov_set_gatt_payload(state, mtu - 3)`。发送回调须在返回前复制已接受的数据。返回 `0` 表示接受，`TUYA_BLE_SEND_BUSY` 表示未接受，等待 TX-ready 或 tick 重试，其他值表示永久失败。
+
+接收分片达到 10 秒仍未收齐时，SDK 丢弃本次未完成的数据。发送阻塞达到 10 秒时，SDK 关闭会话。乱序和超时诊断通过 SDK 日志输出。
+
+## WiFi 配网接口 {#wifi-provisioning}
+
+传输层接受应答后，SDK 才调用 WiFi 凭据回调。等待期间，SDK 保留原凭据，忽略新的凭据请求且不发送新的 ACK。
+
+配置扫描 provider 后会启用 WiFi 列表及状态查询能力声明；NimBLE 示例已配置 provider。
+端口工作任务执行 WiFi 扫描，通过队列复制原始 scan token 和结果，由 BLE 执行上下文交付给 SDK。
+取消后不立即中断无线扫描，旧任务结束并被处理前不接收新扫描，避免旧结果冒用新 token。
+状态查询仅返回固定 CFG 状态，没有主动阶段报告或完整 PSK3.0 activation exchange。
+
+SDK 通过 `0x801B` 透明通道或纯鸿蒙应用使用的 `0x0021` 直接配网命令接收 WiFi 凭据。
+`0x0021` 携带一段裸 JSON（尾部 NUL 结束符可选，不同 App 可能带或不带，SDK 两种都接收），成功应答为单字节 `0`。BLE 协议日志省略凭据内容。
+收到凭据后，应用继续使用配网 Token 完成云端激活。
 
 ## 验证与边界 {#verification}
 
-```bash
+在仓库根目录运行以下命令，在主机上验证 BLE 协议和示例逻辑，无需开发板。
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
 cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure
+ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
 ```
 
 回归测试使用独立加密端验证配网及本地控制帧，无需云凭据；完整 ctest 仍保持串行。

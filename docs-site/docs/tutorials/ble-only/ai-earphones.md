@@ -5,35 +5,21 @@ sidebar_label: AI 耳机
 
 # AI 耳机 (`judaytxe`)
 
-在立创 ESP32-S3 上连接涂鸦 App，验证 35 个 DP 中的开关控制和录音控制，再将 ES7210 采集的音频编码为 Opus 帧，通过 BLE 发送给 App。
+在立创 ESP32-S3 上连接涂鸦 App，验证 35 个 DP 中的开关控制和录音控制，将 ES7210 采集的音频编码为 Opus 帧通过 BLE `0x0091` 发送给 App，并将 App 通过 `0x0093` 下发的 Opus 音频解码后经板载 ES8311 扬声器播放。
 
 ## 配置与烧录 {#setup}
 
-本工程包含[纯 BLE 激活](../ble-only-activate.md)流程，可直接烧录。启用 ESP-IDF 5.5.2 环境后，首次配置时从仓库根目录运行以下命令。
+按[纯 BLE 工程配置表](../ble-only-activate.md#panel-validation)选择 **AI earphones (judaytxe)**，填写该产品的设备授权。
 
-```sh
-git submodule update --init --recursive
-cd examples/esp-idf/ble-only/ai-earphones
-idf.py set-target esp32s3
-idf.py menuconfig
-```
+ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。I2C1（SDA GPIO 1、SCL GPIO 2）共用 ES7210 麦克风 ADC（`0x41`）、ES8311 扬声器 DAC（`0x18`）和 PCA9557 IO 扩展芯片（`0x19`，`IO1` 控制功放使能）。I2S0 的 MCLK、BCLK、WS、DIN、DOUT 分别接 GPIO 38、14、13、12、45。接线不同时，可关闭该选项测试普通 DP。
 
-在 **AI earphones (judaytxe)** 中填写与固定产品 ID `judaytxe` 匹配的 [Device UUID 和 Device Auth Key](../../get-authkey.md)。保存后退出。各工程使用独立的 `sdkconfig`。再次执行 `set-target` 会重新生成配置。后续在本工程目录直接运行 `idf.py build flash monitor` 即可。
+耳机每次启动都会清除本地绑定。完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，请按 [`(unbound)` 步骤](../ble-only-activate.md#binding)重新添加设备。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
 
-ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。ES7210 的 I2C1 地址为 `0x41`，SDA 和 SCL 分别接 GPIO 1、2。I2S0 的 MCLK、BCLK、WS、DIN 分别接 GPIO 38、14、13、12。接线不同时，可关闭该选项测试普通 DP。
+## 在 App 中录音与播放 {#record}
 
-```sh
-idf.py build
-idf.py flash monitor
-```
-
-串口显示 `(unbound)` 时，打开手机蓝牙并确保手机联网，在涂鸦 App 中扫描并添加 `AKBLE`。如果串口显示 `Started BLE-only activation example (bound)`，请直接重连。复用绑定时，请保持产品 ID、Device UUID 和 Auth Key 一致，并保留 NVS。遇到串口占用或扫描不到设备时，参见[常见问题](../ble-only-activate.md#troubleshooting)。
-
-## 在 App 中录音 {#record}
-
-1. 查看启动日志中的 `ES7210 ready`，切换布尔型 DP 7，确认面板和串口状态一致。若麦克风初始化失败，普通 DP 仍可使用。
-2. 在「收音设置」中选择蓝牙设备，打开「AI 笔记」并开始实时录音。串口应出现 `Voice turn start`、`record_control response` 和序号递增的 `Voice TX 0x0091`。发送日志从序号 0 开始，每 50 帧打印一次。
-3. 暂停后恢复，确认帧序号接续。结束录音后在 App 中回听，确认声音来自设备麦克风。取消通知、断开连接或解绑都会停止采集。
+1. 查看启动日志中的 `ES7210 ready` 与 `ES8311 ready`，切换布尔型 DP 7，确认面板和串口状态一致；调节数值型 DP 5（`0–100`）可改变扬声器播放音量。若音频编解码芯片初始化失败，普通 DP 仍可使用。
+2. 在「收音设置」中选择蓝牙设备，打开「AI 笔记」并开始实时录音，串口应出现 `Voice turn start`、`record_control response` 和序号递增的 `Voice TX 0x0091`；在面对面翻译或语音助手播报等场景下，App 通过 `0x0093` 下发音频时串口会出现 `Voice playback start` 和 `Voice RX 0x0093`，并由板载扬声器播放。收发日志均每 50 帧打印一次。
+3. 暂停后恢复，确认帧序号接续。结束录音后在 App 中回听，确认声音来自设备麦克风。取消通知、断开连接或解绑都会停止采集并清空待播队列。
 
 ## 核对 DP 63 和音频帧 {#record-control}
 
@@ -52,11 +38,11 @@ App 通过 `0x0027` 写入字符串 DP 63（`record_control`）。写入 ACK 确
 
 在 App 中结束录音并保持蓝牙连接。串口应出现 `record_control response: 3000`，之后不再出现新的 `Voice TX 0x0091` 日志。直接结束录音时会打印 `Voice turn end`，若先暂停，这条日志会在暂停时打印。已开始分片传输的包会完成发送。此时发送 `211` 会返回 `2111`，只有重新开始录音才会开麦，帧序号从 0 开始。
 
-设备将 16 kHz、16 位单声道音频编码为 20 ms Opus 帧，用 `0x0091` 上行。录音命令和音频不会写入 NVS。示例还支持 [Hey Tuya 语音控制](../../reference/tuya-ble.md#voice)（`0x0094`）。
+设备将 16 kHz、16 位单声道音频编码为 20 ms Opus 帧，用 `0x0091` 上行，并接收 `0x0093` 下行 Opus 音频解码播放。录音命令和音频不会写入 NVS。示例还支持 [Hey Tuya 语音控制与双向音频](../../reference/tuya-ble.md#voice)（`0x0094` / `0x0093`）。
 
 ## AI 耳机 DP 表 {#dps}
 
-DP 2、3、4 为只读，设备取得测量值后才会在查询中返回。DP 63 由录音控制逻辑单独处理。其余可写 DP 由本地注册表校验并保存当前值。
+示例将左耳、右耳和充电盒的只读电量（DP 2、3、4）初始化为 100%，将蓝牙状态（DP 33）初始化为 `connected`。这些值用于演示，未读取硬件状态。DP 63 由录音控制逻辑单独处理。其余可写 DP 由本地注册表校验并保存当前值。
 
 | DP | 权限 | 取值 |
 | --- | --- | --- |
@@ -79,11 +65,4 @@ DP 2、3、4 为只读，设备取得测量值后才会在查询中返回。DP 6
 
 ## 主机协议测试 {#host-tests}
 
-在仓库根目录运行以下命令，在主机上验证 BLE 协议和示例逻辑。测试无需开发板。
-
-```sh
-git submodule update --init --recursive
-cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
-cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
-```
+无需开发板即可运行 [BLE 主机协议测试](../../reference/tuya-ble.md#verification)，验证录音控制和语音下行回调。

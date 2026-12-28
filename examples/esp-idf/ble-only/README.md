@@ -1,10 +1,10 @@
 # BLE-only products on ESP-IDF
 
-Choose one ESP-IDF project. Both products include single-mode binding, bound reconnect and Unbind. You can flash either product directly.
+Choose one ESP-IDF project. Both products support single-mode binding and Unbind. The curtain restores its binding on reboot. The earphones clear their local record on every boot and require pairing again. You can flash either product directly.
 
 | Project | Product ID | Capabilities |
 | --- | --- | --- |
-| [AI earphones](ai-earphones/README.md) | `judaytxe` | 35 DPs, recording control, ES7210 capture and Opus uplink |
+| [AI earphones](ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
 | [Curtain](curtain/README.md) | `b9pa4ubn` | 19 DPs, including the read-only fault bitmap |
 | [Activation only](../pair/pair-by-ble-only/README.md) | Configurable | Credential delivery, persistence and reconnect without a DP schema |
 
@@ -24,7 +24,9 @@ idf.py menuconfig
 
 Open **AI earphones (judaytxe)** or **Curtain (b9pa4ubn)**. Enter the **Device UUID** (16 bytes or 20 alphanumeric characters) and **Device Auth Key** (32 bytes) [issued for that product](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/get-authkey.md). Save and exit. The product ID is fixed to match the schema. Keep each project's `sdkconfig` private.
 
-For earphones, check the [ES7210 wiring](ai-earphones/README.md#record-audio-in-the-app) before flashing. Disable the microphone option for panel-only tests on other boards.
+For earphones, check the [ES7210 and ES8311 wiring](ai-earphones/README.md#record-and-play-audio-with-the-app) before flashing. Disable `CONFIG_BLE_ONLY_AUDIO` for panel-only tests on other boards.
+
+If NVS initialization returns `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, the shared startup code erases the entire default NVS partition before retrying. This also removes data from other namespaces in that partition.
 
 To build for another BLE-only product, download its DP function-point file from the IoT platform and generate the function-point header from the repository root with `python3 tools/extract_dp_schema.py <downloaded.json> <schema.h>`. Include the generated header in a project like `ai-earphones` and pass the array it defines as the schema. See [Generate a product function-point header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md).
 
@@ -40,7 +42,7 @@ For subsequent builds, run `idf.py build flash monitor` in the configured projec
 Check the serial log for `Started BLE-only activation example`.
 
 - `(unbound)` — Enable Bluetooth, connect the phone to the network and add `AKBLE` in the Tuya App. Look for `Accepted BLE Activation credentials`.
-- `(bound)` — Open the existing device in the App and reconnect. To reuse a binding from the Activation example, keep the same product ID, Device UUID and Auth Key and preserve NVS.
+- `(bound)` — Open the existing device in the App and reconnect. To reuse a curtain binding from the Activation example, keep the same product ID, Device UUID and Auth Key and preserve NVS.
 
 Before changing the device identity, remove the connected device in the App and wait for `Unbound and cleared local state`. The earphones use the original `ble_only` NVS namespace. Other products use a namespace derived from the product ID and UUID.
 
@@ -57,7 +59,7 @@ Before changing the device identity, remove the connected device in the App and 
 
 The BLE owner validates each write batch against the schema and rejects writes to read-only DPs. A successful write ACK confirms acceptance. For recording commands, check the separate DP 63 result. Queries and changes are reported to the panel via `0x8006`. Reconnect and query to refresh the panel after a disconnect.
 
-The firmware restores the most recent matching non-RAW DP snapshot and retries failed NVS writes. A schema change retains the credentials and starts with new defaults. Measurements become available after a device-side update. Recording commands and audio are transient.
+The curtain restores the most recent matching non-RAW DP snapshot and retries failed NVS writes. A schema change retains the credentials and starts with new defaults. The earphones initialize battery levels (DPs 2–4) to 100% and Bluetooth status (DP 33) to `connected` for demonstration. Recording commands and audio are transient.
 
 ## DP logs
 

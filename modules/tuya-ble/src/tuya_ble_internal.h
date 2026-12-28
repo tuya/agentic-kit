@@ -25,6 +25,7 @@
 #define TUYA_BLE_CMD_DP_WRITE             0x0027
 #define TUYA_BLE_CMD_BT_DEV_INFO          0x0060
 #define TUYA_BLE_CMD_VOICE_DATA           0x0091
+#define TUYA_BLE_CMD_VOICE_PLAY           0x0093
 #define TUYA_BLE_CMD_VOICE_CTRL           0x0094
 #define TUYA_BLE_CMD_DP_REPORT            0x8006
 #define TUYA_BLE_CMD_DP_REPORT_TIME       0x8007

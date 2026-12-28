@@ -9,23 +9,9 @@ sidebar_label: 窗帘
 
 ## 配置与烧录 {#setup}
 
-本工程包含[纯 BLE 激活](../ble-only-activate.md)流程，可直接烧录。启用 ESP-IDF 5.5.2 环境后，首次配置时从仓库根目录运行以下命令。
+按[纯 BLE 工程配置表](../ble-only-activate.md#panel-validation)选择 **Curtain (b9pa4ubn)**，填写该产品的设备授权。
 
-```sh
-git submodule update --init --recursive
-cd examples/esp-idf/ble-only/curtain
-idf.py set-target esp32s3
-idf.py menuconfig
-```
-
-在 **Curtain (b9pa4ubn)** 中填写与固定产品 ID `b9pa4ubn` 匹配的 [Device UUID 和 Device Auth Key](../../get-authkey.md)。保存后退出。各工程使用独立的 `sdkconfig`。再次执行 `set-target` 会重新生成配置。后续在本工程目录直接运行 `idf.py build flash monitor` 即可。
-
-```sh
-idf.py build
-idf.py flash monitor
-```
-
-串口显示 `(unbound)` 时，打开手机蓝牙并确保手机联网，在涂鸦 App 中扫描并添加 `AKBLE`。如果串口显示 `Started BLE-only activation example (bound)`，请直接重连。复用绑定时，请保持产品 ID、Device UUID 和 Auth Key 一致，并保留 NVS。遇到串口占用或扫描不到设备时，参见[常见问题](../ble-only-activate.md#troubleshooting)。
+完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按串口状态[添加或重连窗帘](../ble-only-activate.md#binding)。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
 
 ## 验证面板控制 {#panel}
 
@@ -64,11 +50,4 @@ DP 12 用一个字节传输三位故障值。例如，故障值 5 编码为 `0C 
 
 ## 主机协议测试 {#host-tests}
 
-在仓库根目录运行以下命令，在主机上验证 BLE 协议和示例逻辑。测试无需开发板。
-
-```sh
-git submodule update --init --recursive
-cmake -S . -B build -DAGENTIC_KIT_BUILD_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
-cmake --build build --target tuya_ble_test -j 4
-ctest --test-dir build -R '^tuya_ble_test$' --output-on-failure --no-tests=error
-```
+无需开发板即可运行 [BLE 主机协议测试](../../reference/tuya-ble.md#verification)，验证窗帘面板读写和状态上报。

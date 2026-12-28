@@ -1049,6 +1049,41 @@ static void handle_voice_data_reply(tuya_ble_prov_state_t *state, uint16_t cmd,
     }
 }
 
+static void handle_voice_play(tuya_ble_prov_state_t *state, uint16_t cmd,
+                              const uint8_t *data, uint16_t data_len)
+{
+    (void)cmd;
+    if (data_len < 7) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice downlink too short (%u)", data_len);
+        return;
+    }
+    uint8_t version = data[0];
+    uint16_t sn = ((uint16_t)data[1] << 8) | data[2];
+    uint8_t type = data[3];
+    uint8_t flag = data[4];
+    uint16_t audio_len = ((uint16_t)data[5] << 8) | data[6];
+    if (version != 0 || !audio_len || (size_t)audio_len + 7 != data_len) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice downlink malformed: ver=%u len=%u total=%u hdr=%02X %02X %02X %02X %02X %02X %02X",
+                          version, audio_len, data_len,
+                          data[0], data[1], data[2], data[3], data[4], data[5], data[6]);
+        return;
+    }
+    uint8_t status = 1;
+    if (!state->cfg.voice_data) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Voice downlink without a callback");
+    } else if (state->cfg.voice_data(sn, (uint8_t)(flag & 0x0F), data + 7,
+                                     audio_len, state->cfg.voice_data_ctx) == 0) {
+        status = 0;
+    }
+    if (!(type & 0x80)) {
+        uint8_t reply[6] = {version, data[1], data[2], type, flag, status};
+        if (tuya_ble_send(state, TUYA_BLE_CMD_VOICE_PLAY, reply, sizeof(reply),
+                          ENCRYPTION_MODE_KEY_15) != 0) {
+            TUYA_BLE_HAL_LOGE("[PROTO] Voice downlink reply send failed");
+        }
+    }
+}
+
 static void handle_dp_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
                             const uint8_t *data, uint16_t data_len)
 {
@@ -1088,6 +1123,7 @@ static const cmd_entry_t k_cmd_table[] = {
     { TUYA_BLE_CMD_DP_REPORT,            CMD_GATE_BOUND,        handle_dp_frame },
     { TUYA_BLE_CMD_DP_REPORT_TIME,       CMD_GATE_BOUND,        handle_dp_frame },
     { TUYA_BLE_CMD_VOICE_DATA,           CMD_GATE_BOUND,        handle_voice_data_reply },
+    { TUYA_BLE_CMD_VOICE_PLAY,           CMD_GATE_BOUND,        handle_voice_play },
 };
 
 static const cmd_entry_t *find_cmd_entry(uint16_t cmd)
@@ -1143,8 +1179,12 @@ static bool authorize_cmd(tuya_ble_prov_state_t *state, cmd_gate_t gate,
         }
         return true;
     case CMD_GATE_BOUND:
-        return encrypt_mode == ENCRYPTION_MODE_KEY_15 &&
-               tuya_ble_prov_is_bound_session_ready(state);
+        if (encrypt_mode != ENCRYPTION_MODE_KEY_15 ||
+            !tuya_ble_prov_is_bound_session_ready(state)) {
+            TUYA_BLE_HAL_LOGW("[RX] Bound CMD=0x%04X gate: mode=0x%02X", cmd, encrypt_mode);
+            return false;
+        }
+        return true;
     }
     return false;
 }
