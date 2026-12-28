@@ -7,6 +7,12 @@ sidebar_label: Tuya BLE
 
 ## Responsibilities {#overview}
 
+| Integration | Device WiFi / MQTT | Cloud Activation | Firmware schema | Local BLE DPs |
+| --- | --- | --- | --- | --- |
+| [WiFi Provisioning over BLE](../tutorials/pair-by-ble.md) | Both required | Device uses the token from the App | Product dependent | Application adds Bound control separately |
+| [Activation-only example](../tutorials/ble-only-activate.md) | Neither required | App | None | Disabled |
+| [BLE-only product](../tutorials/ble-only/custom-product.md) | Neither required | App | Embedded | Write, query and report handlers |
+
 `modules/tuya-ble` (CMake target `tuya_ble`) provides two device-to-app BLE modes:
 unactivated devices receive WiFi credentials after Pairing; activated devices use saved
 Activation credentials for local DP control. Both reuse advertising, encrypted Frames and
@@ -245,7 +251,11 @@ The App sends AI playback audio down to the device on `0x0093` over the bound KE
 - When `voice_data(sn, format, audio, len, voice_data_ctx)` is registered, the SDK invokes it on the BLE owner context with the sequence number, `Flag` low-nibble format (`TUYA_BLE_VOICE_FORMAT_*`), and borrowed `audio` slice. Copy retained bytes and return `0` when accepted or nonzero to reject; do not block, reenter BLE state or call MQTT.
 - When `Type` bit 7 is clear (response requested), the SDK sends the 6-byte status reply `[Version=0][Sn:2 BE][Type][Flag][Status]` on `0x0093` (`Status=0` accepted, `1` rejected or unhooked). When `Type` bit 7 is set, no per-frame reply is sent.
 
+Downlink format `0` (`TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT`) carries packed Opus frames. Formats `1` and `2` select 32 and 16 kbps respectively. The application checks format support, splits the payload and decodes it. See the [earphones playback queue](../tutorials/ble-only/ai-earphones.md#playback).
+
 ## Lifecycle and ports {#lifecycle}
+
+See the [BLE porting guide](../guides/ble-porting.md) for a runnable host example and the GATT event mapping.
 
 Before JSON Provisioning, call `iot_init()` or `iot_init_default()` once to bind the shared PAL, RNG and cJSON allocator. The optional `tuya_ble_prov_cfg_ext_t.random_fn` supplies a CSPRNG that reports the number of bytes written. Short output fails the handshake. If omitted, `tuya_ble_hal_random()` must fill the entire buffer.
 

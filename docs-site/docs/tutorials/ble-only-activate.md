@@ -9,6 +9,8 @@ sidebar_label: 纯 BLE 激活
 
 ## 选择工程 {#panel-validation}
 
+先[对照 BLE 接入路径](../reference/tuya-ble.md#overview)。如果产品 ID 和 DP 与示例不同，按[自定义产品教程](./ble-only/custom-product.md)创建工程。
+
 | 工程 | 从仓库根目录进入工程 | `menuconfig` 菜单 | 重启行为 |
 | --- | --- | --- | --- |
 | 仅激活，无 DP 控制 | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | 恢复绑定 |
@@ -80,7 +82,7 @@ cmake --build build-examples --target ble_only_activate -j 4
 
 ## POSIX 云端激活 {#posix-cloud}
 
-使用有效的配网 Token 和已授权的测试设备。传入 Token 时，若省略第四个参数 `product_key`，默认产品 ID 为 `5gkeobhit9sd6odu`。请显式传入与设备授权匹配的产品 ID。Token 格式为 `{region}{token}{secret}`，获取方法见 [OpenAPI 配网教程](./openapi-activate.md#token-格式)。参数顺序为 `token`、`uuid`、`authkey`、`product_key`。
+使用有效的配网 Token 和已授权的测试设备。传入 Token 时，若省略第四个参数 `product_key`，默认产品 ID 为 `5gkeobhit9sd6odu`。请显式传入与设备授权匹配的产品 ID。Token 格式为 `{region}{token}{secret}`，获取方法见 [OpenAPI 配网教程](./openapi-activate-new.md#方式一获取配网token)。参数顺序为 `token`、`uuid`、`authkey`、`product_key`。
 
 将 `TOKEN`、`DEVICE_UUID`、`AUTH_KEY` 和 `PRODUCT_KEY` 设为对应的值，然后在仓库根目录运行。
 

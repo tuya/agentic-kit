@@ -68,7 +68,9 @@ cmake .. && make
 
 #### ESP-IDF examples {#esp-idf-系统示例}
 
-The ESP-IDF examples are located under the `examples/esp-idf/` directory and use the ESP-IDF build system:
+Use [WiFi Provisioning over BLE](./pair-by-ble.md) to transfer WiFi credentials from a phone. For a BLE-only device, [choose the Activation, earphones or curtain project](./ble-only-activate.md#panel-validation).
+
+The following commands build and flash the ESP-IDF voice chat example.
 
 ```sh
 cd examples/esp-idf/ai/rtc-tcp-client

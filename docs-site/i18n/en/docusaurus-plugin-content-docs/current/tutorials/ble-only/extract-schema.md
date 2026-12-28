@@ -1,6 +1,6 @@
 ---
 title: Generate a product function-point header
-sidebar_label: Generate product function-point header
+sidebar_label: Generate a DP header
 ---
 
 # Generate a product function-point header
@@ -16,6 +16,21 @@ Sign in to the [Tuya IoT platform](https://iot.tuya.com). Choose **AI Products**
 On the development details page, open **Hardware Development** and find **Download Documents**. Under **Development Documents**, click **Download** for the **Function debugging file** to get the JSON file.
 
 ![Downloading the function debugging file](../../images/cloud_product_function_file_download.png)
+
+## Supported DP data types {#supported-types}
+
+The table lists the `property` fields the generator copies when present in the export.
+
+| Top-level `type` | Data type | Fields retained in `property` |
+| --- | --- | --- |
+| `obj` | `bool` (boolean) | `type` |
+| `obj` | `value` (integer) | `type`, `min`, `max`, `scale`, `step` |
+| `obj` | `enum` (enumeration) | `type`, `range` |
+| `obj` | `string` (text) | `type`, `maxlen` |
+| `obj` | `bitmap` (bit field) | `type`, `maxlen` |
+| `raw` | `raw` (binary data) | None |
+
+The generator skips unsupported DP types and `obj` entries without a usable property definition. It preserves the original DP IDs and exits with an error if all entries are skipped. Check that the header includes every DP your product needs.
 
 ## Generate a C header {#extract}
 
@@ -44,3 +59,5 @@ static const char BLE_ONLY_PRODUCT_SCHEMA[] =
 
 #endif /* BLE_ONLY_PRODUCT_SCHEMA_H */
 ```
+
+Use the generated array as `ble_only_persistence_t.schema` in your [custom BLE-only project](./custom-product.md#project).

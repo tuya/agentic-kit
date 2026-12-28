@@ -16,6 +16,6 @@ The Lichuang ESP32-S3 shares I2C1 (SDA GPIO 1, SCL GPIO 2) between an ES7210 ADC
 2. Connect the bound device in the App. Select the BLE device in **Audio Input Settings**, open **AI Notes** and start live recording, or start **Face-to-Face Translation** to hear App-synthesized audio played through the onboard speaker (`Voice playback start` and `Voice RX 0x0093`).
 3. Check for `Voice turn start`, a `record_control response` and increasing `Voice TX 0x0091` sequence numbers. The monitor logs every 50th frame, starting at zero. Pause and resume, then end the recording and listen to it in the App.
 
-End recording while connected. Check for `record_control response: 3000` and verify that `Voice TX 0x0091` logs stop. See the [DP 63 command table and audio checks](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/ai-earphones.md#record-control) for expected responses and frame sizes.
+End recording while connected. Check for `record_control response: 3000` and verify that `Voice TX 0x0091` logs stop. See the [DP 63 command table and audio checks](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/ai-earphones.md#verify-dp-63-and-audio-frames-record-control) for expected responses and frame sizes.
 
-Run the [BLE host tests](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/reference/tuya-ble.md#verification) to check the protocol without a board.
+Run the [BLE host tests](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/reference/tuya-ble.md#verification-and-boundaries-verification) to check the protocol without a board.

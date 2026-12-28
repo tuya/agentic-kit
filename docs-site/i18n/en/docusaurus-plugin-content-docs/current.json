@@ -31,6 +31,10 @@
     "message": "Device-Side Handling",
     "description": "The label for category '端侧处理' in sidebar 'docs'"
   },
+  "sidebar.docs.category.平台移植": {
+    "message": "Platform Porting",
+    "description": "The label for category '平台移植' in sidebar 'docs'"
+  },
   "sidebar.docs.category.SDK 参考": {
     "message": "SDK Reference",
     "description": "The label for category 'SDK 参考' in sidebar 'docs'"

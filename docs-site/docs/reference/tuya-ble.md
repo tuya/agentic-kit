@@ -7,6 +7,12 @@ sidebar_label: Tuya BLE
 
 ## 职责 {#overview}
 
+| 接入路径 | 设备 WiFi / MQTT | 谁完成云端激活 | 固件 schema | BLE 本地 DP |
+| --- | --- | --- | --- | --- |
+| [BLE 辅助 WiFi 配网](../tutorials/pair-by-ble.md) | 需要 / 需要 | 设备使用 App 提供的 Token | 按产品需要 | 应用另行接入已绑定控制 |
+| [仅激活示例](../tutorials/ble-only-activate.md) | 无需 / 无需 | App | 无 | 关闭 |
+| [纯 BLE 产品](../tutorials/ble-only/custom-product.md) | 无需 / 无需 | App | 固件预置 | 通过写入、查询和上报接入 |
+
 `modules/tuya-ble`（CMake 目标 `tuya_ble`）提供两种设备到 App 的 BLE 模式：
 未激活设备通过 Pairing 接收 WiFi 凭据；已激活设备使用保存的激活凭据进行本地 DP 控制。
 两种模式复用广播、加密帧和 Trsmitr 分段传输，由初始化配置选择。
@@ -199,7 +205,11 @@ App 通过 `0x0093` 在已绑定 KEY_15 会话上下发需要设备播放的 AI 
 - 注册 `voice_data(sn, format, audio, len, voice_data_ctx)` 后，SDK 在 BLE 所属上下文将解码后的音频序号、`Flag` 低 4 位格式码（`TUYA_BLE_VOICE_FORMAT_*`）及借用的 `audio` 切片交给应用。应用复制数据入队后返回 `0` 表示接受，非 `0` 表示拒绝；回调不能阻塞、重入 BLE state 或调用 MQTT。
 - 当发送方未置位 `Type` bit 7（请求逐帧应答）时，SDK 自动在 `0x0093` 上回复 6 字节状态帧 `[Version=0][Sn:2 BE][Type][Flag][Status]`（接受为 `0`，拒绝或未注册回调为 `1`）；置位 `Type` bit 7 时不发送逐帧应答。
 
+下行格式 `0`（`TUYA_BLE_VOICE_FORMAT_OPUS_DEFAULT`）用于打包的 Opus 帧，`1` 和 `2` 分别为 32 和 16 kbps。应用负责判断支持的格式、拆分载荷和解码。参见[耳机播放队列](../tutorials/ble-only/ai-earphones.md#playback)。
+
 ## 生命周期与移植 {#lifecycle}
+
+按[协议栈移植指南](../guides/ble-porting.md)运行主机示例，查看 GATT 特征和事件映射。
 
 使用 JSON 配网前调用一次 `iot_init()` 或 `iot_init_default()`，绑定共享 PAL、RNG 和 cJSON 分配器。`tuya_ble_prov_cfg_ext_t.random_fn` 可提供返回实际填充字节数的 CSPRNG，输出不足会导致握手失败。省略该回调时，`tuya_ble_hal_random()` 必须填满缓冲区。
 

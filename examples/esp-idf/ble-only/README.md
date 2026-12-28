@@ -28,7 +28,7 @@ For earphones, check the [ES7210 and ES8311 wiring](ai-earphones/README.md#recor
 
 If NVS initialization returns `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, the shared startup code erases the entire default NVS partition before retrying. This also removes data from other namespaces in that partition.
 
-To build for another BLE-only product, download its DP function-point file from the IoT platform and generate the function-point header from the repository root with `python3 tools/extract_dp_schema.py <downloaded.json> <schema.h>`. Include the generated header in a project like `ai-earphones` and pass the array it defines as the schema. See [Generate a product function-point header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md).
+For a different product ID or DP schema, follow [Integrate a custom BLE-only product](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/custom-product.md). The guide starts from the curtain project and covers [generating the schema header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md), wiring DP callbacks and verifying persistence.
 
 ```sh
 idf.py build
@@ -53,7 +53,7 @@ Before changing the device identity, remove the connected device in the App and 
 | `Set the product and device identity in menuconfig` | Open `idf.py menuconfig` in the project you are flashing. Save both credentials, rebuild and flash again. |
 | `Build directory ... configured for project ...` | After a directory rename, run `idf.py fullclean` in the new directory, then `idf.py build`. This keeps `sdkconfig`. |
 | Binding succeeds but panel writes produce no DP logs | Check the project directory. `pair/pair-by-ble-only` handles Activation only. Flash the matching product project. |
-| `No rule to make target` in `build-examples` | Build ESP-IDF firmware from the product directory with `idf.py`. The [POSIX loopback](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md#posix-offline) runs on a host. |
+| `No rule to make target` in `build-examples` | Build ESP-IDF firmware from the product directory with `idf.py`. The [POSIX loopback](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md#posix-offline-loopback-example-posix-offline) runs on a host. |
 
 ## Local control
 

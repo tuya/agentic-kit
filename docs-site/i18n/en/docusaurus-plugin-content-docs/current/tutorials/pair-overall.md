@@ -15,7 +15,7 @@ The Tuya App can deliver WiFi credentials over BLE or handle cloud Activation on
 | Token source | In the App's QR code | Pushed by the cloud over MQTT | Returned by OpenAPI | Passed by the App over BLE | App handles cloud Activation |
 | Network information delivery | The QR code contains WiFi credentials | The device must connect to the network itself | The device must connect to the network itself | WiFi credentials passed over BLE | App sends Activation credentials over BLE |
 | Use cases | Devices with a camera | Devices with a screen | No App / Apps that do not use the Tuya App SDK | WiFi and BLE devices | BLE-only devices |
-| Corresponding tutorial | [Device QR Code Provisioning](./scan-by-device.md) | [App QR Code Provisioning](./scan-by-app.md) | [OpenAPI Provisioning](./openapi-activate-new.md) | [BLE Provisioning](./pair-by-ble.md) | [BLE-only Activation](./ble-only-activate.md) |
+| Corresponding tutorial | [Device QR Code Provisioning](./scan-by-device.md) | [App QR Code Provisioning](./scan-by-app.md) | [OpenAPI Provisioning](./openapi-activate-new.md) | [WiFi Provisioning over BLE](./pair-by-ble.md) | [BLE-only Activation](./ble-only-activate.md) |
 
 For an OpenSDK device that already has network access, an authorized cloud project can activate it directly or issue a device Activation token. See [OpenAPI Provisioning](./openapi-activate-new.md).
 

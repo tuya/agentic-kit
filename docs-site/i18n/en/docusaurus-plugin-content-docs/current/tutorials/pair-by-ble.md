@@ -1,10 +1,10 @@
 ---
-title: BLE Provisioning
-sidebar_label: BLE Provisioning
+title: WiFi Provisioning over BLE
+sidebar_label: WiFi Provisioning over BLE
 sidebar_position: 7
 ---
 
-# BLE Provisioning
+# WiFi Provisioning over BLE
 
 > Corresponding example: `examples/esp-idf/pair/pair-by-ble/`
 
@@ -170,5 +170,7 @@ Key settings currently present in `sdkconfig.defaults`:
 - Make sure the project correctly references the `modules/tuya-ble/` and `modules/iot-client/` components.
 
 ## BLE core porting conventions {#ble-核心移植约定}
+
+To connect your GATT service, see the [BLE port example](../guides/ble-porting.md#gatt).
 
 For other BLE stacks, follow the [SDK porting requirements](../reference/tuya-ble.md#lifecycle) for transport, retries and session cleanup. See [WiFi Provisioning](../reference/tuya-ble.md#wifi-provisioning) for scans and credential delivery.

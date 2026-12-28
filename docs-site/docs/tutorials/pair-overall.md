@@ -15,7 +15,7 @@ sidebar_position: 1
 | Token 来源 | App 二维码中 | 云端 MQTT 推送 | OpenAPI 返回 | App BLE 传递 | App 完成云端激活 |
 | 网络信息传递 | 二维码含 WiFi 凭据 | 设备需自行联网 | 设备需自行联网 | BLE 传递 WiFi 凭据 | App 经 BLE 下发激活凭据 |
 | 适用场景 | 带摄像头的设备 | 带屏设备 | 无 App / 不用 Tuya App SDK 的 App | 支持 WiFi 和 BLE 的设备 | 仅使用 BLE 的设备 |
-| 对应教程 | [设备扫码配网](./scan-by-device.md) | [App 扫码配网](./scan-by-app.md) | [OpenAPI 配网](./openapi-activate-new.md) | [BLE 配网](./pair-by-ble.md) | [纯 BLE 激活](./ble-only-activate.md) |
+| 对应教程 | [设备扫码配网](./scan-by-device.md) | [App 扫码配网](./scan-by-app.md) | [OpenAPI 配网](./openapi-activate-new.md) | [BLE 辅助 WiFi 配网](./pair-by-ble.md) | [纯 BLE 激活](./ble-only-activate.md) |
 
 对于已联网的 OpenSDK 设备，获得云激活服务授权的云项目也可以直接激活设备，或为设备签发激活 Token。参见 [OpenAPI 配网](./openapi-activate-new.md)。
 

@@ -1,6 +1,6 @@
 ---
 title: 生成产品功能点头文件
-sidebar_label: 生成产品功能点头文件
+sidebar_label: 生成 DP 头文件
 ---
 
 # 生成产品功能点头文件
@@ -16,6 +16,21 @@ sidebar_label: 生成产品功能点头文件
 在开发详情页，选择「硬件开发」，找到页面中「下载资料」，对应「开发资料」的「功能点调试文件」-> 点击「下载」得到功能点调试 JSON 文件。
 
 ![下载功能点调试文件](../../images/cloud_product_function_file_download.png)
+
+## 支持的 DP 数据类型 {#supported-types}
+
+下表列出各类 DP 可保留的 `property` 字段。工具只复制导出文件中实际存在的字段。
+
+| 顶层 `type` | 数据类型 | `property` 中保留的字段 |
+| --- | --- | --- |
+| `obj` | `bool`（布尔值） | `type` |
+| `obj` | `value`（整数） | `type`、`min`、`max`、`scale`、`step` |
+| `obj` | `enum`（枚举） | `type`、`range` |
+| `obj` | `string`（字符串） | `type`、`maxlen` |
+| `obj` | `bitmap`（位图） | `type`、`maxlen` |
+| `raw` | `raw`（二进制数据） | 无 |
+
+工具会跳过不支持的 DP 类型及缺少有效属性定义的 `obj` 功能点，保留原始 DPID。若所有 DP 均被过滤，工具会报错退出。生成后请核对所需功能点是否完整。
 
 ## 生成 C 头文件 {#extract}
 
@@ -44,3 +59,5 @@ static const char BLE_ONLY_PRODUCT_SCHEMA[] =
 
 #endif /* BLE_ONLY_PRODUCT_SCHEMA_H */
 ```
+
+生成后，在[自定义纯 BLE 产品工程](./custom-product.md#project)中将数组传给 `ble_only_persistence_t.schema`。

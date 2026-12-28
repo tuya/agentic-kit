@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # 适配新平台
 
-RTC TCP Client 通过 PAL（Platform Abstraction Layer）实现跨平台移植。将 SDK 移植到新平台只需实现 `pal.h` 中定义的接口。
+本页介绍如何实现 `pal.h` 中的平台抽象层（PAL）接口。接入蓝牙广播、GATT 和定时器事件时，参见 [BLE 协议栈移植](./ble-porting.md)。
 
 ## PAL 接口总览 {#pal-接口总览}
 

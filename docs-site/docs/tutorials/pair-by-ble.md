@@ -1,10 +1,10 @@
 ---
-title: BLE 蓝牙配网
-sidebar_label: BLE 蓝牙配网
+title: BLE 辅助 WiFi 配网
+sidebar_label: BLE 辅助 WiFi 配网
 sidebar_position: 7
 ---
 
-# BLE 蓝牙配网
+# BLE 辅助 WiFi 配网
 
 > 对应示例：`examples/esp-idf/pair/pair-by-ble/`
 
@@ -176,5 +176,7 @@ idf.py flash monitor
 - 需确保项目正确引用了 `modules/tuya-ble/` 和 `modules/iot-client/` 组件。
 
 ## BLE 核心移植约定 {#ble-核心移植约定}
+
+需要接入自己的 GATT 服务时，参见[协议栈移植示例](../guides/ble-porting.md#gatt)。
 
 接入其他 BLE 协议栈时，请按 [SDK 移植约定](../reference/tuya-ble.md#lifecycle)实现收发、重试和会话清理。扫描任务与凭据应答见 [WiFi 配网接口](../reference/tuya-ble.md#wifi-provisioning)。

@@ -9,6 +9,8 @@ The Tuya App handles cloud Activation and delivers credentials through extended 
 
 ## Choose a project {#panel-validation}
 
+[Compare BLE integrations](../reference/tuya-ble.md#overview). For a different product ID and DP set, follow the [custom product tutorial](./ble-only/custom-product.md).
+
 | Project | Run from the repository root | `menuconfig` menu | On reboot |
 | --- | --- | --- | --- |
 | Activation only, without DP control | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | Restores the binding |
@@ -80,7 +82,7 @@ Omit the arguments or pass `-` first to run offline. Look for `bound reconnect v
 
 ## POSIX cloud Activation {#posix-cloud}
 
-Use a valid Provisioning token and an authorized test device. With a token, the product ID defaults to `5gkeobhit9sd6odu` if you omit the fourth argument (`product_key`). Pass the product ID matching your device authorization explicitly. The token format is `{region}{token}{secret}`. See the [OpenAPI Provisioning tutorial](./openapi-activate.md#token-格式) for how to obtain it. The positional arguments are `token`, `uuid`, `authkey`, and `product_key`.
+Use a valid Provisioning token and an authorized test device. With a token, the product ID defaults to `5gkeobhit9sd6odu` if you omit the fourth argument (`product_key`). Pass the product ID matching your device authorization explicitly. The token format is `{region}{token}{secret}`. See the [OpenAPI Provisioning tutorial](./openapi-activate-new.md#方式一获取配网token) for how to obtain it. The positional arguments are `token`, `uuid`, `authkey`, and `product_key`.
 
 Set `TOKEN`, `DEVICE_UUID`, `AUTH_KEY`, and `PRODUCT_KEY`, then run from the repository root.
 

@@ -19,9 +19,13 @@ After [building and flashing](../ble-only-activate.md#esp-idf-build), add the ea
 
 1. Check for `ES7210 ready` and `ES8311 ready` at boot. Toggle boolean DP 7 and compare the panel and serial log; adjust numeric DP 5 (`0–100`) to set speaker playback volume. Ordinary DPs remain available if audio codec initialization fails.
 2. Select the BLE device in **Audio Input Settings** and start live recording in **AI Notes**. Look for `Voice turn start`, `record_control response` and increasing `Voice TX 0x0091` sequence numbers. When the App sends downlink audio via `0x0093` (such as face-to-face translation or assistant speech), look for `Voice playback start` and `Voice RX 0x0093` while audio plays on the onboard speaker. Both directions log every 50th frame.
-3. Pause and resume. Verify that the sequence continues. End the recording and play it back in the App to check the microphone source. Unsubscribing, disconnecting or removing the device stops capture and flushes queued playback.
+3. Pause and resume. Verify that the sequence continues. End the recording and play it back in the App to check the microphone source. Unsubscribing, disconnecting or removing the device stops capture and invalidates queued playback.
 
 ## Verify DP 63 and audio frames {#record-control}
+
+DP 63 controls recording. Hey Tuya can also control capture through `0x0094`. Microphone data travels up on `0x0091` and playback data arrives on `0x0093`. Stopping capture leaves playback to its own queue and idle timer.
+
+A three-character start command encodes command, recording profile and use case. The second digit selects 32 kbps (`0`), 16 kbps (`1`) or stereo (`2`, reported as a failure on this single microphone). The third digit accepts `0`, `1`, `3` and `4`. The table uses `1` for recording. Use `3` for phone and earphone translation (`013`) or `4` for call translation (`014`). Write validation rejects dual-ear type `2`.
 
 At the default INFO level, filter the serial monitor for `ble_only: DP` to see writes, queries and reports. The single-character stop command logs `DP write accepted id=63 type=STRING len=1 value="3"`. Look for the recording result under `DP report queued id=63`. The BLE transport accepted the report at this point. Verify delivery in the App.
 
@@ -38,7 +42,20 @@ The App writes string DP 63 (`record_control`) via `0x0027`. The write ACK confi
 
 End recording in the App while keeping BLE connected. Look for `record_control response: 3000`. The monitor logs `Voice turn end` when capture stops, either at pause or on a direct stop. No new `Voice TX 0x0091` logs should appear. A Packet already in progress can finish. A subsequent `211` returns `2111`. Only a new start reopens the microphone, with sequence zero.
 
-The device encodes 16 kHz, 16-bit mono audio in 20 ms Opus frames for `0x0091` uplink and decodes `0x0093` Opus downlink frames for speaker playback. Recording commands and audio are never saved in NVS. The example also supports [Hey Tuya voice control and bidirectional audio](../../reference/tuya-ble.md#voice) (`0x0094` / `0x0093`).
+## Downlink and playback queue {#playback}
+
+The `voice_data` callback borrows Opus data. The example copies each `0x0093` packet into a queue. A playback task decodes it to 16 kHz mono PCM for the ES8311. The low four bits of `Flag` carry `format`, which uses different codes from the DP 63 recording profile.
+
+| `format` | 20 ms CBR Opus frames | Split for 160 bytes |
+| --- | --- | --- |
+| `0` | Default packed format with inferred frame size | Try 4 × 40 first, then 2 × 80 |
+| `1` | 32 kbps, 80 bytes | 2 × 80 |
+| `2` | 16 kbps, 40 bytes | 4 × 40 |
+
+For format 0, `opus_chunk_len()` in `microphone.c` compares the upper six bits of the first byte at candidate frame boundaries. For lengths above 40 divisible by 40, it falls back to 40 bytes if neither spacing matches. Other lengths go to the decoder intact. For `Opus decode failed`, check `fmt`, `len` and `chunk` in the first packet log.
+
+- **Acceptance**. The example queues up to 24 packets of 1–480 bytes each. If full, it tries to reclaim one stale head entry and enqueue again. On failure it logs `Playback queue full` and rejects the packet. A successful [protocol reply](../../reference/tuya-ble.md#voice) confirms queue acceptance. Playback happens later.
+- **End of playback**. After waiting 250 ms for another packet, the playback task disables the amplifier and mutes the output. Unsubscribe, disconnect and Unbind invalidate old entries. Recording commands and audio stay out of NVS.
 
 ## AI earphone DPs {#dps}
 

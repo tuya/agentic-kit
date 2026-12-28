@@ -26,6 +26,8 @@ const sidebars: SidebarsConfig = {
           type: 'category',
           label: '纯 BLE 产品',
           items: [
+            'tutorials/ble-only/custom-product',
+            'tutorials/ble-only/extract-schema',
             'tutorials/ble-only/ai-earphones',
             'tutorials/ble-only/curtain',
           ],
@@ -69,10 +71,17 @@ const sidebars: SidebarsConfig = {
             'guides/atop-generic-call',
             'guides/ai-role-management',
             'guides/tls-cert-verification',
-            'guides/porting-to-new-platform',
             'guides/compile-time-knobs',
             'guides/weather-service',
             'guides/time-service',
+          ],
+        },
+        {
+          type: 'category',
+          label: '平台移植',
+          items: [
+            'guides/porting-to-new-platform',
+            'guides/ble-porting',
           ],
         },
       ],
