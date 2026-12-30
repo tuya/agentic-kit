@@ -282,13 +282,13 @@ IOT_API int iot_dp_dump_json(iot_client_t *client, char **out_json);
  * @brief Validate a {"dps":{...}} JSON string against the current schema, WITHOUT
  *        applying it (no cache mutation, no dirty, no save callback).
  *
- * Use on boot to vet a persisted dp_state before restoring it: validate first,
- * then restore only on OPRT_OK (all-or-nothing), discard otherwise. This is
- * stricter than iot_dp_restore_json, which skips bad entries individually.
+ * Validation and restoration require a complete JSON document with unique
+ * decimal DPID keys (1..255, no leading zeros) matching the active schema.
+ * A snapshot may omit DPs.
  *
  * @return OPRT_OK if every entry matches a schema DP with a valid value;
  *         otherwise the first failure: OPRT_DP_SCHEMA_PARSE_FAILED (bad JSON),
- *         OPRT_INVALID_PARAMETER (no "dps" object), OPRT_DP_INVALID_ID,
+ *         OPRT_INVALID_PARAMETER (missing "dps" object or duplicate ID), OPRT_DP_INVALID_ID,
  *         OPRT_DP_TYPE_MISMATCH, or OPRT_DP_VALUE_OUT_OF_RANGE.
  */
 IOT_API int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json);
@@ -296,10 +296,10 @@ IOT_API int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json
 /**
  * @brief Restore DP values from a {"dps":{...}} JSON string.
  *
- * Restores cached values WITHOUT marking dirty and WITHOUT publishing; the save
- * callback is NOT fired. Unknown / mistyped / out-of-range entries are logged
- * and skipped with a usable schema. Without one, returns OPRT_DP_INVALID_ID.
- * To reject a non-conforming snapshot as a whole, call iot_dp_validate_json() first.
+ * Applies the same checks as iot_dp_validate_json(). On any failure, including
+ * allocation failure, returns an error and leaves the cache unchanged. On
+ * success, updates only supplied values without changing dirty flags, firing
+ * callbacks or publishing. Without a usable schema returns OPRT_DP_INVALID_ID.
  */
 IOT_API int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json);
 

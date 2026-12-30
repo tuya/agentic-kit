@@ -28,6 +28,8 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Changed
 
+- **BREAKING** iot-client — `iot_dp_restore_json()` rejects invalid snapshots atomically. With a valid schema, `iot_client_init()` now returns NULL on restore failure (GitLab MR pending).
+
 - **BREAKING** common — the default log sink calls POSIX `localtime_r`, `flockfile` and `funlockfile` directly; native Win32 ports need a POSIX shim or their own `AGENTIC_KIT_LOG` sink (GitLab MR !8).
 - tuya-ble — add `TUYA_BLE_HAL_LOGD` (level 4) and bind `TUYA_BLE_HAL_LOGI` to info (level 3, was debug at level 4); per-packet, Trsmitr, DP frame, voice frame and advertising traces move to debug while pairing, binding and unbind/reset milestones stay info (GitLab MR !8).
 - tuya-ble — `tuya_ble_prov_init()` accepts `product_key` lengths 8 to 16 and advertises the actual length (was exactly 16) (GitLab MR !8).

@@ -306,6 +306,14 @@ static iot_client_t *iot_client_install_activation(const iot_client_config_t *co
         return NULL;
     }
 
+    if (client->schema && config->dp_state && config->dp_state[0]) {
+        rc = iot_dp_restore_json(client, config->dp_state);
+        if (rc != OPRT_OK) {
+            IOT_LOGE("dp: snapshot restore failed (%d)", rc);
+            iot_client_deinit(client);
+            return NULL;
+        }
+    }
     return client;
 }
 
@@ -326,9 +334,6 @@ IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config)
 {
     iot_client_t *client = iot_client_install_activation(config);
     if (!client) return NULL;
-    if (client->schema && config->dp_state && config->dp_state[0]) {
-        iot_dp_restore_json(client, config->dp_state);
-    }
     int ret = iot_client_start_cloud(client, config);
     if (ret != OPRT_OK) {
         IOT_LOGE("MQTT connect failed: %d", ret);
@@ -353,10 +358,7 @@ IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config)
     /* Without a schema, keep the credentials and leave any saved snapshot
      * untouched. A supplied schema must still pass full validation. */
     if (!config->schema || !config->schema[0]) return client;
-    if (!client->schema ||
-        (config->dp_state && config->dp_state[0] &&
-         iot_dp_restore_json_strict(client, config->dp_state) != OPRT_OK) ||
-        iot_dp_init_defaults(client) != OPRT_OK) {
+    if (!client->schema || iot_dp_init_defaults(client) != OPRT_OK) {
         iot_client_deinit(client);
         return NULL;
     }

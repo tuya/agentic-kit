@@ -11,7 +11,7 @@
  *   1. Read the schema (schema.json) and DP state (dp_state.json) from separate files.
  *   2. iot_client_init() with mqtt_disable_auto_connect=true -> DP registry built from schema.
  *      Then validate the DP state against the schema and restore it only if it
- *      fully conforms (iot_dp_validate_json), discarding a stale/mismatched file.
+ *      fully conforms (iot_dp_restore_json), discarding a stale/mismatched file.
  *   3. Fetch the MQTT CA via IoT DNS, then iot_client_connect().
  *   4. iot_dp_report_all() right after connect (the cloud only learns state from
  *      reports; "report on connect" is mandatory app behaviour — see the ADR).
@@ -343,12 +343,11 @@ int demo_dp_management_run(const char *devid,
      * from an older schema, hand-edited junk, etc. is dropped rather than
      * partially applied). The next save will overwrite it with valid state. */
     if (saved_state) {
-        int vrc = iot_dp_validate_json(client, saved_state);
+        int vrc = iot_dp_restore_json(client, saved_state);
         if (vrc == OPRT_OK) {
-            iot_dp_restore_json(client, saved_state);
             printf("[%s] DP state matches schema — restored\n", TAG);
         } else {
-            printf("[%s] DP state does not match schema (rc=%d) — discarded\n", TAG, vrc);
+            printf("[%s] DP state restore failed (rc=%d)\n", TAG, vrc);
         }
         free(saved_state);
     }

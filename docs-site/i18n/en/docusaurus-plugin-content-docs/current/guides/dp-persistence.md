@@ -87,6 +87,8 @@ iot_client_t *client = iot_client_init(&cfg);
 
 You can also call `iot_dp_restore_json(client, json)` explicitly at any time while the application is running to achieve the same result.
 
+Validation and restoration require unique decimal DPID keys from 1 to 255 without leading zeros. An invalid entry leaves the entire cache unchanged. With a valid schema, both `iot_client_init()` and `iot_client_init_local()` return `NULL` if a nonempty `dp_state` cannot be restored. Keep the original snapshot for diagnosis.
+
 ## Reporting Is the Application's Responsibility {#上报由应用负责}
 
 Restored values only populate the local cache; **the SDK does not report them automatically**. After every successful connection or reconnection, the application should call `iot_dp_report_all()` once to refresh the cloud cache. Otherwise, the App sees stale state. See the [iot-client reference](../reference/iot-client.md) for details.

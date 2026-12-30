@@ -672,6 +672,49 @@ out:
     return rc;
 }
 
+static int test_strict_snapshot_restore(void)
+{
+    static const struct { const char *json; int error; } cases[] = {
+        {"{\"dps\":{\"01\":true}}", OPRT_DP_INVALID_ID},
+        {"{\"dps\":{\"1x\":true}}", OPRT_DP_INVALID_ID},
+        {"{\"dps\":{\"1\":true,\"1\":false}}", OPRT_INVALID_PARAMETER},
+        {"{\"dps\":{\"1\":true}}junk", OPRT_DP_SCHEMA_PARSE_FAILED},
+        {"{\"dps\":{\"1\":true,\"4\":\"new\",\"99\":1}}", OPRT_DP_INVALID_ID},
+        {"{\"dps\":{\"1\":true,\"2\":false}}", OPRT_DP_TYPE_MISMATCH},
+        {"{\"dps\":{\"1\":true,\"2\":1001}}", OPRT_DP_VALUE_OUT_OF_RANGE},
+    };
+    iot_client_t *c = make_client(&local_test_pal, TEST_SCHEMA);
+    int rc = -1;
+    iot_dp_value_t got;
+    if (!c || iot_dp_restore_json(c, "{\"dps\":{\"1\":false,\"4\":\"old\"}}") != OPRT_OK) goto out;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if (iot_dp_validate_json(c, cases[i].json) != cases[i].error ||
+            iot_dp_restore_json(c, cases[i].json) != cases[i].error ||
+            iot_dp_get(c, 1, &got) != OPRT_OK || got.value.boolean ||
+            iot_dp_get(c, 4, &got) != OPRT_OK || strcmp(got.value.string, "old")) {
+            printf("  unexpected snapshot result for case %zu\n", i);
+            goto out;
+        }
+    }
+    /* Fail each allocation through staging and the final string copy. */
+    for (long i = 0; i < 64; ++i) {
+        local_alloc_fail_after = i;
+        int ret = iot_dp_restore_json(c, "{\"dps\":{\"1\":true,\"4\":\"new\"}}");
+        local_alloc_fail_after = -1;
+        bool applied = ret == OPRT_OK;
+        if (iot_dp_get(c, 1, &got) != OPRT_OK || got.value.boolean != applied ||
+            iot_dp_get(c, 4, &got) != OPRT_OK || strcmp(got.value.string, applied ? "new" : "old"))
+            goto out;
+        if (applied) {
+            rc = i > 0 ? 0 : -1;
+            break;
+        }
+    }
+out:
+    destroy_client(c);
+    return rc;
+}
+
 static uint64_t unavailable_utc_ms(void)
 {
     return 0;
@@ -771,6 +814,10 @@ static int test_local_activation_and_restore(void)
     for (size_t i = 0; i < sizeof(invalid_states) / sizeof(invalid_states[0]); i++) {
         cfg.dp_state = invalid_states[i];
         invalid_snapshot = iot_client_init_local(&cfg);
+        if (invalid_snapshot) goto out;
+        iot_client_config_t restart = {.schema = schema, .dp_state = cfg.dp_state,
+                                       .skip_version_report = true};
+        invalid_snapshot = iot_client_init(&restart);
         if (invalid_snapshot) goto out;
     }
     cfg.schema = "[]";
@@ -1698,6 +1745,7 @@ int main(void)
     RUN_TEST(test_schema_obj_format);
     RUN_TEST(test_writability_modes);
     RUN_TEST(test_validate_json);
+    RUN_TEST(test_strict_snapshot_restore);
     RUN_TEST(test_empty_reports_do_not_warn_when_utc_unavailable);
     RUN_TEST(test_local_activation_and_restore);
     RUN_TEST(test_local_dps_apply);

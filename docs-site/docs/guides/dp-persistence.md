@@ -87,6 +87,8 @@ iot_client_t *client = iot_client_init(&cfg);
 
 运行期也可随时显式调 `iot_dp_restore_json(client, json)` 达到同样效果。
 
+恢复和校验都要求 DPID 使用不带前导零的十进制数字（1–255），且不能重复。任何一项无效，整份快照都不会写入缓存。Schema 有效时，如果传入的非空 `dp_state` 恢复失败，`iot_client_init()` 和 `iot_client_init_local()` 都会返回 `NULL`。请保留原快照用于排查。
+
 ## 上报由应用负责 {#上报由应用负责}
 
 恢复的值只填本地缓存,**SDK 不会自动上报**。请在每次(重)连成功后由应用调一次 `iot_dp_report_all()` 刷新云端缓存,否则 App 端看到的是旧状态。详见 [iot-client 参考](../reference/iot-client.md)。

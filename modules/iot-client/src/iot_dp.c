@@ -952,48 +952,6 @@ int iot_dp_dump_json(iot_client_t *client, char **out_json)
     return OPRT_OK;
 }
 
-int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
-{
-    if (!client || !dp_state_json) return OPRT_INVALID_PARAMETER;
-    struct iot_dp_context *ctx = client->dp;
-    if (!ctx) return OPRT_UNINITIALIZED;
-    const pal_t *pal = client->pal;
-
-    cJSON *root = cJSON_Parse(dp_state_json);
-    if (!root) {
-        IOT_LOGW("dp: validate JSON parse failed");
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
-    cJSON *dps = cJSON_GetObjectItem(root, "dps");
-    if (!cJSON_IsObject(dps)) {
-        cJSON_Delete(root);
-        return OPRT_INVALID_PARAMETER;
-    }
-
-    int rt = OPRT_OK;
-    pal->mutex_lock(ctx->mutex);
-    if (!ctx->entry_count) {
-        pal->mutex_unlock(ctx->mutex);
-        cJSON_Delete(root);
-        return OPRT_DP_INVALID_ID;
-    }
-    cJSON *kv = NULL;
-    cJSON_ArrayForEach(kv, dps) {
-        if (!kv->string) continue;
-        int id = atoi(kv->string);
-        if (id < 0 || id > 255) { rt = OPRT_DP_INVALID_ID; break; }
-        rt = dp_apply_json(pal, dp_find(ctx, (uint8_t)id), kv, /*check_only*/true);
-        if (rt != OPRT_OK) {
-            IOT_LOGW("dp: validate dp %d failed (%d)", id, rt);
-            break;
-        }
-    }
-    pal->mutex_unlock(ctx->mutex);
-
-    cJSON_Delete(root);
-    return rt;
-}
-
 static int dp_parse_canonical_id(const char *key, uint8_t *id)
 {
     if (!key || key[0] < '1' || key[0] > '9') return OPRT_INVALID_PARAMETER;
@@ -1005,16 +963,16 @@ static int dp_parse_canonical_id(const char *key, uint8_t *id)
     return OPRT_OK;
 }
 
-static int dp_restore_json(iot_client_t *client, const char *dp_state_json, bool strict)
+static int dp_process_snapshot(iot_client_t *client, const char *dp_state_json, bool check_only)
 {
     if (!client || !dp_state_json) return OPRT_INVALID_PARAMETER;
     struct iot_dp_context *ctx = client->dp;
     if (!ctx) return OPRT_UNINITIALIZED;
     const pal_t *pal = client->pal;
 
-    cJSON *root = cJSON_ParseWithOpts(dp_state_json, NULL, strict);
+    cJSON *root = cJSON_ParseWithOpts(dp_state_json, NULL, true);
     if (!root) {
-        IOT_LOGW("dp: restore JSON parse failed");
+        IOT_LOGW("dp: snapshot JSON parse failed");
         return OPRT_DP_SCHEMA_PARSE_FAILED;
     }
     cJSON *dps = cJSON_GetObjectItem(root, "dps");
@@ -1023,55 +981,78 @@ static int dp_restore_json(iot_client_t *client, const char *dp_state_json, bool
         return OPRT_INVALID_PARAMETER;
     }
 
-    pal->mutex_lock(ctx->mutex);
-    if (!ctx->entry_count) {
-        pal->mutex_unlock(ctx->mutex);
-        cJSON_Delete(root);
-        return OPRT_DP_INVALID_ID;
-    }
     int result = OPRT_OK;
     uint8_t seen[32] = {0};
+    iot_dp_entry_t *pending = NULL;
+    size_t count = 0;
+    pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        result = OPRT_DP_INVALID_ID;
+        goto done;
+    }
+    if (!check_only && dps->child) {
+        size_t capacity = (size_t)cJSON_GetArraySize(dps);
+        if (capacity > ctx->entry_count) capacity = ctx->entry_count;
+        pending = pal->malloc(capacity * sizeof(*pending));
+        if (!pending) {
+            result = OPRT_MALLOC_FAILED;
+            goto done;
+        }
+    }
+
     cJSON *kv = NULL;
     cJSON_ArrayForEach(kv, dps) {
-        if (!kv->string) continue;
         uint8_t id;
-        if (strict) {
-            if (dp_parse_canonical_id(kv->string, &id) != OPRT_OK) {
-                result = OPRT_DP_INVALID_ID;
-                break;
-            }
-            if (!dp_mark_id_seen(seen, id)) {
-                result = OPRT_INVALID_PARAMETER;
-                break;
-            }
-        } else {
-            int parsed = atoi(kv->string);
-            if (parsed < 0 || parsed > UINT8_MAX) continue;
-            id = (uint8_t)parsed;
+        if (dp_parse_canonical_id(kv->string, &id) != OPRT_OK) {
+            result = OPRT_DP_INVALID_ID;
+            goto done;
         }
-        int rt = dp_apply_json(pal, dp_find(ctx, id), kv, /*check_only*/false);
-        if (rt != OPRT_OK) {
-            IOT_LOGW("dp: restore dp %d skipped (%d)", id, rt);
-            if (strict) {
-                result = rt;
-                break;
-            }
+        if (!dp_mark_id_seen(seen, id)) {
+            result = OPRT_INVALID_PARAMETER;
+            goto done;
+        }
+        iot_dp_entry_t *entry = dp_find(ctx, id);
+        if (!entry) {
+            result = OPRT_DP_INVALID_ID;
+            goto done;
+        }
+        if (!check_only) {
+            /* Each registered ID occurs at most once. Borrow schema metadata
+             * but keep new value storage separate until the whole batch passes. */
+            pending[count] = *entry;
+            entry = &pending[count++];
+            entry->str_buf = NULL;
+            entry->raw_buf = NULL;
+            entry->raw_len = 0;
+        }
+        result = dp_apply_json(pal, entry, kv, check_only);
+        if (result != OPRT_OK) goto done;
+    }
+
+done:
+    for (size_t i = 0; i < count; ++i) {
+        if (result == OPRT_OK) {
+            iot_dp_entry_t *entry = dp_find(ctx, pending[i].id);
+            dp_entry_free_buffers(pal, entry);
+            *entry = pending[i];
+        } else {
+            dp_entry_free_buffers(pal, &pending[i]);
         }
     }
     pal->mutex_unlock(ctx->mutex);
-
+    if (pending) pal->free(pending);
     cJSON_Delete(root);
     return result;
 }
 
-int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json)
+int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
 {
-    return dp_restore_json(client, dp_state_json, false);
+    return dp_process_snapshot(client, dp_state_json, /*check_only=*/true);
 }
 
-int iot_dp_restore_json_strict(iot_client_t *client, const char *dp_state_json)
+int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json)
 {
-    return dp_restore_json(client, dp_state_json, true);
+    return dp_process_snapshot(client, dp_state_json, /*check_only=*/false);
 }
 
 /* ============================================================================

@@ -343,6 +343,8 @@ struct iot_dp_context;
  * Cloud Activation and restart validate the whole DP schema. A missing or
  * invalid schema leaves client->schema NULL and skips DP state restoration.
  * Non-DP services remain available. A later schema upgrade can enable DPs.
+ * With a valid schema, failure to restore a nonempty dp_state returns NULL
+ * before cloud startup.
  * Resolves MQTT/HTTPS endpoints via IoT DNS and establishes the MQTT
  * connection automatically when devid is set. With auto-connect enabled
  * (the default), a failed IoT DNS lookup or an unresolved MQTT endpoint
