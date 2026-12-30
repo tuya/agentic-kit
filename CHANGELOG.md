@@ -12,37 +12,23 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Added
 
-- tuya-ble — BLE-only Activation and Bound control: `tuya_ble_prov_bind()`, `tuya_ble_prov_unbind()`, `tuya_ble_prov_is_bound_session_ready()`, `tuya_ble_send_passthrough()`, `tuya_ble_send_voice_control()`, `tuya_ble_send_voice_frame()`, the `tuya_ble_dp_report()` family and `tuya_ble_dp_next()` / `tuya_ble_dp_validate()` / `tuya_ble_dp_to_json()` in the new public header `tuya_ble_dp.h`, and the `tuya_ble_prov_cfg_ext_t` hooks `dp_write`, `dp_query`, `activation_info`, `voice_control`, `voice_data`, `unbound` (enables App Unbind `0x0005` and Device reset `0x0006`), `passthrough`, `bt_info` (cmd `0x0060`, Classic Bluetooth state) and `prepare_unbind` (GitLab MR !8).
-  - New `tuya_ble_prov_cfg_ext_t` fields: `comm_ability` value `TUYA_BLE_COMM_ABILITY_BLE` (`0x0001`), `dev_capability` with `TUYA_BLE_DEV_CAP_*`, `local_key` and `secret_key`. New public types `tuya_ble_activation_info_t`, `tuya_ble_bt_info_t`, `tuya_ble_dp_tlv_t`; new constants `TUYA_BLE_DP_TYPE_*`, `TUYA_BLE_VOICE_OP_*`, `TUYA_BLE_VOICE_TYPE_*`, `TUYA_BLE_VOICE_FORMAT_*`, `TUYA_BLE_PASSTHROUGH_MAX_LEN`, `TUYA_BLE_BT_NAME_MAX_LEN`, `TUYA_BLE_ENCRYPTION_MODE_KEY_14`, `TUYA_BLE_ENCRYPTION_MODE_KEY_15`. The `tuya_ble_prov_cfg_ext_t` and `tuya_ble_prov_state_t` layouts changed; rebuild consumers. `tuya_ble_dp_report*()` and `tuya_ble_send_voice_control()` return `TUYA_BLE_SEND_BUSY` while the TX queue is full; retry later.
-- iot-client — `iot_client_init_local()` installs Activation credentials and validates the schema without IoT DNS, ATOP or MQTT; a NULL or empty schema keeps DP operations disabled, and `iot_dp_get_schema_info()` reports a DP's type and read-only flag (GitLab MR !8).
-- tuya-ble — add `TUYA_BLE_CMD_BIGDATA_DOWNLINK` and `TUYA_BLE_CMD_BIGDATA_UPLINK`; `TUYA_BLE_FRM_BIGDATA_*` remain as backward-compatible aliases (GitLab MR !8).
-- tuya-ble — add `0x0093` AI voice downlink (`voice_data` callback) with ES8311 Opus speaker playback in the ESP-IDF AI earphones example (GitLab MR !8).
-- iot-client — add `IOT_DP_TYPE_BITMAP` (`bitmap` schema type, `uint32_t` bitmask with optional `maxlen` 1–32 bits) across DP state, reporting, persistence, schema upgrades, and BLE-only adapters (GitLab MR !8).
-- tools — `tools/extract_dp_schema.py` generates the product function-point header from an IoT platform DP function-point file for BLE-only firmware (GitLab MR !8).
-  - `--name` selects the C identifier of the schema array; the default is `BLE_ONLY_PRODUCT_SCHEMA`.
-  - The header is written to the `<schema.h>` argument, defaulting to `ble_only_product_schema.h` in the current directory; an existing file is never replaced.
-- tuya-ble — add `tuya_ble_try_send_voice_frame()` so applications can discard unsent live audio on stop (GitLab MR !8).
-- tuya-ble — add ESP-IDF BLE-only AI earphones with Opus uplink (`judaytxe`) and curtain control (`b9pa4ubn`), both with DP operation logs (GitLab MR !8).
-- Examples — retry BLE-only DP snapshot saves and Unbind cleanup while disconnected on ESP-IDF (GitLab MR !8).
-- iot-client — `iot_dp_apply_local_batch()` atomically applies authenticated local DP writes (GitLab MR !8).
+- tuya-ble — BLE-only Activation, Bound control, DP reports and two-way voice (GitLab MR !8).
+  - Rebuild consumers of `tuya_ble_prov_cfg_ext_t` and `tuya_ble_prov_state_t`. Retry sends on `TUYA_BLE_SEND_BUSY`.
+- iot-client — Local Activation, schema queries, atomic DP writes and bitmap DPs (GitLab MR !8).
+- Examples, tools — ESP-IDF BLE-only earphone and curtain demos plus a DP schema header generator (GitLab MR !8).
 
 ### Changed
 
 - **BREAKING** iot-client — `iot_dp_restore_json()` rejects invalid snapshots atomically. With a valid schema, `iot_client_init()` now returns NULL on restore failure (GitLab MR pending).
-
-- **BREAKING** common — the default log sink calls POSIX `localtime_r`, `flockfile` and `funlockfile` directly; native Win32 ports need a POSIX shim or their own `AGENTIC_KIT_LOG` sink (GitLab MR !8).
-- tuya-ble — add `TUYA_BLE_HAL_LOGD` (level 4) and bind `TUYA_BLE_HAL_LOGI` to info (level 3, was debug at level 4); per-packet, Trsmitr, DP frame, voice frame and advertising traces move to debug while pairing, binding and unbind/reset milestones stay info (GitLab MR !8).
-- tuya-ble — `tuya_ble_prov_init()` accepts `product_key` lengths 8 to 16 and advertises the actual length (was exactly 16) (GitLab MR !8).
-- tuya-ble — the device-info response advertises protocol version 4.8 for every product (was 4.4), including WiFi Provisioning-only devices (GitLab MR !8).
-- iot-client — `iot_client_connect()` resolves IoT DNS itself when the client has a devid but no resolved `mqtt_url`, and returns `OPRT_OK` on an already-connected client; with auto-connect enabled, `iot_client_init()` now returns `NULL` when IoT DNS fails or yields no MQTT endpoint (GitLab MR !8).
-- tuya-ble — keep the ESP-IDF `pair/pair-by-ble-only` and POSIX `pair/ble-only-activate` examples focused on Activation and reconnect. Use `examples/esp-idf/ble-only/` for product controls (GitLab MR !8).
-- **BREAKING** iot-client — validate every DP in a supplied schema. Invalid schemas disable DPs on Cloud Activation and restart, and block Local Activation (GitLab MR !8).
+- **BREAKING** common — native Win32 ports need a POSIX shim or custom `AGENTIC_KIT_LOG` sink (GitLab MR !8).
+- **BREAKING** iot-client — invalid schemas disable DPs on Cloud Activation and restart, and block Local Activation (GitLab MR !8).
+- iot-client — auto-connect initialization fails if MQTT endpoint resolution fails (GitLab MR !8).
+- tuya-ble — advertise protocol 4.8, accept 8–16 byte product keys and move packet traces to DEBUG (GitLab MR !8).
 
 ### Fixed
 
-- tuya-ble — clear binding and session state in `tuya_ble_prov_unbind()` (GitLab MR !8).
-- iot-client — commit schema upgrades atomically and retain pending DP reports for compatible values (GitLab MR !8, GitHub PR #49).
-- iot-client — retain credentials and schema after Token or QR code Activation if the first MQTT connection fails (GitLab MR !8, GitHub PR #49).
+- tuya-ble — clear binding and session state on Unbind (GitLab MR !8).
+- iot-client — preserve compatible pending DP reports across schema upgrades and retain Activation credentials and schema after initial MQTT failure (GitLab MR !8, GitHub PR #49).
 
 ## [0.6.0] - 2026-12-21
 
