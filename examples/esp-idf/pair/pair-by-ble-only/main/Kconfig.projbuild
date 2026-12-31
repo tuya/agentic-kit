@@ -1,20 +1,20 @@
-menu "BLE-only activation example"
+menu "BLE-only (9ss6zuxt)"
 
     config BLE_ONLY_PRODUCT_KEY
         string "Product identifier"
-        default "judaytxe"
+        default "9ss6zuxt"
         help
-            Product ID or product key for the BLE-only product in the Tuya App.
+            The Tuya product key (PID) matching main/product_schema.h.
 
     config BLE_ONLY_DEVICE_UUID
         string "Device UUID"
-        default ""
+        default "uuid17a65d2314ac60f5"
         help
             The device's Tuya UUID, either 16 bytes or 20 alphanumeric characters.
 
     config BLE_ONLY_AUTH_KEY
         string "Device Auth Key"
-        default ""
+        default "tNn74X0lff222ocdUVVFYmjP15oWr9Vn"
         help
             The 32-byte Auth Key provisioned for this device UUID.
 

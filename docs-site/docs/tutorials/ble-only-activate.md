@@ -58,6 +58,7 @@ cmake --build build-examples --target ble_only_activate -j 4
 
 | 示例 | 工程路径 | 说明 |
 | --- | --- | --- |
+| BLE 单点基础示例（`9ss6zuxt`） | `examples/esp-idf/pair/pair-by-ble-only` | 演示 BLE 单点绑定持久化、8 个 DP 的面板控制与查询，以及 `0x001D`/`0x0023` 数据透传回显 |
 | [智能窗帘](./ble-only/curtain.md) | `examples/esp-idf/ble-only/curtain` | 演示 19 个窗帘 DP 的面板控制、查询和状态上报，包含范围、只读和整批校验；示例不含电机驱动 |
 | [AI 耳机](./ble-only/ai-earphones.md) | `examples/esp-idf/ble-only/ai-earphones` | 演示 35 个 DP 控制、录音控制 DP 63 和 BLE 音频收发；默认启用板载 ES7210/ES8311 音频，可在 menuconfig 中关闭 `CONFIG_BLE_ONLY_AUDIO` |
 

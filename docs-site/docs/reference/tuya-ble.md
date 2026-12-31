@@ -10,7 +10,7 @@ sidebar_label: Tuya BLE
 | 接入路径 | 设备 WiFi / MQTT | 谁完成云端激活 | 固件 schema | BLE 本地 DP |
 | --- | --- | --- | --- | --- |
 | [BLE 辅助 WiFi 配网](../tutorials/pair-by-ble.md) | 需要 / 需要 | 设备使用 App 提供的 Token | 按产品需要 | 应用另行接入已绑定控制 |
-| [仅激活示例](../tutorials/ble-only-activate.md) | 无需 / 无需 | App | 无 | 关闭 |
+| [BLE 单点配网示例](../tutorials/ble-only-activate.md) | 无需 / 无需 | App | 固件预置（也可省略） | 写入、查询、上报与透传回显 |
 | [BLE 单点产品](../tutorials/ble-only/custom-product.md) | 无需 / 无需 | App | 固件预置 | 通过写入、查询和上报接入 |
 
 `modules/tuya-ble`（CMake 目标 `tuya_ble`）提供两种设备到 App 的 BLE 模式：
@@ -77,7 +77,7 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 ## 单模绑定 {#单模绑定}
 
-[BLE 单点配网示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[智能窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
+[BLE 单点配网示例](../tutorials/ble-only-activate.md)演示绑定、重连、基础 DP 控制与 `0x001D`/`0x0023` 数据透传回显（不注册 DP 回调时也可无 schema 绑定）。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[智能窗帘](../tutorials/ble-only/curtain.md)示例在此基础上演示对应产品业务。
 
 BLE 单点设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
 

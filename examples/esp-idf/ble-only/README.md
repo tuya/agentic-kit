@@ -6,7 +6,7 @@ Both products save their BLE Activation credentials in NVS and restore the bindi
 | --- | --- | --- |
 | [AI earphones](ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
 | [SmartCurtain](curtain/README.md) | `b9pa4ubn` | 19 DPs, including the read-only fault bitmap |
-| [Activation only](../pair/pair-by-ble-only/README.md) | Configurable | Credential delivery, persistence and reconnect without a DP schema |
+| [BLE Single-Point Provisioning](../pair/pair-by-ble-only/README.md) | `9ss6zuxt` (configurable) | Credential delivery, persistence, 8-DP panel control and `0x001D`/`0x0023` passthrough echo |
 
 ## Build and run
 
@@ -52,7 +52,7 @@ Before changing the device identity, remove the connected device in the App and 
 | --- | --- |
 | `Set the product and device identity in menuconfig` | Open `idf.py menuconfig` in the project you are flashing. Save both credentials, rebuild and flash again. |
 | `Build directory ... configured for project ...` | After a directory rename, run `idf.py fullclean` in the new directory, then `idf.py build`. This keeps `sdkconfig`. |
-| Binding succeeds but panel writes produce no DP logs | Check the project directory. `pair/pair-by-ble-only` handles Activation only. Flash the matching product project. |
+| Binding succeeds but panel writes produce no DP logs | Check the project directory and confirm the flashed product ID and schema match your Tuya App product. |
 | `No rule to make target` in `build-examples` | Build ESP-IDF firmware from the product directory with `idf.py`. The [POSIX loopback](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md#posix-offline-loopback-example-posix-offline) runs on a host. |
 
 ## Local control

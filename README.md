@@ -77,7 +77,7 @@ Each ESP-IDF project builds independently. Both product examples include binding
 
 | Project | Product ID | What to verify |
 | --- | --- | --- |
-| [BLE Single-Point Provisioning](examples/esp-idf/pair/pair-by-ble-only/README.md) | Configurable | Binding, reconnect and Unbind without DP control |
+| [BLE Single-Point Provisioning](examples/esp-idf/pair/pair-by-ble-only/README.md) | `9ss6zuxt` (configurable) | Binding, reconnect, 8-DP panel control and `0x001D`/`0x0023` passthrough echo |
 | [AI earphones](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
 | [SmartCurtain](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 DPs, curtain commands and status reports. Supply a motor driver for physical movement. |
 

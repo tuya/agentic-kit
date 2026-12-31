@@ -450,10 +450,10 @@ _Avoid_: device info (the BLE `0x0000` response), BT status.
   completions must not cross that boundary.
 - DP TLV validation rejects a malformed batch before invoking the application.
   The [BLE-only product examples](../../examples/esp-idf/ble-only/README.md)
+  and [BLE-only example](../../examples/esp-idf/pair/pair-by-ble-only/README.md)
   submit ordinary DP writes to the IoT Client for schema validation and atomic
-  commit. The earphones handle recording commands separately. The
-  [Activation example](../../examples/esp-idf/pair/pair-by-ble-only/README.md)
-  binds without a schema and installs no DP callbacks.
+  commit. The earphones handle recording commands separately, while leaving
+  `dp_write`/`dp_query` unset supports schema-less Activation and passthrough.
   `tuya_ble_dp_to_json()` serializes a validated batch as bare JSON, using Base64
   for raw values. Query requests and writes do not automatically report state.
 

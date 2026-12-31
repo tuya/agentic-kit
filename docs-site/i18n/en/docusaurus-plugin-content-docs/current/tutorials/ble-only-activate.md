@@ -58,6 +58,7 @@ Omit the arguments or pass `-` first to run offline. Look for `bound reconnect v
 
 | Example | Project path | Description |
 | --- | --- | --- |
+| BLE single-point starter (`9ss6zuxt`) | `examples/esp-idf/pair/pair-by-ble-only` | Demonstrates persistent BLE single-point binding, 8-DP panel control and queries, and `0x001D`/`0x0023` data passthrough echo |
 | [SmartCurtain](./ble-only/curtain.md) | `examples/esp-idf/ble-only/curtain` | Demonstrates panel control, queries and state reports for 19 curtain DPs, including range, read-only and whole-batch validation; the example has no motor driver |
 | [AI earphones](./ble-only/ai-earphones.md) | `examples/esp-idf/ble-only/ai-earphones` | Demonstrates 35 DPs, recording control DP 63 and BLE audio uplink/downlink; on-board ES7210/ES8311 audio is enabled by default and `CONFIG_BLE_ONLY_AUDIO` can be disabled in menuconfig |
 

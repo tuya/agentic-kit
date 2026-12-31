@@ -59,7 +59,7 @@ static int erase_record(void *ctx)
 static int save_activation(const tuya_ble_activation_info_t *info, void *ctx)
 {
     int rc = ble_only_accept_activation(ctx, info);
-    if (rc == OPRT_OK) ESP_LOGI(TAG, "Accepted BLE Activation credentials");
+    if (rc == OPRT_OK) ESP_LOGI(TAG, "Accepted BLE Activation credentials, devId=%s", info->dev_id);
     else ESP_LOGE(TAG, "Could not persist Activation credentials (%d)", rc);
     return rc == OPRT_OK ? 0 : -1;
 }

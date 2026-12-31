@@ -79,7 +79,7 @@ cmake --build build-examples
 
 | 工程 | 产品 ID | 验证内容 |
 | --- | --- | --- |
-| [BLE 单点配网](examples/esp-idf/pair/pair-by-ble-only/README.md) | 可配置 | 绑定、重连和解绑，无 DP 控制 |
+| [BLE 单点配网](examples/esp-idf/pair/pair-by-ble-only/README.md) | `9ss6zuxt`（可配置） | 绑定、重连、8 个 DP 面板控制和 `0x001D`/`0x0023` 数据透传回显 |
 | [AI 耳机](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 个 DP、ES7210 采集与 Opus 上行、ES8311 播放下行 Opus 音频 |
 | [智能窗帘](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 个 DP、开合指令和状态上报，电机驱动需自行接入 |
 

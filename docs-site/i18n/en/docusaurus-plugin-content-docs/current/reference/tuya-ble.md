@@ -10,7 +10,7 @@ sidebar_label: Tuya BLE
 | Integration | Device WiFi / MQTT | Cloud Activation | Firmware schema | Local BLE DPs |
 | --- | --- | --- | --- | --- |
 | [WiFi Provisioning over BLE](../tutorials/pair-by-ble.md) | Both required | Device uses the token from the App | Product dependent | Application adds Bound control separately |
-| [Activation-only example](../tutorials/ble-only-activate.md) | Neither required | App | None | Disabled |
+| [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) | Neither required | App | Embedded (optional) | Write, query, report and passthrough echo |
 | [BLE single-point product](../tutorials/ble-only/custom-product.md) | Neither required | App | Embedded | Write, query and report handlers |
 
 `modules/tuya-ble` (CMake target `tuya_ble`) provides two device-to-app BLE modes:
@@ -89,7 +89,7 @@ Unbind (`0x0005`) and Device reset (`0x0006`) request handling is described in
 
 ## Single-mode binding {#单模绑定}
 
-The [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [SmartCurtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
+The [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) demonstrates binding, reconnect, basic DP control and `0x001D`/`0x0023` data passthrough echo (leaving DP callbacks unset also supports schema-less binding). The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [SmartCurtain](../tutorials/ble-only/curtain.md) examples build product-specific workflows on the same flow.
 
 Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE single-point product.
 Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
