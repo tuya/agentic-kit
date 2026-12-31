@@ -58,9 +58,9 @@ cmake --build build-examples --target ble_only_activate -j 4
 
 | 示例 | 工程路径 | 说明 |
 | --- | --- | --- |
-| BLE 单点基础示例（`9ss6zuxt`） | `examples/esp-idf/pair/pair-by-ble-only` | 演示 BLE 单点绑定持久化、8 个 DP 的面板控制与查询，以及 `0x001D`/`0x0023` 数据透传回显 |
-| [智能窗帘](./ble-only/curtain.md) | `examples/esp-idf/ble-only/curtain` | 演示 19 个窗帘 DP 的面板控制、查询和状态上报，包含范围、只读和整批校验；示例不含电机驱动 |
-| [AI 耳机](./ble-only/ai-earphones.md) | `examples/esp-idf/ble-only/ai-earphones` | 演示 35 个 DP 控制、录音控制 DP 63 和 BLE 音频收发；默认启用板载 ES7210/ES8311 音频，可在 menuconfig 中关闭 `CONFIG_BLE_ONLY_AUDIO` |
+| [BLE 单点基础示例](./ble-only/basic-example.md) | `examples/esp-idf/pair/pair-by-ble-only` | 演示 BLE 单点设备的绑定恢复、DP 下发/查询与上报，以及设备与 App 双向数据透传回显 |
+| [智能窗帘](./ble-only/curtain.md) | `examples/esp-idf/ble-only/curtain` | 演示窗帘类 DP 业务闭环：19 个 DP 的下发、查询与上报，包含只读和范围校验；示例不含电机驱动 |
+| [AI 耳机](./ble-only/ai-earphones.md) | `examples/esp-idf/ble-only/ai-earphones` | 演示音频类 DP 与语音业务：35 个 DP 的下发/查询/上报、录音控制，以及设备与 App 的实时音频收发 |
 
 ## 接入自定义产品 {#custom-device}
 
