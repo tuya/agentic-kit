@@ -1,6 +1,6 @@
-# BLE-only Activation on ESP-IDF
+# BLE single-point provisioning on ESP-IDF
 
-This NimBLE example covers single-mode binding, bound reconnect and Unbind. The Tuya App handles cloud Activation and delivers credentials via extended Pairing (`0x0001`). The device saves them in NVS and starts without a product schema. For panel controls and recording, build the [BLE-only product examples](../../ble-only/README.md).
+This NimBLE example covers single-mode binding, bound reconnect and Unbind. The Tuya App handles cloud Activation and delivers credentials via extended Pairing (`0x0001`). The device saves them in NVS and starts without a product schema. For panel controls and recording, build the [BLE single-point product examples](../../ble-only/README.md).
 
 ## Configure and flash
 
@@ -13,7 +13,7 @@ idf.py set-target esp32s3
 idf.py menuconfig
 ```
 
-Open **BLE-only activation example**. Set **Product identifier** to your BLE-only product ID (default `judaytxe`). Enter the matching **Device UUID** (16 bytes or 20 alphanumeric characters) and **Device Auth Key** (32 bytes). Save and exit. See the [device authorization guide](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/get-authkey.md).
+Open **BLE-only activation example**. Set **Product identifier** to your BLE single-point product ID (default `judaytxe`). Enter the matching **Device UUID** (16 bytes or 20 alphanumeric characters) and **Device Auth Key** (32 bytes). Save and exit. See the [device authorization guide](../../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/get-authkey.md).
 
 If ESP-IDF reports that the build directory was configured for another project after a directory rename, run `idf.py fullclean` in the renamed project and rebuild. This preserves `sdkconfig`.
 

@@ -1,17 +1,50 @@
 ---
-title: Curtain (b9pa4ubn)
-sidebar_label: Curtain
+title: SmartCurtain
+sidebar_label: SmartCurtain
 ---
 
-# Curtain (`b9pa4ubn`)
+# SmartCurtain
 
 Use the Tuya App to test curtain commands, target position and status queries. The example supports 19 DPs and logs accepted commands. Moving a physical curtain requires a motor driver and sensors.
 
 ## Configure and flash {#setup}
 
-Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for **Curtain (b9pa4ubn)**. Enter the credentials issued for this product.
+Run from the repository root:
 
-After [building and flashing](../ble-only-activate.md#esp-idf-build), follow the [binding instructions](../ble-only-activate.md#binding). Add the device when the log shows `(unbound)`. After Pairing, reboot and reconnect to the existing device when you see `(bound)`. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
+```sh
+git submodule update --init --recursive
+cd examples/esp-idf/ble-only/curtain
+idf.py set-target esp32s3
+idf.py build flash monitor
+```
+
+`set-target` is needed only on first setup; after that, run `idf.py build flash monitor` in the project directory. For multiple serial ports, use `idf.py -p PORT build flash monitor`.
+
+The `menuconfig` menu is **Curtain (b9pa4ubn)**. The example pre-populates demonstration Device UUID and Device Auth Key values, so it can be built and flashed directly; use `idf.py menuconfig` to replace them when using your own device. The product ID is fixed to `b9pa4ubn`.
+
+## Add device {#binding}
+
+After flashing and starting the serial monitor, if the log shows `(unbound)`, add the device in the Tuya App:
+
+<div className="app-screenshots">
+
+1. Tap **Add Device** on the Tuya App home page.
+
+   ![Tap Add Device in the Tuya App](../../images/ble_only_add_device.jpg)
+
+2. Select the **SmartCurtain** device icon. The device starts activation.
+
+   ![Select the SmartCurtain device icon](../../images/ble_only_curtain_select.jpg)
+
+3. The device shows activation success. Tap **Done** to enter the device control panel automatically.
+
+   ![SmartCurtain activation succeeds](../../images/ble_only_curtain_success.jpg)
+
+</div>
+
+`Accepted BLE Activation credentials` in the serial log means the credentials were saved. Reboot the board; when the log shows `(bound)`, open the existing device in the App and reconnect. The device restores the binding and saved DP snapshot.
+
+To pair again, remove the device in the App. The device clears its local credentials and restores unbound advertising.
 
 ## Verify panel control {#panel}
 

@@ -11,7 +11,7 @@ sidebar_label: Tuya BLE
 | --- | --- | --- | --- | --- |
 | [WiFi Provisioning over BLE](../tutorials/pair-by-ble.md) | Both required | Device uses the token from the App | Product dependent | Application adds Bound control separately |
 | [Activation-only example](../tutorials/ble-only-activate.md) | Neither required | App | None | Disabled |
-| [BLE-only product](../tutorials/ble-only/custom-product.md) | Neither required | App | Embedded | Write, query and report handlers |
+| [BLE single-point product](../tutorials/ble-only/custom-product.md) | Neither required | App | Embedded | Write, query and report handlers |
 
 `modules/tuya-ble` (CMake target `tuya_ble`) provides two device-to-app BLE modes:
 unactivated devices receive WiFi credentials after Pairing; activated devices use saved
@@ -87,9 +87,9 @@ Unbind (`0x0005`) and Device reset (`0x0006`) request handling is described in
 
 ## Single-mode binding {#单模绑定}
 
-The [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [curtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
+The [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [SmartCurtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
 
-Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE-only product.
+Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE single-point product.
 Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
 
 For binding, reconnects and data passthrough alone, leave `dp_write` and `dp_query`
@@ -144,7 +144,7 @@ and product authorization policy.
 
 ## Reusing IoT DP state {#integration}
 
-BLE-only applications call `iot_client_init_local()` with the device ID and credentials
+BLE single-point applications call `iot_client_init_local()` with the device ID and credentials
 from Pairing and, when available, the firmware schema and saved DP snapshot. Initialization performs no
 IoT DNS, ATOP, or MQTT operations. A product with BLE and MQTT control can route both
 inputs to the same IoT client returned by Token or QR code Activation.

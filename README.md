@@ -71,17 +71,17 @@ Then run:
 ./build-examples/ota_demo
 ```
 
-### BLE-only examples
+### BLE single-point examples
 
 Each ESP-IDF project builds independently. Both product examples include binding.
 
 | Project | Product ID | What to verify |
 | --- | --- | --- |
-| [BLE-only Activation](examples/esp-idf/pair/pair-by-ble-only/README.md) | Configurable | Binding, reconnect and Unbind without DP control |
+| [BLE Single-Point Provisioning](examples/esp-idf/pair/pair-by-ble-only/README.md) | Configurable | Binding, reconnect and Unbind without DP control |
 | [AI earphones](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
-| [Curtain](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 DPs, curtain commands and status reports. Supply a motor driver for physical movement. |
+| [SmartCurtain](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 DPs, curtain commands and status reports. Supply a motor driver for physical movement. |
 
-On a host, run `(cd build-examples && ./ble_only_activate)` to verify binding and reconnect offline. See the [BLE-only Activation tutorial](docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md).
+On a host, run `(cd build-examples && ./ble_only_activate)` to verify binding and reconnect offline. See the [BLE Single-Point Provisioning tutorial](docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md).
 
 ## Contributing
 

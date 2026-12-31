@@ -1,15 +1,15 @@
 ---
-title: 接入自定义纯 BLE 产品
+title: 接入自定义 BLE 单点产品
 sidebar_label: 接入自定义产品
 ---
 
-# 接入自定义纯 BLE 产品
+# 接入自定义 BLE 单点产品
 
 从[窗帘示例](./curtain.md)复用 NimBLE、绑定和本地 DP 注册表。以下示例假设 DP 1 是可读写的布尔开关，DP 2 是只读的 0–100 数值。请按自己的产品定义替换 ID、类型和范围。
 
 ## 准备工程和产品定义 {#project}
 
-1. 在涂鸦 IoT 平台创建 BLE 单模产品，配置[功能点](../../guides/dp-basics.md)，按[设备授权流程](../../get-authkey.md)领取同一产品的 UUID 和 Auth Key。
+1. 在涂鸦 IoT 平台创建 BLE 单点产品，配置[功能点](../../guides/dp-basics.md)，按[设备授权流程](../../get-authkey.md)领取同一产品的 UUID 和 Auth Key。
 2. [下载功能点调试文件](./extract-schema.md#download)，保存为仓库根目录的 `downloaded.json`。在 Bash 或 Zsh 中执行以下命令，使用新的同级目录以保留组件相对路径。
 
 ```sh
@@ -18,7 +18,7 @@ cp -R examples/esp-idf/ble-only/curtain/{CMakeLists.txt,sdkconfig.defaults,main}
 python3 tools/extract_dp_schema.py downloaded.json examples/esp-idf/ble-only/my-device/main/product_schema.h
 ```
 
-核对生成的 DPID 和类型。若缺少功能点，请查看[支持的 DP 数据类型](./extract-schema.md#supported-types)。工具不会覆盖已有文件，更新时先生成到新文件再对比。进入 `examples/esp-idf/ble-only/my-device/`。
+核对生成的 DPID 和类型。若缺少功能点，请检查功能点调试文件是否包含对应 DP。工具不会覆盖已有文件，更新时先生成到新文件再对比。进入 `examples/esp-idf/ble-only/my-device/`。
 
 - 将 `CMakeLists.txt` 中的项目名改成 `project(ble_only_my_device)`。
 - 修改 `main/Kconfig.projbuild` 的菜单名和 `BLE_ONLY_PRODUCT_KEY` 的 `default` 值，填入实际产品 ID。保留 UUID 和 Auth Key 的配置项。
@@ -48,7 +48,7 @@ if (item.id == 1 && item.type == TUYA_BLE_DP_TYPE_BOOL) {
 
 ## 验证绑定和持久化 {#verify}
 
-在新工程中执行[首次配置](../ble-only-activate.md#configuration)，使用新菜单和匹配的授权。按[烧录与绑定步骤](../ble-only-activate.md#esp-idf-build)添加设备。应用通过 `ble_only_start()` 恢复 NVS 记录。固件中的 schema CRC 与保存记录匹配时恢复非 RAW 快照，变化时保留匹配的绑定凭据并重新初始化 DP。
+在新工程中按[编译与烧录步骤](./curtain.md#setup)完成首次配置，使用新菜单和匹配的授权，并按[添加设备步骤](./curtain.md#binding)完成绑定。应用通过 `ble_only_start()` 恢复 NVS 记录。固件中的 schema CRC 与保存记录匹配时恢复非 RAW 快照，变化时保留匹配的绑定凭据并重新初始化 DP。
 
 | 操作 | 预期结果 |
 | --- | --- |

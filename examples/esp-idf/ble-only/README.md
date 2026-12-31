@@ -1,11 +1,11 @@
-# BLE-only products on ESP-IDF
+# BLE single-point products on ESP-IDF
 
 Both products save their BLE Activation credentials in NVS and restore the binding on reboot. To pair again, remove the connected device in the App.
 
 | Project | Product ID | Capabilities |
 | --- | --- | --- |
 | [AI earphones](ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
-| [Curtain](curtain/README.md) | `b9pa4ubn` | 19 DPs, including the read-only fault bitmap |
+| [SmartCurtain](curtain/README.md) | `b9pa4ubn` | 19 DPs, including the read-only fault bitmap |
 | [Activation only](../pair/pair-by-ble-only/README.md) | Configurable | Credential delivery, persistence and reconnect without a DP schema |
 
 ## Build and run
@@ -28,7 +28,7 @@ For earphones, check the [ES7210 and ES8311 wiring](ai-earphones/README.md#recor
 
 If NVS initialization returns `ESP_ERR_NVS_NO_FREE_PAGES` or `ESP_ERR_NVS_NEW_VERSION_FOUND`, the shared startup code erases the entire default NVS partition before retrying. This also removes data from other namespaces in that partition.
 
-For a different product ID or DP schema, follow [Integrate a custom BLE-only product](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/custom-product.md). The guide starts from the curtain project and covers [generating the schema header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md), wiring DP callbacks and verifying persistence.
+For a different product ID or DP schema, follow [Integrate a custom BLE single-point product](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/custom-product.md). The guide starts from the curtain project and covers [generating the schema header](../../../docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only/extract-schema.md), wiring DP callbacks and verifying persistence.
 
 ```sh
 idf.py build

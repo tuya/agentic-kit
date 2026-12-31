@@ -1,15 +1,15 @@
 ---
-title: Integrate a custom BLE-only product
+title: Integrate a custom BLE single-point product
 sidebar_label: Integrate a custom product
 ---
 
-# Integrate a custom BLE-only product
+# Integrate a custom BLE single-point product
 
 Reuse NimBLE, binding and the local DP registry from the [curtain example](./curtain.md). This walkthrough assumes a writable boolean switch on DP 1 and a read-only measurement from 0 to 100 on DP 2. Substitute the IDs, types and ranges from your product.
 
 ## Prepare the project and schema {#project}
 
-1. Create a single-mode BLE product on the Tuya IoT platform, define its [DPs](../../guides/dp-basics.md) and obtain the matching UUID and Auth Key through [device authorization](../../get-authkey.md).
+1. Create a BLE single-point product on the Tuya IoT platform, define its [DPs](../../guides/dp-basics.md) and obtain the matching UUID and Auth Key through [device authorization](../../get-authkey.md).
 2. [Download the function debugging file](./extract-schema.md#download) as `downloaded.json` in the repository root. Run these commands in Bash or Zsh. A new sibling directory keeps the component paths valid.
 
 ```sh
@@ -18,7 +18,7 @@ cp -R examples/esp-idf/ble-only/curtain/{CMakeLists.txt,sdkconfig.defaults,main}
 python3 tools/extract_dp_schema.py downloaded.json examples/esp-idf/ble-only/my-device/main/product_schema.h
 ```
 
-Check the generated IDs and types against the [supported DP types](./extract-schema.md#supported-types). The tool refuses to overwrite an existing file. Generate updates separately and compare them. Enter `examples/esp-idf/ble-only/my-device/`.
+Check the generated IDs and types. If a DP is missing, verify that the function debugging file contains it. The tool refuses to overwrite an existing file. Generate updates separately and compare them. Enter `examples/esp-idf/ble-only/my-device/`.
 
 - Set `project(ble_only_my_device)` in `CMakeLists.txt`.
 - In `main/Kconfig.projbuild`, change the menu name and set the `default` of `BLE_ONLY_PRODUCT_KEY` to your product ID. Keep the UUID and Auth Key fields.
@@ -48,7 +48,7 @@ if (item.id == 1 && item.type == TUYA_BLE_DP_TYPE_BOOL) {
 
 ## Verify binding and persistence {#verify}
 
-Follow [first-time setup](../ble-only-activate.md#configuration) in your new project using its menu and matching credentials. [Flash and bind](../ble-only-activate.md#esp-idf-build). The `ble_only_start()` helper restores the NVS record. A matching firmware schema CRC restores the non-RAW snapshot. A changed CRC keeps matching binding credentials and reinitializes the DPs.
+Follow the [configure and flash steps](./curtain.md#setup) in your new project using its menu and matching credentials, then [add the device](./curtain.md#binding). The `ble_only_start()` helper restores the NVS record. A matching firmware schema CRC restores the non-RAW snapshot. A changed CRC keeps matching binding credentials and reinitializes the DPs.
 
 | Action | Expected result |
 | --- | --- |

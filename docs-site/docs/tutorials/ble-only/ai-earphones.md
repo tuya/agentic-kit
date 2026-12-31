@@ -1,19 +1,52 @@
 ---
-title: AI 耳机 (judaytxe)
+title: AI 耳机
 sidebar_label: AI 耳机
 ---
 
-# AI 耳机 (`judaytxe`)
+# AI 耳机
 
 在立创 ESP32-S3 上连接涂鸦 App，验证 35 个 DP 中的开关控制和录音控制，将 ES7210 采集的音频编码为 Opus 帧通过 BLE `0x0091` 发送给 App，并将 App 通过 `0x0093` 下发的 Opus 音频解码后经板载 ES8311 扬声器播放。
 
 ## 配置与烧录 {#setup}
 
-按[BLE 单点配网工程配置表](../ble-only-activate.md#panel-validation)选择 **AI earphones (judaytxe)**，填写该产品的设备授权。
+在仓库根目录执行：
 
-ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。I2C1（SDA GPIO 1、SCL GPIO 2）共用 ES7210 麦克风 ADC（`0x41`）、ES8311 扬声器 DAC（`0x18`）和 PCA9557 IO 扩展芯片（`0x19`，`IO1` 控制功放使能）。I2S0 的 MCLK、BCLK、WS、DIN、DOUT 分别接 GPIO 38、14、13、12、45。接线不同时，可关闭该选项测试普通 DP。
+```sh
+git submodule update --init --recursive
+cd examples/esp-idf/ble-only/ai-earphones
+idf.py set-target esp32s3
+idf.py build flash monitor
+```
 
-完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按[绑定步骤](../ble-only-activate.md#binding)操作。串口显示 `(unbound)` 时添加设备。配网成功后重启，看到 `(bound)` 即可在 App 中打开已有设备重连。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
+`set-target` 只需首次执行；后续进入工程目录后运行 `idf.py build flash monitor` 即可。多串口时使用 `idf.py -p PORT build flash monitor`。
+
+工程对应 `menuconfig` 菜单 **AI earphones (judaytxe)**。示例已预置演示用 Device UUID 和 Device Auth Key，可直接编译烧录；使用自有设备时再通过 `idf.py menuconfig` 替换授权信息。Product ID 固定为 `judaytxe`。
+
+ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。I2C1（SDA GPIO 1、SCL GPIO 2）共用 ES7210 麦克风 ADC（`0x41`）、ES8311 扬声器 DAC（`0x18`）和 PCA9557 IO 扩展芯片（`0x19`，`IO1` 控制功放使能）。I2S0 的 MCLK、BCLK、WS、DIN、DOUT 分别接 GPIO 38、14、13、12、45。接线不同时，可通过 `idf.py menuconfig` 关闭该选项测试普通 DP。
+
+## 添加设备 {#binding}
+
+烧录并启动串口监视器后，如果日志显示 `(unbound)`，使用涂鸦 App 添加设备：
+
+<div className="app-screenshots">
+
+1. 在涂鸦 App 首页点击 **“添加设备”**。
+
+   ![在涂鸦 App 中点击“添加设备”](../../images/ble_only_add_device.jpg)
+
+2. 选择 **“JX116B”** 设备图标，设备开始激活。
+
+   ![选择“JX116B”设备图标](../../images/ble_only_earphone_select.jpg)
+
+3. 设备显示激活成功，点击 **“完成”** 后自动进入设备控制面板。
+
+   ![JX116B 激活成功](../../images/ble_only_earphone_success.jpg)
+
+</div>
+
+串口出现 `Accepted BLE Activation credentials` 表示凭据已保存。重启开发板，看到 `(bound)` 后在 App 中打开已有设备重连，设备会恢复绑定和已保存的 DP 快照。
+
+需要重新配网时，在 App 中移除设备；设备清除本地凭据并恢复未绑定广播。
 
 ## 在 App 中录音与播放 {#record}
 

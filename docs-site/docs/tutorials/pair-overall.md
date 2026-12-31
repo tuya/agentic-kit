@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # 配网方式总览
 
-涂鸦 App 可通过 BLE 给设备传递 WiFi 凭据，也可以代纯 BLE 设备完成云端激活。请按设备的联网方式选择教程。
+涂鸦 App 可通过 BLE 给设备传递 WiFi 凭据，也可以代 BLE 单点设备完成云端激活。请按设备的联网方式选择教程。
 
 | | 设备扫 App 二维码 | 设备展示二维码 App 扫 | OpenAPI Token 激活 | BLE 辅助 WiFi 配网 | BLE 单点配网 |
 |---|---|---|---|---|---|
@@ -25,7 +25,7 @@ sidebar_position: 1
 
 设备扫码、App 扫码和 BLE 辅助 WiFi 配网都需要设备连接涂鸦云 MQTT。只完成 Token 激活时，App 仍可能提示配网超时。默认 `.mqtt_disable_auto_connect = false`，SDK 在激活后自动尝试连接。若设为 `true`，应用需在激活成功后及时调用 `iot_client_connect()`。
 
-纯 BLE 设备由 App 代为激活，无需连接 MQTT。按[绑定与重连步骤](./ble-only-activate.md#binding)检查设备是否已保存凭据。
+BLE 单点设备由 App 代为激活，无需连接 MQTT。请从[BLE 单点配网示例](./ble-only-activate.md#panel-validation)进入对应示例，检查设备是否已保存凭据。
 
 注：以上说的 App，可以是以下任意一种：
 

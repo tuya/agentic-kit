@@ -1,19 +1,52 @@
 ---
-title: AI earphones (judaytxe)
+title: AI earphones
 sidebar_label: AI earphones
 ---
 
-# AI earphones (`judaytxe`)
+# AI earphones
 
 Connect a Lichuang ESP32-S3 to the Tuya App. Test the switch and recording controls in the 35-DP schema, stream ES7210 microphone audio to the App as Opus frames over BLE (`0x0091`), and decode App-originated `0x0093` Opus audio frames for playback through the onboard ES8311 speaker.
 
 ## Configure and flash {#setup}
 
-Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for **AI earphones (judaytxe)**. Enter the credentials issued for this product.
+Run from the repository root:
 
-On ESP32-S3, `CONFIG_BLE_ONLY_AUDIO` is enabled by default. I2C1 (SDA GPIO 1, SCL GPIO 2) connects the ES7210 ADC (`0x41`), ES8311 DAC (`0x18`), and PCA9557 I/O expander (`0x19`, `IO1` amplifier enable). I2S0 uses GPIO 38, 14, 13, 12 and 45 for MCLK, BCLK, WS, DIN and DOUT respectively. Disable this option to test ordinary DPs on boards with different wiring.
+```sh
+git submodule update --init --recursive
+cd examples/esp-idf/ble-only/ai-earphones
+idf.py set-target esp32s3
+idf.py build flash monitor
+```
 
-After [building and flashing](../ble-only-activate.md#esp-idf-build), follow the [binding instructions](../ble-only-activate.md#binding). Add the device when the log shows `(unbound)`. After Pairing, reboot and reconnect to the existing device when you see `(bound)`. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
+`set-target` is needed only on first setup; after that, run `idf.py build flash monitor` in the project directory. For multiple serial ports, use `idf.py -p PORT build flash monitor`.
+
+The `menuconfig` menu is **AI earphones (judaytxe)**. The example pre-populates demonstration Device UUID and Device Auth Key values, so it can be built and flashed directly; use `idf.py menuconfig` to replace them when using your own device. The product ID is fixed to `judaytxe`.
+
+On ESP32-S3, `CONFIG_BLE_ONLY_AUDIO` is enabled by default. I2C1 (SDA GPIO 1, SCL GPIO 2) connects the ES7210 ADC (`0x41`), ES8311 DAC (`0x18`), and PCA9557 I/O expander (`0x19`, `IO1` amplifier enable). I2S0 uses GPIO 38, 14, 13, 12 and 45 for MCLK, BCLK, WS, DIN and DOUT respectively. Disable this option in `idf.py menuconfig` to test ordinary DPs on boards with different wiring.
+
+## Add device {#binding}
+
+After flashing and starting the serial monitor, if the log shows `(unbound)`, add the device in the Tuya App:
+
+<div className="app-screenshots">
+
+1. Tap **Add Device** on the Tuya App home page.
+
+   ![Tap Add Device in the Tuya App](../../images/ble_only_add_device.jpg)
+
+2. Select the **JX116B** device icon. The device starts activation.
+
+   ![Select the JX116B device icon](../../images/ble_only_earphone_select.jpg)
+
+3. The device shows activation success. Tap **Done** to enter the device control panel automatically.
+
+   ![JX116B activation succeeds](../../images/ble_only_earphone_success.jpg)
+
+</div>
+
+`Accepted BLE Activation credentials` in the serial log means the credentials were saved. Reboot the board; when the log shows `(bound)`, open the existing device in the App and reconnect. The device restores the binding and saved DP snapshot.
+
+To pair again, remove the device in the App. The device clears its local credentials and restores unbound advertising.
 
 ## Record and play audio in the App {#record}
 

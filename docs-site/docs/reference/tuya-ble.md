@@ -11,7 +11,7 @@ sidebar_label: Tuya BLE
 | --- | --- | --- | --- | --- |
 | [BLE 辅助 WiFi 配网](../tutorials/pair-by-ble.md) | 需要 / 需要 | 设备使用 App 提供的 Token | 按产品需要 | 应用另行接入已绑定控制 |
 | [仅激活示例](../tutorials/ble-only-activate.md) | 无需 / 无需 | App | 无 | 关闭 |
-| [纯 BLE 产品](../tutorials/ble-only/custom-product.md) | 无需 / 无需 | App | 固件预置 | 通过写入、查询和上报接入 |
+| [BLE 单点产品](../tutorials/ble-only/custom-product.md) | 无需 / 无需 | App | 固件预置 | 通过写入、查询和上报接入 |
 
 `modules/tuya-ble`（CMake 目标 `tuya_ble`）提供两种设备到 App 的 BLE 模式：
 未激活设备通过 Pairing 接收 WiFi 凭据；已激活设备使用保存的激活凭据进行本地 DP 控制。
@@ -75,9 +75,9 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 ## 单模绑定 {#单模绑定}
 
-[BLE 单点配网示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
+[BLE 单点配网示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[智能窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
 
-BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
+BLE 单点设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
 
 只需绑定、重连和数据透传时，可不注册 `dp_write` / `dp_query` 回调（保持为 `NULL`）。
 此时 DP 写入和查询返回失败应答，不影响绑定、重连和数据透传。
@@ -115,7 +115,7 @@ BLE 校验的是线上的表示，schema 类型、取值范围和产品授权策
 
 ## 复用 IoT DP {#integration}
 
-纯 BLE 应用用 `iot_client_init_local()` 将 Pairing 交付的设备 ID、凭据和可选的固件 schema 安装到离线 IoT 实例。设备启动时可传入对应的 DP 快照，初始化不触发 IoT DNS、ATOP 或 MQTT。支持 BLE 与 MQTT 控制的产品使用 Token 或二维码激活返回的 IoT 实例，由两个入口共用其中的 DP 状态。
+BLE 单点应用用 `iot_client_init_local()` 将 Pairing 交付的设备 ID、凭据和可选的固件 schema 安装到离线 IoT 实例。设备启动时可传入对应的 DP 快照，初始化不触发 IoT DNS、ATOP 或 MQTT。支持 BLE 与 MQTT 控制的产品使用 Token 或二维码激活返回的 IoT 实例，由两个入口共用其中的 DP 状态。
 
 应用按以下顺序衔接两个所属上下文：
 

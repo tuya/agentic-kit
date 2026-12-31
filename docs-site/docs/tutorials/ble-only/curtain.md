@@ -1,17 +1,50 @@
 ---
-title: 窗帘 (b9pa4ubn)
-sidebar_label: 窗帘
+title: 智能窗帘
+sidebar_label: 智能窗帘
 ---
 
-# 窗帘 (`b9pa4ubn`)
+# 智能窗帘
 
 用涂鸦 App 测试窗帘的开合、目标位置和状态查询。示例支持 19 个 DP，串口会打印已接受的控制命令。实际驱动窗帘需要接入电机和传感器。
 
 ## 配置与烧录 {#setup}
 
-按[BLE 单点配网工程配置表](../ble-only-activate.md#panel-validation)选择 **Curtain (b9pa4ubn)**，填写该产品的设备授权。
+在仓库根目录执行：
 
-完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按[绑定步骤](../ble-only-activate.md#binding)操作。串口显示 `(unbound)` 时添加设备。配网成功后重启，看到 `(bound)` 即可在 App 中打开已有设备重连。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
+```sh
+git submodule update --init --recursive
+cd examples/esp-idf/ble-only/curtain
+idf.py set-target esp32s3
+idf.py build flash monitor
+```
+
+`set-target` 只需首次执行；后续进入工程目录后运行 `idf.py build flash monitor` 即可。多串口时使用 `idf.py -p PORT build flash monitor`。
+
+工程对应 `menuconfig` 菜单 **Curtain (b9pa4ubn)**。示例已预置演示用 Device UUID 和 Device Auth Key，可直接编译烧录；使用自有设备时再通过 `idf.py menuconfig` 替换授权信息。Product ID 固定为 `b9pa4ubn`。
+
+## 添加设备 {#binding}
+
+烧录并启动串口监视器后，如果日志显示 `(unbound)`，使用涂鸦 App 添加设备：
+
+<div className="app-screenshots">
+
+1. 在涂鸦 App 首页点击 **“添加设备”**。
+
+   ![在涂鸦 App 中点击“添加设备”](../../images/ble_only_add_device.jpg)
+
+2. 选择 **“智能窗帘”** 设备图标，设备开始激活。
+
+   ![选择“智能窗帘”设备图标](../../images/ble_only_curtain_select.jpg)
+
+3. 设备显示激活成功，点击 **“完成”** 后自动进入设备控制面板。
+
+   ![智能窗帘激活成功](../../images/ble_only_curtain_success.jpg)
+
+</div>
+
+串口出现 `Accepted BLE Activation credentials` 表示凭据已保存。重启开发板，看到 `(bound)` 后在 App 中打开已有设备重连，设备会恢复绑定和已保存的 DP 快照。
+
+需要重新配网时，在 App 中移除设备；设备清除本地凭据并恢复未绑定广播。
 
 ## 验证面板控制 {#panel}
 

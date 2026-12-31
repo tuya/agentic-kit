@@ -5,32 +5,17 @@ sidebar_label: 生成 DP 头文件
 
 # 生成产品功能点头文件
 
-生产环境 BLE 单模产品构建固件时，需先从 IoT 平台下载产品的功能点调试文件，使用工具 `tools/extract_dp_schema.py` 生成 SDK 需要的产品功能点头文件，参考：[生成 C 头文件](#extract)。
+生产环境 BLE 单点产品构建固件时，需先从 IoT 平台下载产品的功能点调试文件，使用工具 `tools/extract_dp_schema.py` 生成 SDK 需要的产品功能点头文件，参考：[生成 C 头文件](#extract)。
 
 ## 下载功能点调试文件 {#download}
 
-登录 [Tuya IoT 平台](https://iot.tuya.com)，选择「AI产品」进入「产品开发」选择你的 BLE 单模产品，点击「开发详情」。
+登录 [Tuya IoT 平台](https://iot.tuya.com)，选择「AI产品」进入「产品开发」选择你的 BLE 单点产品，点击「开发详情」。
 
 ![产品详情的功能定义页面](../../images/cloud_product_detail.png)
 
 在开发详情页，选择「硬件开发」，找到页面中「下载资料」，对应「开发资料」的「功能点调试文件」-> 点击「下载」得到功能点调试 JSON 文件。
 
 ![下载功能点调试文件](../../images/cloud_product_function_file_download.png)
-
-## 支持的 DP 数据类型 {#supported-types}
-
-下表列出各类 DP 可保留的 `property` 字段。工具只复制导出文件中实际存在的字段。
-
-| 顶层 `type` | 数据类型 | `property` 中保留的字段 |
-| --- | --- | --- |
-| `obj` | `bool`（布尔值） | `type` |
-| `obj` | `value`（整数） | `type`、`min`、`max`、`scale`、`step` |
-| `obj` | `enum`（枚举） | `type`、`range` |
-| `obj` | `string`（字符串） | `type`、`maxlen` |
-| `obj` | `bitmap`（位图） | `type`、`maxlen` |
-| `raw` | `raw`（二进制数据） | 无 |
-
-工具会跳过不支持的 DP 类型及缺少有效属性定义的 `obj` 功能点，保留原始 DPID。若所有 DP 均被过滤，工具会报错退出。生成后请核对所需功能点是否完整。
 
 ## 生成 C 头文件 {#extract}
 
@@ -60,4 +45,4 @@ static const char BLE_ONLY_PRODUCT_SCHEMA[] =
 #endif /* BLE_ONLY_PRODUCT_SCHEMA_H */
 ```
 
-生成后，在[自定义纯 BLE 产品工程](./custom-product.md#project)中将数组传给 `ble_only_persistence_t.schema`。
+生成后，在[自定义 BLE 单点产品工程](./custom-product.md#project)中将数组传给 `ble_only_persistence_t.schema`。

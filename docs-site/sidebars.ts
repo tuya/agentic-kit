@@ -24,7 +24,7 @@ const sidebars: SidebarsConfig = {
         },
         {
           type: 'category',
-          label: '纯 BLE 产品',
+          label: 'BLE 单点产品',
           items: [
             'tutorials/ble-only/custom-product',
             'tutorials/ble-only/extract-schema',

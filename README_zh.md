@@ -73,17 +73,17 @@ cmake --build build-examples
 ./build-examples/ota_demo
 ```
 
-### 纯 BLE 示例
+### BLE 单点示例
 
 以下 ESP-IDF 工程均可独立编译。产品工程已包含绑定流程。
 
 | 工程 | 产品 ID | 验证内容 |
 | --- | --- | --- |
-| [纯 BLE 激活](examples/esp-idf/pair/pair-by-ble-only/README.md) | 可配置 | 绑定、重连和解绑，无 DP 控制 |
+| [BLE 单点配网](examples/esp-idf/pair/pair-by-ble-only/README.md) | 可配置 | 绑定、重连和解绑，无 DP 控制 |
 | [AI 耳机](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 个 DP、ES7210 采集与 Opus 上行、ES8311 播放下行 Opus 音频 |
-| [窗帘](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 个 DP、开合指令和状态上报，电机驱动需自行接入 |
+| [智能窗帘](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 个 DP、开合指令和状态上报，电机驱动需自行接入 |
 
-在主机上运行 `(cd build-examples && ./ble_only_activate)` 可离线验证绑定与重连。详见[纯 BLE 激活教程](docs-site/docs/tutorials/ble-only-activate.md)。
+在主机上运行 `(cd build-examples && ./ble_only_activate)` 可离线验证绑定与重连。详见[BLE 单点配网教程](docs-site/docs/tutorials/ble-only-activate.md)。
 
 ## 版本与发布
 
