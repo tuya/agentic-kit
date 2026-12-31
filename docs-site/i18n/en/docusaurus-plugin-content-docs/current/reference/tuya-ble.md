@@ -54,6 +54,8 @@ Provisioning configuration and adds:
 - `voice_data(sn, format, audio, len, voice_data_ctx)` and `voice_data_ctx`: receives `0x0093` App-originated AI voice playback frames; see [Hey Tuya voice control and bidirectional audio](#voice).
 - `passthrough(data, len, passthrough_ctx)`: receives `0x001D` Tuya data
   passthrough; see [Tuya data passthrough](#passthrough).
+- `general_passthrough(data, len, general_passthrough_ctx)`: receives `0x0023`
+  general data passthrough; see [Tuya data passthrough](#passthrough).
 
 DP callback buffers are borrowed only for that call. Return 0 after copying and accepting
 work; any other result sends a failure ACK to the app. Callbacks must not block, reenter
@@ -227,9 +229,15 @@ after GATT disconnect or a new device-info exchange. Carry the originating
 `connection_generation` with asynchronous replies and discard stale results
 before sending.
 
-This API handles `0x001D`. The transparent DP channel (`0x801E`/`0x801F`) and
-WiFi credential delivery (`0x801B`/`0x801C`) keep their separate processing
-paths; this API does not parse JSON or DP TLV.
+This API handles `0x001D`. For general data passthrough (`0x0023`,
+`FRM_DATA_PASSTHROUGH_REQ`), configure `general_passthrough` and
+`general_passthrough_ctx` for receive and call
+`tuya_ble_send_general_passthrough(&ble_state, payload, sizeof(payload))` to
+send; it shares the same authentication gate, 258-byte length ceiling,
+no-automatic-ACK receive contract, `ACK_SN=0` outgoing frames and backpressure
+behavior while remaining a distinct channel. The transparent DP channel
+(`0x801E`/`0x801F`) and WiFi credential delivery (`0x801B`/`0x801C`) keep their
+separate processing paths; this API does not parse JSON or DP TLV.
 
 ## Hey Tuya voice control and bidirectional audio {#voice}
 

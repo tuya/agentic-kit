@@ -153,7 +153,19 @@ consuming a Frame SN. The receive buffer is borrowed only during the callback.
 All access stays on the BLE owner; asynchronous application replies must carry
 their originating Connection generation and discard stale results.
 _Avoid_: Transparent DP channel (`0x801E`/`0x801F`), legacy WiFi credential
-delivery (`0x801B`/`0x801C`), general data passthrough (`0x0023`).
+delivery (`0x801B`/`0x801C`), General data passthrough (`0x0023`).
+
+**General data passthrough** (cmd `0x0023`):
+An opaque, bidirectional payload of up to `TUYA_BLE_PASSTHROUGH_MAX_LEN` (258)
+bytes (`FRM_DATA_PASSTHROUGH_REQ`). Configure `general_passthrough` to receive
+nonempty payloads and call `tuya_ble_send_general_passthrough()` explicitly to
+send them. Shares the same cryptographic Pairing gate (KEY_12 unbound, KEY_15
+bound), length bounds, no-automatic-ACK receive contract, `ACK_SN=0` outgoing
+Frames, bounded TX queue backpressure (`TUYA_BLE_SEND_BUSY`), and BLE-owner /
+Connection generation discipline as Tuya data passthrough (`0x001D`), while
+staying a distinct channel so callers can reply on the matching command.
+_Avoid_: Tuya data passthrough (`0x001D`), Transparent DP channel
+(`0x801E`/`0x801F`), legacy WiFi credential delivery (`0x801B`/`0x801C`).
 
 **Voice control** (cmd `0x0094`, Hey Tuya):
 A 3-byte `[Version][Type][Opcode]` payload flowing both directions in the

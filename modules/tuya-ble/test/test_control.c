@@ -47,6 +47,9 @@ typedef struct {
     unsigned passthrough_events;
     uint8_t passthrough_data[TUYA_BLE_PASSTHROUGH_MAX_LEN];
     size_t passthrough_len;
+    unsigned general_passthrough_events;
+    uint8_t general_passthrough_data[TUYA_BLE_PASSTHROUGH_MAX_LEN];
+    size_t general_passthrough_len;
 } control_peer_t;
 
 static void put32(uint8_t *p, uint32_t value)
@@ -181,6 +184,14 @@ static void passthrough_reply(const uint8_t *data, size_t len, void *ctx)
     if (len <= sizeof(peer->passthrough_data))
         memcpy(peer->passthrough_data, data, len);
 }
+static void general_passthrough_reply(const uint8_t *data, size_t len, void *ctx)
+{
+    control_peer_t *peer = ctx;
+    peer->general_passthrough_events++;
+    peer->general_passthrough_len = len;
+    if (len <= sizeof(peer->general_passthrough_data))
+        memcpy(peer->general_passthrough_data, data, len);
+}
 static int crypt(int encrypt, const uint8_t key[16], const uint8_t iv[16],
                  const uint8_t *input, size_t len, uint8_t *output)
 {
@@ -267,7 +278,8 @@ static int setup(tuya_ble_prov_state_t *state, control_peer_t *peer, int bound)
         .activation_info = activation_reply, .activation_ctx = peer,
         .voice_control = voice_reply, .voice_ctx = peer,
         .unbound = unbound_notification, .unbound_ctx = peer,
-        .passthrough = passthrough_reply, .passthrough_ctx = peer
+        .passthrough = passthrough_reply, .passthrough_ctx = peer,
+        .general_passthrough = general_passthrough_reply, .general_passthrough_ctx = peer
     };
     CHECK(tuya_ble_prov_init(state, &cfg) == 0);
     return 0;
@@ -2197,6 +2209,140 @@ static int passthrough_backpressure_copies_payloads(void)
     return 0;
 }
 
+/* 0x0023 general data passthrough is opaque in either paired form, stays
+ * separate from 0x001D, and receives no automatic reply. */
+static int general_passthrough_roundtrip(void)
+{
+    for (unsigned bound = 0; bound < 2; bound++) {
+        tuya_ble_prov_state_t state;
+        control_peer_t peer;
+        uint8_t key[16], data[258], reply[512];
+        size_t len;
+        CHECK(TUYA_BLE_PASSTHROUGH_MAX_LEN == sizeof(data));
+        for (size_t i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(255 - i);
+        CHECK((bound ? handshake(&state, &peer, key)
+                     : unbound_handshake(&state, &peer, key)) == 0);
+        uint8_t mode = bound ? 15 : 12;
+        CHECK(receive(&state, mode, key, 0x23, 3, data, sizeof(data)) == 0);
+        CHECK(peer.general_passthrough_events == 1 && peer.general_passthrough_len == sizeof(data));
+        CHECK(!memcmp(peer.general_passthrough_data, data, sizeof(data)));
+        CHECK(!peer.passthrough_events && !peer.complete && !peer.writes && !peer.queries &&
+              !credentials_called);
+        CHECK(receive(&state, mode, key, 0x23, 3, data, sizeof(data)) == 0);
+        CHECK(peer.general_passthrough_events == 1 && !peer.complete); /* Replay. */
+        CHECK(tuya_ble_send_general_passthrough(&state, data, sizeof(data)) == 0);
+        CHECK(peer.complete == 1 && peer.notifications > 10);
+        CHECK(response(&peer, 0, key, mode, 0x23, 0, reply, &len) == 0);
+        CHECK(len == sizeof(data) && !memcmp(reply, data, len));
+        clear_packets(&peer);
+        /* 0x001D and 0x0023 remain independent on the same session. */
+        CHECK(receive(&state, mode, key, 0x1d, 4, data, 4) == 0);
+        CHECK(peer.passthrough_events == 1 && peer.passthrough_len == 4 &&
+              peer.general_passthrough_events == 1);
+    }
+    return 0;
+}
+
+static int general_passthrough_is_gated_and_bounded(void)
+{
+    for (unsigned bound = 0; bound < 2; bound++) {
+        tuya_ble_prov_state_t state;
+        control_peer_t peer;
+        uint8_t first[16], key[16], material[38], reply[512];
+        uint8_t data[259] = {0, 0xff, 0x80}, request[] = {0, 244};
+        size_t len;
+        uint8_t mode = bound ? 15 : 12;
+        uint8_t initial_mode = bound ? 14 : 11;
+        CHECK(setup(&state, &peer, bound) == 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, 1) < 0);
+        CHECK((bound ? key14(first) : key11(first)) == 0);
+        CHECK(receive(&state, initial_mode, first, 0x23, 1, data, 1) == 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete && !state.last_rx_sn);
+        CHECK(receive(&state, initial_mode, first, 0, 1, request, sizeof(request)) == 0);
+        CHECK(response(&peer, 0, first, initial_mode, 0, 1, reply, &len) == 0);
+        size_t prefix = bound ? 32 : 16;
+        if (bound) {
+            memcpy(material, local_key, 16);
+            memcpy(material + 16, secret_key, 16);
+        } else {
+            memcpy(material, first, 16);
+        }
+        memcpy(material + prefix, reply + 6, 6);
+        CHECK(mbedtls_md5(material, prefix + 6, key) == 0);
+        clear_packets(&peer);
+        tuya_ble_prov_set_paired(&state, true);
+        CHECK(receive(&state, mode, key, 0x23, 2, data, 1) == 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, 1) < 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete && state.last_rx_sn == 1);
+        CHECK(receive(&state, mode, key, 1, 2, identity, 16) == 0);
+        CHECK(state.authenticated && state.paired);
+        clear_packets(&peer);
+        CHECK(receive(&state, initial_mode, first, 0x23, 3, data, 1) == 0);
+        CHECK(receive(&state, 0, NULL, 0x23, 3, data, 1) == 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete && state.last_rx_sn == 2);
+        CHECK(receive(&state, mode, key, 0x23, 3, data, sizeof(data)) == 0);
+        CHECK(receive(&state, mode, key, 0x23, 4, NULL, 0) == 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete);
+        uint32_t send_sn = state.sn;
+        CHECK(tuya_ble_send_general_passthrough(NULL, data, 1) < 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, NULL, 1) < 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, 0) < 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, sizeof(data)) < 0);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, UINT16_MAX) < 0);
+        CHECK(state.sn == send_sn && !state.tx_count && !peer.complete);
+        state.cfg.general_passthrough = NULL;
+        CHECK(receive(&state, mode, key, 0x23, 5, data, 1) == 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, 1) == 0); /* TX-only port. */
+        CHECK(response(&peer, 0, key, mode, 0x23, 0, reply, &len) == 0);
+        CHECK(len == 1 && reply[0] == data[0]);
+        state.cfg.general_passthrough = general_passthrough_reply;
+        tuya_ble_prov_close(&state);
+        clear_packets(&peer);
+        CHECK(state.cfg.general_passthrough == general_passthrough_reply);
+        CHECK(tuya_ble_send_general_passthrough(&state, data, 1) < 0);
+        CHECK(receive(&state, mode, key, 0x23, 6, data, 1) == 0);
+        CHECK(!peer.general_passthrough_events && !peer.complete);
+    }
+    return 0;
+}
+
+static int general_passthrough_backpressure_copies_payloads(void)
+{
+    tuya_ble_prov_state_t state;
+    control_peer_t peer;
+    uint8_t key[16], data[258], reply[512];
+    size_t len;
+    CHECK(handshake(&state, &peer, key) == 0);
+    peer.busy = 1;
+    for (unsigned i = 0; i < TUYA_BLE_TX_QUEUE_DEPTH; i++) {
+        memset(data, 0x40 + i, sizeof(data));
+        CHECK(tuya_ble_send_general_passthrough(&state, data, sizeof(data)) == 0);
+        memset(data, 0, sizeof(data)); /* The queue must own its copy. */
+    }
+    CHECK(!peer.complete && state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH);
+    uint32_t send_sn = state.sn;
+    CHECK(tuya_ble_send_general_passthrough(&state, data, sizeof(data)) == TUYA_BLE_SEND_BUSY);
+    CHECK(state.sn == send_sn && state.tx_count == TUYA_BLE_TX_QUEUE_DEPTH);
+    peer.busy = 0;
+    CHECK(tuya_ble_prov_tx_ready(&state) == 0);
+    CHECK(peer.complete == TUYA_BLE_TX_QUEUE_DEPTH && !state.tx_count);
+    for (unsigned i = 0; i < TUYA_BLE_TX_QUEUE_DEPTH; i++) {
+        CHECK(response(&peer, i, key, 15, 0x23, 0, reply, &len) == 0);
+        CHECK(len == sizeof(data));
+        for (size_t j = 0; j < len; j++) CHECK(reply[j] == 0x40 + i);
+    }
+    clear_packets(&peer);
+    peer.entropy_fail = 1;
+    CHECK(tuya_ble_send_general_passthrough(&state, data, 1) < 0);
+    CHECK(!state.tx_count && !peer.complete);
+    peer.entropy_fail = 0;
+    state.sn = UINT32_MAX;
+    CHECK(tuya_ble_send_general_passthrough(&state, data, 1) < 0);
+    CHECK(!state.tx_count && !peer.complete);
+    return 0;
+}
+
 static int bind_api_validation(void)
 {
     tuya_ble_prov_state_t state;
@@ -2462,6 +2608,9 @@ int test_control(void)
     RUN(passthrough_roundtrip);
     RUN(passthrough_is_gated_and_bounded);
     RUN(passthrough_backpressure_copies_payloads);
+    RUN(general_passthrough_roundtrip);
+    RUN(general_passthrough_is_gated_and_bounded);
+    RUN(general_passthrough_backpressure_copies_payloads);
 #undef RUN
     printf("PASS %u BLE bound-control wire scenarios\n", passed);
     return 0;

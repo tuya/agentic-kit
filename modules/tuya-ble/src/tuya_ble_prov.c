@@ -384,14 +384,25 @@ int tuya_ble_prov_send_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
     return tuya_ble_send(state, cmd, data, data_len, encrypt_mode);
 }
 
-int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
-                              const uint8_t *data, uint16_t len)
+static int send_passthrough_cmd(tuya_ble_prov_state_t *state, uint16_t cmd,
+                                const uint8_t *data, uint16_t len)
 {
     if (!paired_session(state) || !data || !len || len > TUYA_BLE_PASSTHROUGH_MAX_LEN)
         return -1;
     if (state->tx_count >= TUYA_BLE_TX_QUEUE_DEPTH) return TUYA_BLE_SEND_BUSY;
-    return send_frame_with_ack(state, TUYA_BLE_CMD_DATA_PASSTHROUGH, data, len,
-                                session_mode(state), 0);
+    return send_frame_with_ack(state, cmd, data, len, session_mode(state), 0);
+}
+
+int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
+                              const uint8_t *data, uint16_t len)
+{
+    return send_passthrough_cmd(state, TUYA_BLE_CMD_DATA_PASSTHROUGH, data, len);
+}
+
+int tuya_ble_send_general_passthrough(tuya_ble_prov_state_t *state,
+                                      const uint8_t *data, uint16_t len)
+{
+    return send_passthrough_cmd(state, TUYA_BLE_CMD_GENERAL_PASSTHROUGH, data, len);
 }
 
 int tuya_ble_send_voice_control(tuya_ble_prov_state_t *state, uint8_t opcode)
@@ -880,21 +891,27 @@ static void handle_bt_dev_info_req(tuya_ble_prov_state_t *state, uint16_t cmd,
     }
 }
 
-/* Protocol section 8.34 leaves the payload format to the App. Deliver only
- * the declared bytes; no DP/JSON parsing or automatic reply is defined. */
+/* Protocol section 8.34 (0x001D) and general data passthrough (0x0023) leave
+ * the payload format to the App. Deliver only the declared bytes; no DP/JSON
+ * parsing or automatic reply is defined. */
 static void handle_passthrough(tuya_ble_prov_state_t *state, uint16_t cmd,
                                const uint8_t *data, uint16_t len)
 {
-    (void)cmd;
     if (!len || len > TUYA_BLE_PASSTHROUGH_MAX_LEN) {
-        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough length rejected (%u)", len);
+        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough CMD=0x%04X length rejected (%u)",
+                          cmd, len);
         return;
     }
-    if (!state->cfg.passthrough) {
-        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough without a callback");
+    bool general = (cmd == TUYA_BLE_CMD_GENERAL_PASSTHROUGH);
+    void (*cb)(const uint8_t *, size_t, void *) =
+        general ? state->cfg.general_passthrough : state->cfg.passthrough;
+    void *ctx = general ? state->cfg.general_passthrough_ctx
+                        : state->cfg.passthrough_ctx;
+    if (!cb) {
+        TUYA_BLE_HAL_LOGW("[PROTO] Passthrough CMD=0x%04X without a callback", cmd);
         return;
     }
-    state->cfg.passthrough(data, len, state->cfg.passthrough_ctx);
+    cb(data, len, ctx);
 }
 
 /* Hey Tuya voice-mode control (0x0094): a 3-byte [Version][Type][Opcode]
@@ -1103,6 +1120,7 @@ static const cmd_entry_t k_cmd_table[] = {
     { TUYA_BLE_CMD_DIRECT_CREDS,         CMD_GATE_PROVISIONING, handle_direct_wifi_credentials },
     { TUYA_BLE_CMD_BIGDATA_DOWNLINK,     CMD_GATE_PROVISIONING, handle_bigdata_downlink },
     { TUYA_BLE_CMD_DATA_PASSTHROUGH,     CMD_GATE_SESSION,      handle_passthrough },
+    { TUYA_BLE_CMD_GENERAL_PASSTHROUGH,  CMD_GATE_SESSION,      handle_passthrough },
     { TUYA_BLE_CMD_VOICE_CTRL,           CMD_GATE_SESSION,      handle_voice_control },
     { TUYA_BLE_CMD_BT_DEV_INFO,          CMD_GATE_SESSION,      handle_bt_dev_info_req },
     { TUYA_BLE_CMD_UNBIND,               CMD_GATE_SESSION,      handle_unbind_req },

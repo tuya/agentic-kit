@@ -47,6 +47,8 @@ WiFi 配网接入步骤见 [BLE 配网教程](../tutorials/pair-by-ble.md)。
 - `voice_data(sn, format, audio, len, voice_data_ctx)` 与 `voice_data_ctx`：接收 `0x0093` App 下行 AI 音频帧，见[Hey Tuya 语音控制与双向音频](#voice)。
 - `passthrough(data, len, passthrough_ctx)`：接收 `0x001D` Tuya 数据透传，见
   [Tuya 数据透传](#passthrough)。
+- `general_passthrough(data, len, general_passthrough_ctx)`：接收 `0x0023` 通用数据透传，见
+  [Tuya 数据透传](#passthrough)。
 
 DP 回调中的缓冲只在本次调用有效。返回 0 表示已复制并接受工作，其他返回值使 App
 收到失败 ACK。回调不能阻塞、重入该 BLE state 或调用 MQTT；队列已满应返回失败。
@@ -179,7 +181,9 @@ int rc = tuya_ble_send_passthrough(&ble_state, payload, sizeof(payload));
 绑定形态的握手及 KEY_15。GATT 断开或新设备信息交换后必须重新 Pairing；异步回复
 应携带原 `connection_generation`，在发送前丢弃已过期的结果。
 
-该接口对应 `0x001D`。透明 DP 通道 `0x801E/0x801F` 与 WiFi 凭据下发
+该接口对应 `0x001D`。如需处理 `0x0023` 通用数据透传（`FRM_DATA_PASSTHROUGH_REQ`），可配置
+`general_passthrough` 与 `general_passthrough_ctx` 接收，并调用
+`tuya_ble_send_general_passthrough(&ble_state, payload, sizeof(payload))` 发送；其鉴权、长度上限（258 字节）、无自动应答、`ACK_SN=0` 及背压语义与 `0x001D` 相同，且两条通道相互独立。透明 DP 通道 `0x801E/0x801F` 与 WiFi 凭据下发
 `0x801B/0x801C` 继续使用各自的处理路径；这里不解析 JSON 或 DP TLV。
 
 ## Hey Tuya 语音控制与双向音频 {#voice}

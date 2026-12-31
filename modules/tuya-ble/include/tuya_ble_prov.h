@@ -257,6 +257,16 @@ typedef struct {
      * NULL drops incoming passthrough data. */
     void (*passthrough)(const uint8_t *data, size_t len, void *ctx);
     void *passthrough_ctx;
+    /* Optional general data passthrough (cmd 0x0023, FRM_DATA_PASSTHROUGH_REQ).
+     * Receives 1..TUYA_BLE_PASSTHROUGH_MAX_LEN opaque bytes after cryptographic
+     * Pairing in either session form (KEY_12 unbound, KEY_15 bound). The buffer
+     * is borrowed only during this call and is not NUL-terminated. Copy any
+     * retained data. Called on the BLE owner context; must not block, reenter
+     * this state or call MQTT. The SDK sends no automatic response; queue
+     * application replies back to the BLE owner and call
+     * tuya_ble_send_general_passthrough(). NULL drops incoming 0x0023 data. */
+    void (*general_passthrough)(const uint8_t *data, size_t len, void *ctx);
+    void *general_passthrough_ctx;
     /* Fill real Classic Bluetooth information on the BLE owner context and
      * return 0 on success. NULL or a nonzero return sends a failure status. */
     int (*bt_info)(tuya_ble_bt_info_t *info, void *ctx);
@@ -401,6 +411,13 @@ int tuya_ble_prov_send_frame(tuya_ble_prov_state_t *state, uint16_t cmd,
  * not mean delivered. A receive callback is not required for sending. */
 int tuya_ble_send_passthrough(tuya_ble_prov_state_t *state,
                               const uint8_t *data, uint16_t len);
+
+/* Send 1..TUYA_BLE_PASSTHROUGH_MAX_LEN opaque bytes on cmd 0x0023
+ * (general data passthrough, FRM_DATA_PASSTHROUGH_REQ). Same session,
+ * ownership, queueing, ACK_SN=0, and backpressure contract as
+ * tuya_ble_send_passthrough(). A receive callback is not required for sending. */
+int tuya_ble_send_general_passthrough(tuya_ble_prov_state_t *state,
+                                      const uint8_t *data, uint16_t len);
 
 /* Send a Hey Tuya voice-mode request (cmd 0x0094) from the device to the
  * App — REQUEST_START to ask for a recording turn, REQUEST_STOP to end one.

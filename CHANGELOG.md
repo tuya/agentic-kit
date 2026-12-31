@@ -12,6 +12,8 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 
 ### Added
 
+- tuya-ble — add `0x0023` general data passthrough: `tuya_ble_send_general_passthrough()` and `tuya_ble_prov_cfg_ext_t.general_passthrough` / `general_passthrough_ctx` (GitLab MR pending).
+  - The `tuya_ble_prov_cfg_ext_t` and `tuya_ble_prov_state_t` layouts changed; rebuild consumers.
 - tuya-ble — BLE-only Activation, Bound control, DP reports and two-way voice (GitLab MR !8).
   - Rebuild consumers of `tuya_ble_prov_cfg_ext_t` and `tuya_ble_prov_state_t`. Retry sends on `TUYA_BLE_SEND_BUSY`.
 - iot-client — Local Activation, schema queries, atomic DP writes and bitmap DPs (GitLab MR !8).
