@@ -14,8 +14,8 @@ sidebar_label: 纯 BLE 激活
 | 工程 | 从仓库根目录进入工程 | `menuconfig` 菜单 | 重启行为 |
 | --- | --- | --- | --- |
 | 仅激活，无 DP 控制 | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | 恢复绑定 |
-| [窗帘](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | 清除本地绑定，需重新添加 |
-| [AI 耳机](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | 清除本地绑定，需重新添加 |
+| [窗帘](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | 恢复绑定 |
+| [AI 耳机](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | 恢复绑定 |
 
 ## ESP-IDF 产品与设备配置 {#configuration}
 
@@ -49,10 +49,10 @@ idf.py flash monitor
 
 ## ESP-IDF 绑定与重连 {#binding}
 
-根据串口日志 `Started BLE-only activation example` 后的状态操作。
+启动时，固件先读取 NVS，再初始化蓝牙。请根据串口日志中的绑定状态操作。
 
 - `(unbound)` — 打开手机蓝牙并确保手机联网，在涂鸦 App 中添加 `AKBLE`。看到 `Accepted BLE Activation credentials` 表示凭据已保存。
-- `(bound)` — 在 App 中打开已有设备重连。仅激活工程（`pair/pair-by-ble-only`）以及调用 `ble_only_start()` 的[自定义产品工程](./ble-only/custom-product.md)可通过重启验证绑定恢复；窗帘和 AI 耳机示例每次启动都会清除本地绑定。
+- `(bound)` — 在 App 中打开已有设备重连。配网成功后可重启开发板，确认绑定已恢复。
 
 验证解绑时，保持连接并从 App 移除设备。固件在应答前写入解绑标记，随后清除本地记录，断开后恢复未绑定广播。清除失败时，断开后仍会重试。若要沿用绑定，请跳过解绑。
 

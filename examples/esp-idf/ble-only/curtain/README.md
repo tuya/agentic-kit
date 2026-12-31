@@ -2,7 +2,7 @@
 
 From the repository root, run `cd examples/esp-idf/ble-only/curtain` to enter this project. Follow the [build and binding instructions](../README.md#build-and-run) for first-time setup. Once configured, run `idf.py build flash monitor` here.
 
-This demo implements the BLE panel and device state for schema `000002c84v`. It has no audio dependency or voice control callback. Every boot clears its saved NVS binding record (`ble_only_start_unbound()`) so the board starts in `(unbound)` Pairing state for repeated testing; switch to `ble_only_start()` to persist bindings and matching non-RAW DP snapshots across reboots.
+This demo implements the BLE panel and device state for schema `000002c84v`. It has no audio dependency or voice control callback. On reboot, it restores the binding and the latest matching non-RAW DP snapshot from NVS.
 
 The [product definitions](../../../common/ble-only/curtain.h) put all 19 DPs in the IoT registry, including the read-only three-bit fault bitmap (DP 12). All 19 DPs use their original wire types.
 

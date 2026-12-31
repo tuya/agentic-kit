@@ -34,7 +34,7 @@ static ble_only_persistence_t s_persistence = {
 
 ## Connect control and feedback {#control}
 
-Keep `.dp_write = on_dp_write`, `.dp_query = on_dp_query` and `.dp_ctx = &s_persistence` in `app_main()`, and replace `ble_only_start_unbound(&s_persistence, cfg, process_ble)` with `ble_only_start(&s_persistence, cfg, process_ble)` so the firmware restores its saved binding across reboots. The `ble_only_start()` helper connects credential storage, Unbind and polling to NimBLE and initializes the IoT client with the `ble_only_persistence_t.schema` schema. The `ble_only_*` helpers live in `examples/common/ble-only/` and `examples/esp-idf/pair/common/`.
+Keep `.dp_write = on_dp_write`, `.dp_query = on_dp_query` and `.dp_ctx = &s_persistence` in `app_main()`, and keep the call to `ble_only_start(&s_persistence, cfg, process_ble)` to restore the saved binding on reboot. The `ble_only_start()` helper connects credential storage, Unbind and polling to NimBLE and initializes the IoT client with the `ble_only_persistence_t.schema` schema. The `ble_only_*` helpers live in `examples/common/ble-only/` and `examples/esp-idf/pair/common/`.
 
 1. **Writes**. Keep `ble_only_reports_apply_write()` and call `ble_only_mark_dp_changed()` on success. After the full batch passes validation, replace the curtain branches in the `tuya_ble_dp_next()` loop with the code below. Check the log first, then copy the requested switch state to the driver task. The ACK confirms acceptance. Report hardware outcomes through a status DP.
 2. **Queries**. Keep `ble_only_reports_queue_query()`. An empty ID list requests all available values. Queries skip read-only DP 2 until the first measurement.

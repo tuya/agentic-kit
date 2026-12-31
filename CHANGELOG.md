@@ -15,7 +15,7 @@ New entries use platform-qualified references such as `GitLab MR !N` and, for Gi
 - tuya-ble — BLE-only Activation, Bound control, DP reports and two-way voice (GitLab MR !8).
   - Rebuild consumers of `tuya_ble_prov_cfg_ext_t` and `tuya_ble_prov_state_t`. Retry sends on `TUYA_BLE_SEND_BUSY`.
 - iot-client — Local Activation, schema queries, atomic DP writes and bitmap DPs (GitLab MR !8).
-- Examples, tools — ESP-IDF BLE-only earphone and curtain demos plus a DP schema header generator (GitLab MR !8).
+- Examples, tools — ESP-IDF BLE-only earphone and curtain demos with persistent binding plus a DP schema header generator (GitLab MR !8).
 
 ### Changed
 

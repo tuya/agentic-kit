@@ -34,7 +34,7 @@ static ble_only_persistence_t s_persistence = {
 
 ## 接入控制和反馈 {#control}
 
-保留 `app_main()` 中的 `.dp_write = on_dp_write`、`.dp_query = on_dp_query` 和 `.dp_ctx = &s_persistence`，并将窗帘示例末尾的 `ble_only_start_unbound(&s_persistence, cfg, process_ble)` 替换为 `ble_only_start(&s_persistence, cfg, process_ble)` 以在重启后恢复绑定。`ble_only_start()` 将凭据存储、解绑和轮询接入 NimBLE，并用 `ble_only_persistence_t.schema` 初始化 IoT 客户端。`ble_only_*` 是示例辅助函数，实现在 `examples/common/ble-only/` 和 `examples/esp-idf/pair/common/`。
+保留 `app_main()` 中的 `.dp_write = on_dp_write`、`.dp_query = on_dp_query` 和 `.dp_ctx = &s_persistence`，并保留 `ble_only_start(&s_persistence, cfg, process_ble)` 调用以在重启后恢复绑定。`ble_only_start()` 将凭据存储、解绑和轮询接入 NimBLE，并用 `ble_only_persistence_t.schema` 初始化 IoT 客户端。`ble_only_*` 是示例辅助函数，实现在 `examples/common/ble-only/` 和 `examples/esp-idf/pair/common/`。
 
 1. **写入**。保留 `ble_only_reports_apply_write()` 和成功后的 `ble_only_mark_dp_changed()`。整批通过校验后，用下方代码替换 `tuya_ble_dp_next()` 循环内的窗帘分支。先观察日志，再把开关目标值复制给驱动任务。ACK 表示命令已接受，硬件执行结果由状态 DP 报告。
 2. **查询**。保留 `ble_only_reports_queue_query()`。空 ID 列表查询全部可用值，首次测量前跳过只读 DP 2。

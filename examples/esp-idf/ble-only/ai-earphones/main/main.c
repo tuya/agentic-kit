@@ -105,5 +105,5 @@ void app_main(void)
         .voice_data_ctx = &s_voice,
 #endif
     };
-    ble_only_start_unbound(&s_persistence, cfg, process_ble);
+    ble_only_start(&s_persistence, cfg, process_ble);
 }

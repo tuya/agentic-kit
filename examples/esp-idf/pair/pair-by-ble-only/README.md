@@ -28,9 +28,9 @@ Use `idf.py -p PORT flash monitor` to select a port. Replace `PORT` with your bo
 
 ## Verify binding
 
-1. Look for `Started BLE-only activation example (unbound)` on a fresh board. The advertised name is `AKBLE`.
+1. Look for `No saved BLE Activation, ready for Pairing (unbound)` on a fresh board. The advertised name is `AKBLE`.
 2. Enable Bluetooth and network access on the phone. Add the device in the Tuya App. The board logs `Accepted BLE Activation credentials` after committing the verified credentials.
-3. Reboot and look for `Started BLE-only activation example (bound)`. Reconnect from the App. Panel DP writes and queries are disabled in this project.
+3. Reboot and look for `Device already bound, restored BLE Activation from NVS (bound)`. Reconnect from the App. Panel DP writes and queries are disabled in this project.
 4. To test Unbind, remove the device from the connected App. The firmware saves a removal marker before the ACK, logs `Unbound and cleared local state` and retries a failed erase even after disconnect. Verify that the next boot reports `(unbound)`.
 
-Both shipped product examples (`curtain` and `ai-earphones`) clear their local binding on every boot and must be added again in the App. A custom product calling `ble_only_start()` with the same product ID, UUID and Auth Key can reuse a preserved NVS binding if you skip step 4.
+To reuse this binding in the curtain or AI earphones example, skip step 4, preserve NVS and configure the same product ID, UUID and Auth Key.

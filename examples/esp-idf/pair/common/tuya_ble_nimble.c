@@ -603,7 +603,8 @@ int tuya_ble_nimble_start_ext(const tuya_ble_prov_cfg_ext_t *cfg,
     nimble_port_freertos_init(nimble_host_task);
     s_running = true;
 
-    ESP_LOGI(TAG, "BLE provisioning started, device=%s, notify_handle=%d",
+    ESP_LOGI(TAG, "%s started, device=%s, notify_handle=%d",
+             enable_wifi_scan ? "BLE provisioning" : "BLE-only transport",
              cfg->device_name, s_notify_attr_handle);
     return 0;
 }

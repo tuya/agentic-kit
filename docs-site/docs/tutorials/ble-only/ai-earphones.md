@@ -13,7 +13,7 @@ sidebar_label: AI 耳机
 
 ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。I2C1（SDA GPIO 1、SCL GPIO 2）共用 ES7210 麦克风 ADC（`0x41`）、ES8311 扬声器 DAC（`0x18`）和 PCA9557 IO 扩展芯片（`0x19`，`IO1` 控制功放使能）。I2S0 的 MCLK、BCLK、WS、DIN、DOUT 分别接 GPIO 38、14、13、12、45。接线不同时，可关闭该选项测试普通 DP。
 
-耳机每次启动都会清除本地绑定。完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，请按 [`(unbound)` 步骤](../ble-only-activate.md#binding)重新添加设备。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
+完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按[绑定步骤](../ble-only-activate.md#binding)操作。串口显示 `(unbound)` 时添加设备。配网成功后重启，看到 `(bound)` 即可在 App 中打开已有设备重连。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
 
 ## 在 App 中录音与播放 {#record}
 

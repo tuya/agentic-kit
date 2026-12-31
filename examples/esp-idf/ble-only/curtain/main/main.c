@@ -49,5 +49,5 @@ void app_main(void)
         .dp_query = on_dp_query,
         .dp_ctx = &s_persistence,
     };
-    ble_only_start_unbound(&s_persistence, cfg, process_ble);
+    ble_only_start(&s_persistence, cfg, process_ble);
 }

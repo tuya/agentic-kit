@@ -125,6 +125,13 @@ static void ble_only_start_impl(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext
     }
 
     const bool bound = p->client != NULL;
+    if (bound) {
+        ESP_LOGI(TAG, "Device already bound, restored BLE Activation from NVS (bound), devId=%s, productId=%s",
+                 p->credentials.devid, CONFIG_BLE_ONLY_PRODUCT_KEY);
+    } else {
+        ESP_LOGI(TAG, "No saved BLE Activation, ready for Pairing (unbound), uuid=%s, productId=%s",
+                 CONFIG_BLE_ONLY_DEVICE_UUID, CONFIG_BLE_ONLY_PRODUCT_KEY);
+    }
     cfg.device_name = "AKBLE";
     cfg.product_key = CONFIG_BLE_ONLY_PRODUCT_KEY;
     cfg.uuid = CONFIG_BLE_ONLY_DEVICE_UUID;
@@ -138,7 +145,6 @@ static void ble_only_start_impl(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext
     cfg.unbound = on_unbound;
     cfg.unbound_ctx = p;
     ESP_ERROR_CHECK(tuya_ble_nimble_start_ext(&cfg, process_ble) == 0 ? ESP_OK : ESP_FAIL);
-    ESP_LOGI(TAG, "Started BLE-only activation example (%s)", bound ? "bound" : "unbound");
 }
 
 void ble_only_start(ble_only_persistence_t *p, tuya_ble_prov_cfg_ext_t cfg,

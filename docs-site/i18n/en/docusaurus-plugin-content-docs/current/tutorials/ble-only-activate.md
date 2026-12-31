@@ -14,8 +14,8 @@ The Tuya App handles cloud Activation and delivers credentials through extended 
 | Project | Run from the repository root | `menuconfig` menu | On reboot |
 | --- | --- | --- | --- |
 | Activation only, without DP control | `cd examples/esp-idf/pair/pair-by-ble-only` | **BLE-only activation example** | Restores the binding |
-| [Curtain](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | Clears the local binding. Add the device again. |
-| [AI earphones](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | Clears the local binding. Add the device again. |
+| [Curtain](./ble-only/curtain.md) | `cd examples/esp-idf/ble-only/curtain` | **Curtain (b9pa4ubn)** | Restores the binding |
+| [AI earphones](./ble-only/ai-earphones.md) | `cd examples/esp-idf/ble-only/ai-earphones` | **AI earphones (judaytxe)** | Restores the binding |
 
 ## ESP-IDF product and device configuration {#configuration}
 
@@ -49,10 +49,10 @@ For subsequent builds, run `idf.py build flash monitor` in the configured projec
 
 ## ESP-IDF binding and reconnect {#binding}
 
-Check the state after `Started BLE-only activation example` in the serial monitor.
+Check the binding state in the serial monitor. The firmware reads NVS and logs the state before starting Bluetooth.
 
 - `(unbound)` — Enable Bluetooth and network access on the phone and add `AKBLE` in the Tuya App. The board logs `Accepted BLE Activation credentials` after saving the credentials.
-- `(bound)` — Open the existing device in the App and reconnect. Use the Activation project (`pair/pair-by-ble-only`) or a [custom product project](./ble-only/custom-product.md) calling `ble_only_start()` to verify binding across reboots; the curtain and AI earphones examples clear their local binding on every boot.
+- `(bound)` — Open the existing device in the App and reconnect. Reboot after Pairing to verify that the binding survives.
 
 To test Unbind, remove the connected device in the App. The firmware writes a removal marker before the ACK, clears local state and resumes unbound advertising on disconnect. It retries a failed erase even while disconnected. Skip Unbind if you intend to reuse the binding.
 

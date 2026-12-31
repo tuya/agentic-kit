@@ -2,7 +2,7 @@
 
 From the repository root, run `cd examples/esp-idf/ble-only/ai-earphones` to enter this project. Follow the [build and binding instructions](../README.md#build-and-run) for first-time setup. Once configured, run `idf.py build flash monitor` here.
 
-Its [35-DP schema](../../../common/ble-only/ai_earphones.h) supports panel writes, queries and reports. Every boot clears any saved binding and starts in `(unbound)` pairing mode. Toggle boolean DP 7 and check the reported value. DP 1 is an enum with the values `interrupt`, `drop` and `off`.
+Its [35-DP schema](../../../common/ble-only/ai_earphones.h) supports panel writes, queries and reports. After Pairing, reboot and check for `(bound)` before reconnecting from the App. Toggle boolean DP 7 and check the reported value. DP 1 is an enum with the values `interrupt`, `drop` and `off`.
 
 Check the [DP logs](../README.md#dp-logs) for `DP write accepted id=7 type=BOOL len=1 value=true` when switching DP 7 on. Recording commands use the same format with `id=63 type=STRING`.
 

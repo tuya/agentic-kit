@@ -13,7 +13,7 @@ Follow the [shared ESP-IDF setup](../ble-only-activate.md#panel-validation) for 
 
 On ESP32-S3, `CONFIG_BLE_ONLY_AUDIO` is enabled by default. I2C1 (SDA GPIO 1, SCL GPIO 2) connects the ES7210 ADC (`0x41`), ES8311 DAC (`0x18`), and PCA9557 I/O expander (`0x19`, `IO1` amplifier enable). I2S0 uses GPIO 38, 14, 13, 12 and 45 for MCLK, BCLK, WS, DIN and DOUT respectively. Disable this option to test ordinary DPs on boards with different wiring.
 
-After [building and flashing](../ble-only-activate.md#esp-idf-build), add the earphones using the [`(unbound)` steps](../ble-only-activate.md#binding). Every boot clears their local binding. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
+After [building and flashing](../ble-only-activate.md#esp-idf-build), follow the [binding instructions](../ble-only-activate.md#binding). Add the device when the log shows `(unbound)`. After Pairing, reboot and reconnect to the existing device when you see `(bound)`. See [troubleshooting](../ble-only-activate.md#troubleshooting) if needed.
 
 ## Record and play audio in the App {#record}
 
