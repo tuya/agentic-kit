@@ -75,7 +75,7 @@ DP 控制。已绑定控制模式关闭 WiFi 凭据与 big-data 配网命令。
 
 ## 单模绑定 {#单模绑定}
 
-[纯 BLE 激活示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
+[BLE 单点配网示例](../tutorials/ble-only-activate.md)演示无 schema 的绑定和重连。[AI 耳机](../tutorials/ble-only/ai-earphones.md)和[窗帘](../tutorials/ble-only/curtain.md)示例在同一流程上增加产品 DP 控制。
 
 BLE 单模设备将 `comm_ability` 设为 `TUYA_BLE_COMM_ABILITY_BLE`，通过扩展 Pairing（`0x0001`）完成绑定。`0x001B` 激活信息下发暂不支持。
 

@@ -10,7 +10,7 @@ sidebar_position: 7
 
 本章介绍如何在嵌入式设备上通过 BLE（蓝牙低功耗）实现设备配网。涂鸦 App 通过 BLE 连接将 Wi-Fi 凭据和配网 Token 传递给设备，设备无需摄像头或屏幕即可完成配网。
 
-BLE 单模产品请使用[纯 BLE 激活示例](./ble-only-activate.md)。
+BLE 单点产品请使用[BLE 单点配网示例](./ble-only-activate.md)。
 
 ## 适用场景 {#适用场景}
 

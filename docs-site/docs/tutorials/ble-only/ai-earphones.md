@@ -9,7 +9,7 @@ sidebar_label: AI 耳机
 
 ## 配置与烧录 {#setup}
 
-按[纯 BLE 工程配置表](../ble-only-activate.md#panel-validation)选择 **AI earphones (judaytxe)**，填写该产品的设备授权。
+按[BLE 单点配网工程配置表](../ble-only-activate.md#panel-validation)选择 **AI earphones (judaytxe)**，填写该产品的设备授权。
 
 ESP32-S3 默认启用 `CONFIG_BLE_ONLY_AUDIO`。I2C1（SDA GPIO 1、SCL GPIO 2）共用 ES7210 麦克风 ADC（`0x41`）、ES8311 扬声器 DAC（`0x18`）和 PCA9557 IO 扩展芯片（`0x19`，`IO1` 控制功放使能）。I2S0 的 MCLK、BCLK、WS、DIN、DOUT 分别接 GPIO 38、14、13、12、45。接线不同时，可关闭该选项测试普通 DP。
 

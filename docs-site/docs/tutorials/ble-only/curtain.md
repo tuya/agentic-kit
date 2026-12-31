@@ -9,7 +9,7 @@ sidebar_label: 窗帘
 
 ## 配置与烧录 {#setup}
 
-按[纯 BLE 工程配置表](../ble-only-activate.md#panel-validation)选择 **Curtain (b9pa4ubn)**，填写该产品的设备授权。
+按[BLE 单点配网工程配置表](../ble-only-activate.md#panel-validation)选择 **Curtain (b9pa4ubn)**，填写该产品的设备授权。
 
 完成[编译与烧录](../ble-only-activate.md#esp-idf-build)后，按[绑定步骤](../ble-only-activate.md#binding)操作。串口显示 `(unbound)` 时添加设备。配网成功后重启，看到 `(bound)` 即可在 App 中打开已有设备重连。遇到问题时参见[常见问题](../ble-only-activate.md#troubleshooting)。
 

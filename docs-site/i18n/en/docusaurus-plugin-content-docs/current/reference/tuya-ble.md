@@ -87,7 +87,7 @@ Unbind (`0x0005`) and Device reset (`0x0006`) request handling is described in
 
 ## Single-mode binding {#单模绑定}
 
-The [BLE-only Activation example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [curtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
+The [BLE Single-Point Provisioning example](../tutorials/ble-only-activate.md) demonstrates binding and reconnect without a schema. The [AI earphones](../tutorials/ble-only/ai-earphones.md) and [curtain](../tutorials/ble-only/curtain.md) examples add product DP control to that flow.
 
 Set `comm_ability` to `TUYA_BLE_COMM_ABILITY_BLE` for a BLE-only product.
 Binding uses extended Pairing (`0x0001`). Activation delivery (`0x001B`) is currently unsupported.
