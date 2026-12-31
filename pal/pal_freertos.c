@@ -361,12 +361,10 @@ static void  pal_free(void *p)     { vPortFree(p); }
 static void *pal_mutex_create(void)
 {
     /* Recursive mutex: the same thread can lock it multiple times. This is
-     * REQUIRED, not an optimisation: iot-client's DP layer locks ctx->mutex in
-     * iot_dp_schema_check_update() and, while holding it, calls
-     * iot_dp_rebuild()/restore_json()/init_defaults() which each re-lock the
-     * same mutex (see modules/iot-client/src/iot_dp.c). A plain mutex would
-     * deadlock there. (tai-client and the TLS yield mutex do NOT rely on
-     * recursion -- only the DP schema-update path does.) */
+     * REQUIRED, not an optimisation: the SDK logs from inside locked regions
+     * (each DP a local batch rejects, each TAI send), so an AGENTIC_KIT_LOG
+     * sink that calls back into the SDK re-enters a mutex the same thread
+     * already holds. A plain mutex would self-deadlock there (see pal/pal.h). */
     return (void *)xSemaphoreCreateRecursiveMutex();
 }
 static void pal_mutex_lock(void *m)

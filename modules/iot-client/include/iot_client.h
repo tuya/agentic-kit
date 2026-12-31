@@ -258,8 +258,8 @@ typedef struct {
     iot_ota_confirm_callback_t ota_confirm_callback; // APP-confirmed OTA (protocol 15) callback
     void *ota_confirm_user_data;                      // Opaque pointer passed back to ota_confirm_callback
 
-    /* ---- DP layer restore (all caller-owned, may be NULL) ---- */
-    const char *schema;            // Persisted DP schema JSON to restore on restart (NULL = none / loose mode)
+    /* ---- DP layer restore (caller-owned) ---- */
+    const char *schema;            // Optional DP schema JSON array
     const char *schema_id;         // Persisted schema id (stable key for schema upgrade query)
     const char *dp_state;          // Persisted DP current state {"dps":{...}} to restore (no dirty, no report)
     const char *sw_ver;            // Application firmware version (e.g. "1.2.3"); NULL = use SDK default IOT_SDK_SW_VER
@@ -314,7 +314,7 @@ struct iot_dp_context;
 
     char https_url[64];           // HTTPS endpoint URL for ATOP (inline; "" = unresolved)
     char mqtt_url[64];            // MQTT broker URL (inline, mqtt://|mqtts://; "" = unresolved)
-    char *schema;                 // Device schema JSON (dynamically allocated)
+    char *schema;                 // Validated schema JSON, NULL when DP operations are unavailable
 
     iot_region_t region;           // Server region (AY/AZ/UEAZ/EU/WEAZ/IN/SG)
     iot_env_t env;                 // Environment (PROD or PRE)
@@ -340,8 +340,16 @@ struct iot_dp_context;
 /**
  * @brief Initialize IoT client with existing device credentials.
  *
+ * Cloud Activation and restart validate the whole DP schema. A missing or
+ * invalid schema leaves client->schema NULL and skips DP state restoration.
+ * Non-DP services remain available. A later schema upgrade can enable DPs.
+ * With a valid schema, failure to restore a nonempty dp_state returns NULL
+ * before cloud startup.
  * Resolves MQTT/HTTPS endpoints via IoT DNS and establishes the MQTT
- * connection automatically when devid is set.
+ * connection automatically when devid is set. With auto-connect enabled
+ * (the default), a failed IoT DNS lookup or an unresolved MQTT endpoint
+ * frees the client and returns NULL; set mqtt_disable_auto_connect to keep
+ * the client and call iot_client_connect() later.
  *
  * @param config Client configuration (devid, secret_key, local_key, region, etc.)
  * @return Pointer to iot_client_t on success, NULL on error
@@ -349,15 +357,31 @@ struct iot_dp_context;
 IOT_API iot_client_t *iot_client_init(const iot_client_config_t *config);
 
 /**
+ * @brief Install Activation credentials and DP state for a local-only device.
+ *
+ * Call after iot_init() with nonempty credentials. A NULL or empty schema
+ * disables DP operations and skips snapshot restoration. A supplied schema
+ * must be valid and match any saved DP snapshot. DPs without saved values
+ * receive schema defaults. Initialization performs no IoT DNS, ATOP or MQTT
+ * operations. Release the client with iot_client_deinit().
+ *
+ * @return The local client on success, NULL on invalid credentials, schema,
+ *         snapshot, or allocation failure.
+ */
+IOT_API iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+
+/**
  * @brief Initialize IoT client via QR code on-boarding (first-time activation).
  *
  * Blocks until a user scans the QR code and the device is activated, or
- * until the configured timeout expires.  On success the returned client is
- * fully connected; persist its devid / secret_key / local_key for future
- * calls to iot_client_init().
+ * until the configured timeout expires. The returned client retains its
+ * Activation credentials and any valid schema even if the initial device MQTT
+ * connection fails. Call iot_client_connect() to check or retry that connection.
+ * Set mqtt_disable_auto_connect to persist the Activation artefact before
+ * the first device MQTT connection attempt.
  *
  * @param config On-boarding configuration (uuid, authkey, product_key, timeout_ms, etc.)
- * @return Pointer to iot_client_t on success (contains devid, secret_key, local_key, schema_id), NULL on error or timeout
+ * @return Activated client on success, NULL on Activation or initialization error or timeout.
  */
 IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config);
 
@@ -367,11 +391,14 @@ IOT_API iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t
  * Skips the QR-code MQTT activation wait and directly sends the activation
  * request using the provided token. Region is derived from the first two
  * characters of the token; env is taken from @p config.
- * Does not require DNS/MQTT — calls ATOP directly.
+ * The activation request uses ATOP directly. The SDK then resolves connection
+ * endpoints and attempts device MQTT unless disabled. As with QR code
+ * Activation, a failed device MQTT connection leaves the activated client
+ * available for persistence and explicit retry via iot_client_connect().
  *
  * @param config On-boarding configuration (uuid, authkey, product_key, etc.)
  * @param token  Activation token: [region:2][activation_token][secret:4]
- * @return Pointer to iot_client_t on success, NULL on error
+ * @return Activated client on success, NULL on Activation or initialization error.
  */
 IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boarding_config_t *config, const char *token);
 
@@ -380,7 +407,7 @@ IOT_API iot_client_t *iot_client_init_on_boarding_with_token(const iot_on_boardi
  *
  * Set region and env in @p config for the target data centre. The SDK sends
  * the fixed ATOP token "open_sdk" and sets "opensdk":true in options.
- * After Activation, the returned client retains its credentials and schema
+ * After Activation, the returned client retains its credentials and any valid schema
  * if the first device MQTT connection fails. Call iot_client_connect() to
  * retry, or set mqtt_disable_auto_connect to connect after persistence.
  *
@@ -464,14 +491,18 @@ IOT_API void iot_client_deinit(iot_client_t *client);
 /**
  * @brief Connect to the MQTT broker and subscribe to the device's inbound topic.
  *
- * Needed on two paths: after an init/activation that set `mqtt_disable_auto_connect`
- * true, and to re-establish a link that dropped. Call it on the MQTT owner
- * thread (the thread running iot_client_process()): when the process loop has
- * already closed the connection itself -- detected transport loss, or a publish
- * awaiting PUBACK past the liveness window -- this call tears the dead client
- * down and builds a fresh link, and that teardown must not race a concurrent
- * process call. Pairing with iot_client_disconnect() first is only for closing
- * a link that is still up.
+ * Needed on three paths: after an init/Activation that set `mqtt_disable_auto_connect`
+ * true, to retry the first device connection when the MQTT attempt after
+ * Activation fails (the activated client keeps its credentials), and to
+ * re-establish a link that dropped.
+ *
+ * Call it on the MQTT owner thread (the thread running iot_client_process()):
+ * when the process loop has already closed the connection itself -- detected
+ * transport loss, or a publish awaiting PUBACK past the liveness window -- this
+ * call tears the dead client down and builds a fresh link, and that teardown
+ * must not race a concurrent process call. Pairing with iot_client_disconnect()
+ * first is only for closing a link that is still up. An already-connected
+ * client returns OPRT_OK without opening a second link.
  *
  * There is no automatic retry and no automatic CA refresh: a TLS failure comes
  * straight back as OPRT_TLS_HANDSHAKE_FAILED. Cert recovery belongs to the app
@@ -480,8 +511,12 @@ IOT_API void iot_client_deinit(iot_client_t *client);
  * the same doomed handshake forever after a broker cert rotation. See
  * examples/posix/dp-management/ for the shape of that loop.
  *
- * @param client Pointer to iot_client_t instance (must have mqtt_url and devid set)
- * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client/url/devid is missing
+ * If @p client has a devid but no resolved mqtt_url yet (for example after a
+ * transient DNS failure during Activation or after iot_client_init_local()),
+ * this call queries IoT DNS before opening the MQTT connection.
+ *
+ * @param client Pointer to iot_client_t instance (must have devid set)
+ * @return OPRT_OK on success, OPRT_INVALID_PARAMETER if client/devid is missing
  */
 IOT_API int iot_client_connect(iot_client_t *client);
 

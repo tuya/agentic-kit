@@ -315,7 +315,7 @@ static int activate_device(const pal_t *pal, on_boarding_config_t *on_boarding, 
     int ret = atop_activate_request(pal, &request, &activate_response);
 
     if (ret == OPRT_OK) {
-        IOT_LOGI("✓ Activation successful!");
+        IOT_LOGI("Received Activation response");
 
         IOT_LOGI("Device ID: %s", activate_response.devid);
 
@@ -361,8 +361,8 @@ static int activate_device(const pal_t *pal, on_boarding_config_t *on_boarding, 
             strncpy(response->schema_id, activate_response.schema_id, sizeof(response->schema_id) - 1);
             response->schema_id[sizeof(response->schema_id) - 1] = '\0';
         }
-        if (activate_response.schema)
-            response->schema = pal_strdup(pal, activate_response.schema);
+        response->schema = activate_response.schema;
+        activate_response.schema = NULL;
         response->region = act_msg->region;
         response->env = act_msg->env;
     }

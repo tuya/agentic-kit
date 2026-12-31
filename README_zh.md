@@ -22,7 +22,7 @@
 | RTC Client | `stm_open.h` | tRTC(tuya自研RTC协议) UDP 实现，预编译静态库形式 |
 | IoT Client | `iot_client.h`、`iot_dp.h`、`iot_ota.h` | 设备激活、MQTT 连接、会话令牌获取；数据点（DP）管理（schema 校验 / 缓存 / 上下行 / 持久化）；OTA 固件升级（云端协议） |
 | Business Client | `tuya_biz_client.h`、`tuya_ai_role.h` | 设备侧云端业务 API：AI 角色查询、切换、编辑、删除，以及语言和音色查询；复用 IoT ATOP，PAL 可移植 |
-| Tuya BLE | `tuya_ble_prov.h` | BLE 蓝牙配网（ESP-IDF） |
+| Tuya BLE | `tuya_ble_prov.h` | BLE 配网、单模绑定与本地控制 |
 
 ## 环境要求
 
@@ -73,6 +73,18 @@ cmake --build build-examples
 ./build-examples/ota_demo
 ```
 
+### BLE 单点示例
+
+以下 ESP-IDF 工程均可独立编译。产品工程已包含绑定流程。
+
+| 工程 | 产品 ID | 验证内容 |
+| --- | --- | --- |
+| [BLE 单点配网](examples/esp-idf/pair/pair-by-ble-only/README.md) | `9ss6zuxt`（可配置） | 绑定、重连、8 个 DP 面板控制和 `0x001D`/`0x0023` 数据透传回显 |
+| [AI 耳机](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 个 DP、ES7210 采集与 Opus 上行、ES8311 播放下行 Opus 音频 |
+| [智能窗帘](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 个 DP、开合指令和状态上报，电机驱动需自行接入 |
+
+在主机上运行 `(cd build-examples && ./ble_only_activate)` 可离线验证绑定与重连。详见[BLE 单点配网教程](docs-site/docs/tutorials/ble-only-activate.md)。
+
 ## 版本与发布
 
 SDK 版本定义在 `modules/iot-client/src/iot_internal.h` 的 `SDK_VERSION` 宏中，有两种状态（类似 maven 的 release / `-SNAPSHOT`）：
@@ -111,7 +123,7 @@ modules/
   rtc-tcp-client/     # tRTC(tuya自研RTC协议) TCP 实现（开源）
   rtc-client/         # tRTC(tuya自研RTC协议) UDP 实现（预编译库）
   iot-client/         # 设备激活、MQTT、token、数据点（DP）管理
-  tuya-ble/           # BLE 配网模块
+  tuya-ble/           # BLE 配网与本地控制
 examples/
   posix/              # macOS/Linux 示例
   esp-idf/            # ESP32 示例

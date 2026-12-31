@@ -267,9 +267,11 @@ static void  pal_free(void *p)     { free(p); }
  * ------------------------------------------------------------------------- */
 static void *pal_mutex_create(void)
 {
-    /* Recursive is REQUIRED, not optional: iot-client's DP schema-update path
-     * locks ctx->mutex and re-locks it via nested helpers (see iot_dp.c /
-     * pal.h). A non-recursive mutex would deadlock there. */
+    /* Recursive is REQUIRED, not optional: the SDK logs from inside locked
+     * regions (each DP a local batch rejects, each TAI send), so an
+     * AGENTIC_KIT_LOG sink that calls back into the SDK re-enters a mutex the
+     * same thread already holds. A non-recursive mutex would self-deadlock
+     * there (see pal.h). */
     pthread_mutex_t *m = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
     if (!m) return NULL;
     pthread_mutexattr_t attr;

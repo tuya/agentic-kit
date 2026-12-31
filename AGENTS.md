@@ -180,37 +180,30 @@ ordinary changes.
 
 ### iot-client — DP state and schema
 
-- **`schema` and `dp_state` are one artefact; persist and restore them together.** A NULL, empty,
-  `"[]"` or unparseable schema is not an error anywhere: `iot_dp_rebuild()` installs *loose mode*
-  with one `IOT_LOGI` line and `iot_client_init()` still returns a healthy client. In loose mode
-  cloud DP-sets are never dispatched, every `iot_dp_get`/`set` returns `OPRT_DP_INVALID_ID`,
-  `iot_dp_restore_json()` discards the whole snapshot and still returns `OPRT_OK`, and
-  `iot_dp_dump_json()` returns `{"dps":{}}` — which an app that periodically persists writes over
-  its own good snapshot, making the loss permanent.
-- **Dirty bits are never persisted, and two paths silently clear them.** (1) Restore marks nothing
-  dirty, so `iot_dp_report_all_dirty()` after a boot is a guaranteed no-op returning `OPRT_OK` and
-  the cloud serves its pre-reboot values forever — first activation works because
-  `iot_dp_init_defaults()` dirties everything, so this appears only on a device's *second* boot.
-  (2) `iot_dp_schema_check_update()` snapshots, rebuilds, restores with `mark_dirty=false` and
-  re-defaults, so a DP the app had `iot_dp_set()` but not yet reported comes back clean — and
-  `dp_fire_save` appears nowhere in that path. So: call `iot_dp_report_all()` (not `_dirty`) after
-  every successful (re)connect, and in `iot_schema_update_callback_t` persist the new schema
-  **and** re-dump the DP state before reporting. Otherwise the two persisted artefacts describe
-  different schemas, and next boot the `iot_dp_validate_json()` gate — which breaks on the *first*
-  non-conforming entry — discards the entire DP state. `examples/posix/dp-management/` has this
-  bug.
+- **`schema` and `dp_state` are one artefact. Persist and restore them together.** Every
+  Activation and restart validates the whole schema. Cloud Activation and restart can
+  continue with `client->schema == NULL`. In that case DP sets pass through to
+  `message_callback`, DP value, report and snapshot operations return `OPRT_DP_INVALID_ID`,
+  and a later schema upgrade can enable DPs. Keep the saved snapshot on errors.
+  Local Activation accepts a NULL or empty schema with DPs disabled. A nonempty
+  schema must be valid, and Local Activation validates any supplied snapshot
+  against it. `tuya-ble` is schema-agnostic; BLE-only applications validate
+  their firmware schema through `iot_client_init_local()` in the activation
+  callback.
+  A rejected upgrade preserves the active registry.
+- **Dirty bits are never persisted.** A snapshot restore seeds values as clean, so call
+  `iot_dp_report_all()` after every successful (re)connect. Schema upgrade carries over dirty
+  bits for compatible values and marks defaults dirty. In `iot_schema_update_callback_t`, dump
+  the committed DP state and persist it with the new schema before reporting. A mismatched pair
+  can cause `iot_dp_validate_json()` to reject the entire snapshot on the next boot.
 - **Schema constraints are read only from the entry's `property` object** — `range` (enum only),
-  `min`, `max`, `maxlen`. An enum DP without `property.range` loses its upper-bound check *and*
-  switches wire form from the label string to a bare integer (`"4":2`, not `"4":"charging"`),
-  which the cloud ignores; top-level `min`/`max`/`maxlen` on a `value`/`string` DP means no range
-  check at all. Publishing succeeds either way and dump/restore stays self-consistent, so
-  persistence tests pass too.
-- **Access mode is never parsed, let alone enforced**, though `CONTEXT.md` states the ro/wr/rw
-  rule as a domain fact (`mode` appears in `src/` only in a comment). The parser reads `id`,
-  `type`, `min`, `max`, `maxlen`, `range` and nothing else; `iot_dp_set`/`iot_dp_report` on a `wr`
-  DP return `OPRT_OK` and publish, and any rejection is cloud-side with no device-visible signal.
-  Enforce direction in the application if the product needs it.
-- **A protocol-5 downlink is always "consumed", even when nothing was applied.**
+  `min`, `max`, `maxlen`. Enums require a nonempty list of unique labels. Misplaced constraints
+  at the top level fail validation.
+- **Access mode is application policy.** `iot_dp_get_schema_info()` exposes whether the
+  schema marks a DP `ro`. The BLE-only examples reject local writes to read-only DPs in
+  their adapter. The IoT write, downlink, and report APIs do not enforce direction; preserve
+  their existing contract and enforce any additional product rules in the application.
+- **With an active schema, a protocol-5 downlink is consumed even when nothing was applied.**
   `iot_dp_dispatch_downlink()` returns consumed for every protocol-5 envelope — non-object `dps`,
   every DP rejected, or the callback snapshot's malloc failing — with per-DP rejections at
   `IOT_LOGW` only. No DP callback, no `message_callback`, no error return, and the cloud already
@@ -219,9 +212,10 @@ ordinary changes.
 ### iot-client — credentials, config, transport
 
 - **Forward on-boarding configuration through `iot_client_on_board()`.** All three Activation
-  entry points build their `iot_client_config_t` there. A field only read by client
+  entry points build their `iot_client_config_t` there; a field only read by client
   initialization stays 0/NULL/false on Activation even when it works when restarting with
-  persisted credentials.
+  persisted credentials. When adding a cloud option, check that mapping,
+  `iot_client_install_activation()`, and `iot_client_start_cloud()`.
 - **`secret_key` authenticates, `local_key` decrypts.** MQTT's password is an MD5 of
   `secret_key`; every payload is AES-GCM'd with the first 16 bytes of `local_key`. A wrong or
   truncated `local_key` leaves a fully connected, completely deaf client: CONNECT, SUBACK and
@@ -302,13 +296,12 @@ ordinary changes.
 
 ## Notes
 
-- **`OPRT_DP_INVALID_ID` (-9) for a DP that *is* in your schema** means the registry does not
-  contain it: the schema failed to parse (loose mode), or neither `property.type` nor the
-  top-level `type` names one of `bool`/`value`/`string`/`enum`/`raw` — a Tuya `bitmap` DP, or an
-  entry left with only the transfer category `"obj"`, is dropped by a bare `continue` **with no
-  log at all**. Diagnose from the `dp: registry rebuilt (N DPs, schema|loose)` line and compare N
-  with your schema's length. DP-state keys also go through `atoi()`, so a snapshot keyed by DP
-  codes (`"switch_1"`) maps to DP 0 — gate every restore on `iot_dp_validate_json()`.
+- **Schema validation** requires unique integer DPID values in 1–255 and a supported
+  `property.type` or top-level data type (`bool`, `value`, `string`, `enum`, `raw`,
+  `bitmap` with optional `maxlen` 1–32). A bare transfer category (`"obj"`) or an
+  unsupported type rejects the entire schema.
+  DP-state keys must be numeric IDs. Gate manual restores on `iot_dp_validate_json()` to
+  avoid silently dropping entries keyed by DP codes.
 - **`ctest -j` is unsupported.** Mock ports are compile-time constants shared across suites
   (five bind 8443, plus 8198 and 11885) and `add_test` declares no `RESOURCE_LOCK`, so parallel
   runs collide — sometimes loudly, sometimes by passing against the wrong server. After a
@@ -381,4 +374,6 @@ and independent encrypted peer harness. No external credentials or mock servers
 are needed. The harness initializes the shared PAL/cJSON binding via `iot_init_default()`.
 It covers low-MTU Pairing/Provisioning, replay and mode checks, padding/CRC,
 transport order/timeouts, notification backpressure, entropy failure and isolation.
+It also drives the ESP-IDF BLE-only example's Activation persistence logic with
+in-memory storage to verify reconnect-independent snapshot retries and Unbind recovery.
 The full suite remains serial: `ctest --test-dir build --output-on-failure --no-tests=error --timeout 180`.

@@ -266,6 +266,9 @@ def handle_activate_request(request_data, config, url_params):
         # In real scenario, this would validate credentials and generate device ID
         device_id = config.get('device_id') or f"mock_device_{int(time.time())}"
         sec_key = config.get('sec_key') or "mock_sec_key_1234567890abcdef"
+
+        # Exercise missing, empty and partially invalid Activation schemas.
+        omit_schema = 'NOSCHEMA' in token
         
         response = {
             "success": True,
@@ -277,7 +280,7 @@ def handle_activate_request(request_data, config, url_params):
                 "productKey": product_key or "mock_product_key",
                 "localKey": "1234567890abcdef",
                 "schemaId": "mock_schema_id",
-                "schema": [],
+                "schema": [{"id": 1, "type": "bool", "mode": "rw"}],
                 "timezoneId": "Asia/Shanghai",
                 "ownerId": "mock_owner_id",
                 "nodeId": "mock_node_id",
@@ -292,7 +295,20 @@ def handle_activate_request(request_data, config, url_params):
                 "cadVer": "1.0.3"
             }
         }
-        if 'WITHSCHEMA' in token or expect_opensdk:
+        if omit_schema:
+            response['result'].pop('schemaId', None)
+            response['result'].pop('schema', None)
+        elif 'EMPTYSCHEMA' in token:
+            response['result']['schema'] = []
+        elif 'OBJECTSCHEMA' in token:
+            response['result']['schema'] = '{}'
+        elif 'BROKENSCHEMA' in token:
+            response['result']['schema'] = '['
+        elif 'BLANKSCHEMA' in token:
+            response['result']['schema'] = ''
+        elif 'BADSCHEMA' in token:
+            response['result']['schema'].append({'id': 2, 'type': 'unknown'})
+        elif 'WITHSCHEMA' in token or expect_opensdk:
             response['result']['schema'] = json.dumps([
                 {'id': 1, 'type': 'obj', 'mode': 'rw', 'property': {'type': 'bool'}},
             ])
@@ -524,6 +540,8 @@ def handle_schema_newest_get(request_data, config):
 
         if version == 'NOUPDATE':
             result = []
+        elif request_json.get('schemaId') == 'dp_invalid_upgrade':
+            result = [{"id": 1, "type": "obj", "property": {"type": "unknown"}}]
         else:
             result = [
                 {"id": 1, "type": "bool",   "mode": "rw"},

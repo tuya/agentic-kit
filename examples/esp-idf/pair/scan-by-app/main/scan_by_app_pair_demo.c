@@ -65,6 +65,7 @@ int demo_scan_by_app_pair_run(const char *uuid, const char *authkey,
     iot_on_boarding_config_t ob_config = {
         .timeout_ms       = 120000,
         .mqtt_disable_tls = true,
+        .mqtt_disable_auto_connect = true,
         .env              = PROD,
     };
     memcpy((char *)ob_config.uuid,        uuid,        strlen(uuid));
@@ -148,6 +149,13 @@ int demo_scan_by_app_pair_run(const char *uuid, const char *authkey,
     printf("=== Session Token ===\n%s\n\n", session_token);
 
     /* -- Step 5: Publish test & listen ------------------------------------- */
+    ret = iot_client_connect(client);
+    if (ret != OPRT_OK) {
+        fprintf(stderr, "[%s] MQTT connect after activation failed: %d\n", TAG, ret);
+        iot_client_deinit(client);
+        return ret;
+    }
+
     const char *msg = "{\"cmd\":\"hello\"}";
     ret = iot_client_publish(client, (const uint8_t *)msg, strlen(msg));
     if (ret == OPRT_OK)

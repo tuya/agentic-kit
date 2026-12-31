@@ -40,7 +40,7 @@
 #define IOT_SDK_BV      "2.0"
 #endif
 
-#define SDK_VERSION "agentic-kit_0.5.0-dev"
+#define SDK_VERSION "agentic-kit_0.7.0-dev"
 
 /* =========================================================================
  * iot-client: service endpoints & protocol constants (fixed by the Tuya

@@ -324,6 +324,7 @@ set(TUYA_BLE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/modules/tuya-ble")
 
 add_library(tuya_ble STATIC
     "${TUYA_BLE_DIR}/src/tuya_ble_bigdata.c"
+    "${TUYA_BLE_DIR}/src/tuya_ble_dp.c"
     "${TUYA_BLE_DIR}/src/tuya_ble_prov.c"
     "${TUYA_BLE_DIR}/src/tuya_ble_trsmitr.c"
 )
@@ -433,6 +434,10 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     # Offline cache/path/concurrency regressions run in both CI CTest jobs.
     add_test(NAME freertos_pal_cache_test
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_freertos_pal.py")
+
+    # The DP function-point file to schema header extractor runs in both CI CTest jobs.
+    add_test(NAME extract_dp_schema_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_extract_dp_schema.py")
 
     # Explicit networked check, separate from the offline CTest suite.
     add_custom_target(check_freertos_pal
@@ -652,14 +657,21 @@ if(AGENTIC_KIT_BUILD_TESTS AND AGENTIC_KIT_ENABLE_PROJECT_TESTS)
     # tuya_iot_client_testlog's include path -- that is what lets
     # test_wire assert on "[ble] [TRSMITR]" warns.
     add_executable(tuya_ble_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_persistence.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_reports.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only/ble_only_voice.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_bigdata.c"
+        "${TUYA_BLE_DIR}/src/tuya_ble_dp.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_prov.c"
         "${TUYA_BLE_DIR}/src/tuya_ble_trsmitr.c"
         "${TUYA_BLE_TESTS_DIR}/test_wire.c"
+        "${TUYA_BLE_TESTS_DIR}/test_control.c"
+        "${TUYA_BLE_TESTS_DIR}/test_activation_persistence.c"
         "${TUYA_BLE_TESTS_DIR}/test_prov.c"
         "${TUYA_BLE_TESTS_DIR}/tuya_ble_hal_host.c"
     )
     target_include_directories(tuya_ble_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/common/ble-only"
         "${TUYA_BLE_DIR}/include"
         "${IOT_CLIENT_TESTS_DIR}"        # test_log.h -- the shared test sink
         "${cjson_source_dir}"

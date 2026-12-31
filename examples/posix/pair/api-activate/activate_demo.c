@@ -119,30 +119,30 @@ int demo_activate_run(const char *token,
     }
     printf("[%s] Session token acquired (len=%zu)\n", TAG, strlen(session_token));
 
-    /* ---- Minimal DP layer usage ----
-     * The DP registry was built from the activation schema automatically.
-     * Persist client->schema_id / client->schema (and the dp_state snapshots
-     * below) so a later boot can restore via iot_client_config_t. */
-    printf("[%s] schema_id  : %s\n", TAG, client->schema_id);
-    iot_dp_set_callback(client, demo_dp_callback, NULL);
-    iot_dp_set_save_callback(client, demo_dp_save_callback, NULL);
+    /* Cloud Activation also supports products without DP control.
+     * Save a usable schema and its DP snapshot together for restart. */
+    if (client->schema) {
+        printf("[%s] schema_id  : %s\n", TAG, client->schema_id);
+        iot_dp_set_callback(client, demo_dp_callback, NULL);
+        iot_dp_set_save_callback(client, demo_dp_save_callback, NULL);
 
-    /* Optionally update the example DP, then report all known DPs after connect. */
-    iot_dp_value_t on = { .type = IOT_DP_TYPE_BOOL, .value.boolean = true };
-    (void)iot_dp_set(client, 1, &on);
-    int report_status = iot_dp_report_all(client);
-    if (report_status == OPRT_OK) {
-        report_status = iot_client_process(client, 0);
-    }
-    if (report_status != OPRT_OK) {
-        fprintf(stderr, "[%s] Initial DP report failed (%d)\n", TAG, report_status);
-    }
+        /* Optionally update the example DP, then report all known DPs after connect. */
+        iot_dp_value_t on = { .type = IOT_DP_TYPE_BOOL, .value.boolean = true };
+        (void)iot_dp_set(client, 1, &on);
+        int report_status = iot_dp_report_all(client);
+        if (report_status == OPRT_OK) {
+            report_status = iot_client_process(client, 0);
+        }
+        if (report_status != OPRT_OK) {
+            fprintf(stderr, "[%s] Initial DP report failed (%d)\n", TAG, report_status);
+        }
 
-    /* Pull the current state on demand (alternative to the save callback). */
-    char *dp_state = NULL;
-    if (iot_dp_dump_json(client, &dp_state) == OPRT_OK && dp_state) {
-        printf("[%s] DP state snapshot: %s\n", TAG, dp_state);
-        client->pal->free(dp_state);
+        /* Pull the current state on demand (alternative to the save callback). */
+        char *dp_state = NULL;
+        if (iot_dp_dump_json(client, &dp_state) == OPRT_OK && dp_state) {
+            printf("[%s] DP state snapshot: %s\n", TAG, dp_state);
+            client->pal->free(dp_state);
+        }
     }
 
     /* Receive downlinks: call iot_client_process(client, timeout) in your loop. */

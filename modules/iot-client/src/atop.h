@@ -43,7 +43,7 @@ typedef struct   {
     const char *bv;           // Baseline version
     const char *uuid;         // UUID
     const char *schema_id;    // Schema ID
-    const char *schema;       // Schema
+    char *schema;             // Owned schema JSON, transferable to the on-boarding response
 } activite_response_t;
 /**
  * @brief Sends an activate request to the ATOP service.

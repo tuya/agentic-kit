@@ -1,12 +1,14 @@
 ---
-title: BLE Provisioning
-sidebar_label: BLE Provisioning
+title: WiFi Provisioning over BLE
+sidebar_label: WiFi Provisioning over BLE
 sidebar_position: 7
 ---
 
-# BLE Provisioning
+# WiFi Provisioning over BLE
 
 > Corresponding example: `examples/esp-idf/pair/pair-by-ble/`
+
+For BLE single-point products, use the [BLE Single-Point Provisioning example](./ble-only-activate.md).
 
 This chapter explains how to Provision a device over BLE (Bluetooth Low Energy) on an embedded device. The Tuya App passes the WiFi credentials and Provisioning token to the device over a BLE connection, so the device can complete Provisioning without a camera or a screen.
 
@@ -44,12 +46,7 @@ tuya_ble_nimble_stop()              // 4. Stop BLE advertising
 iot_client_init_on_boarding_with_token(token)  // 6. Activate the device with the Token
 ```
 
-:::warning The device must connect to MQTT before the App considers Provisioning successful
-**The App considers Provisioning successful only after it detects that the device has connected to the Tuya cloud MQTT channel (the device is online).**
-Completing only Token Activation and obtaining credentials such as `devid` without connecting to MQTT makes the App show Provisioning failure/timeout.
-
-Therefore this is now guaranteed by the default behavior: auto-connect is enabled by default and needs no extra configuration. As long as `.mqtt_disable_auto_connect` is not set, the device automatically connects to MQTT after Activation completes (the example `main/main.c` is already configured this way); only if the application explicitly sets `.mqtt_disable_auto_connect = true` must it call `iot_client_connect()` manually immediately after Activation succeeds.
-:::
+The App confirms Provisioning once the device connects to MQTT. See [Confirm Provisioning](./pair-overall.md#mqtt) for automatic and manual connection settings.
 
 ## Key code {#关键代码}
 
@@ -75,7 +72,7 @@ void app_main(void)
     iot_init_default(); // Initialize the PAL/cJSON allocator before BLE JSON parsing
 
     tuya_ble_prov_cfg_t prov_cfg = {
-        .device_name = "TYBLE",         // BLE advertising name (max 5 characters; longer names are truncated)
+        .device_name = "TYBLE",         // BLE advertising name (max 5 bytes; longer names are truncated)
         .product_key = PRODUCT_KEY,     // Product PID
         .uuid        = DEVICE_UUID,     // Device UUID
         .auth_key    = AUTH_KEY,        // Device Auth Key
@@ -98,7 +95,7 @@ void app_main(void)
 ### Configuration file `app_config.h` {#配置文件-app_configh}
 
 ```c
-#define TUYA_BLE_DEVICE_NAME  "TYBLE"   // max 5 characters (TUYA_BLE_NAME_MAX_LEN); longer values are truncated
+#define TUYA_BLE_DEVICE_NAME  "TYBLE"   // max 5 bytes (TUYA_BLE_NAME_MAX_LEN); longer values are truncated
 #define PRODUCT_KEY           "your_product_key"
 #define DEVICE_UUID           "your_uuid"
 #define AUTH_KEY              "your_auth_key"
@@ -122,7 +119,7 @@ Starts BLE advertising and the GATT service, and waits for the Tuya App to conne
 
 | Field | Type | Description |
 |------|------|------|
-| `device_name` | `const char *` | BLE advertising device name (max 5 characters, `TUYA_BLE_NAME_MAX_LEN`; the excess is silently truncated) |
+| `device_name` | `const char *` | BLE advertising device name (max 5 bytes, `TUYA_BLE_NAME_MAX_LEN`; truncation can split a multibyte UTF-8 character) |
 | `product_key` | `const char *` | Product PID |
 | `uuid` | `const char *` | Device UUID |
 | `auth_key` | `const char *` | Device Auth Key |
@@ -170,19 +167,10 @@ Key settings currently present in `sdkconfig.defaults`:
 - After BLE Provisioning completes, stop BLE advertising (`tuya_ble_nimble_stop`) as soon as possible to avoid RF conflicts when coexisting with WiFi.
 - The token format is the same as for the other Provisioning methods: the first two characters are the Region code.
 - The device Activation flow after Provisioning completes is the same as in [Device QR-code Provisioning](./scan-by-device.md), using `iot_client_init_on_boarding_with_token()`.
-- Never set `.mqtt_disable_auto_connect = true` in the Activation configuration: **the App treats the device coming online on MQTT as the condition for Provisioning success**, so without an MQTT connection the App shows Provisioning failure/timeout.
 - Make sure the project correctly references the `modules/tuya-ble/` and `modules/iot-client/` components.
 
 ## BLE core porting conventions {#ble-核心移植约定}
 
-Configuration strings must remain valid for the lifetime of the core state and be NUL-terminated: `product_key` is 16 bytes, `auth_key` is 32 bytes, and `uuid` is 16 bytes or 20 alphanumeric characters. After upgrading, recompile callers, because the layout of the public state struct has changed.
+To connect your GATT service, see the [BLE port example](../guides/ble-porting.md#gatt).
 
-Call `tuya_ble_prov_on_data()`, `tuya_ble_prov_tx_ready()`, `tuya_ble_prov_tick()`, and `tuya_ble_prov_close()` on the same BLE execution context. On connection close, reconnect, or stack reset, call `close()` to clear the session keys and queued data; the legacy `reset_conn()` only resets transport state. `set_paired(true)` does not grant permission to deliver credentials.
-
-Notifications are at most 20 bytes by default; after MTU negotiation, update the actual budget with `tuya_ble_prov_set_gatt_payload(state, mtu - 3)`. The send callback must copy the data before returning: returning 0 means accepted, `TUYA_BLE_SEND_BUSY` means not accepted and retry later, and any other value means permanent failure. The port periodically passes in a monotonic millisecond time; incomplete transmissions expire after 10 seconds. The NimBLE example drives retries and timeouts on its event queue without adding an MQTT thread. The credential callback runs only after the reply has been accepted by the transport layer; while waiting, new credential requests are ignored, the pending credentials are not replaced, and no ACK is sent for the new request. Trsmitr out-of-order and timeout diagnostics are emitted through the SDK log facade.
-
-`tuya_ble_prov_cfg_ext_t.random_fn` is optional and provides a CSPRNG that reports the number of bytes filled; short output fails the handshake. When it is not provided, `tuya_ble_hal_random()` must fill the buffer completely.
-
-Configuring a scan provider enables the WiFi-list and status-query capability declarations; the NimBLE example has a provider configured. The port's worker task performs the WiFi scan, copying the original scan token and results through queues, and the BLE execution context delivers them to the SDK. Cancellation does not immediately interrupt the radio scan; until the old task has finished and been handled, no new scan is accepted, so stale results cannot misappropriate a new token. The status query returns only a fixed CFG status; there is no active stage reporting or a complete PSK3.0 activation exchange.
-
-The SDK receives WiFi credentials through the `0x801B` transparent channel or the `0x0021` direct command used by pure-HarmonyOS apps. The direct command carries a bare JSON string whose trailing NUL is optional (senders vary; the SDK accepts it either way) and returns a single `0` byte on success. BLE protocol logs omit credential contents. After receiving the credentials, the application uses the provisioning token to complete cloud Activation.
+For other BLE stacks, follow the [SDK porting requirements](../reference/tuya-ble.md#lifecycle) for transport, retries and session cleanup. See [WiFi Provisioning](../reference/tuya-ble.md#wifi-provisioning) for scans and credential delivery.

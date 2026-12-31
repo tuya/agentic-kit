@@ -1,14 +1,16 @@
 ---
-title: BLE 蓝牙配网
-sidebar_label: BLE 蓝牙配网
+title: BLE 辅助 WiFi 配网
+sidebar_label: BLE 辅助 WiFi 配网
 sidebar_position: 7
 ---
 
-# BLE 蓝牙配网
+# BLE 辅助 WiFi 配网
 
 > 对应示例：`examples/esp-idf/pair/pair-by-ble/`
 
 本章介绍如何在嵌入式设备上通过 BLE（蓝牙低功耗）实现设备配网。涂鸦 App 通过 BLE 连接将 Wi-Fi 凭据和配网 Token 传递给设备，设备无需摄像头或屏幕即可完成配网。
+
+BLE 单点产品请使用[BLE 单点配网示例](./ble-only-activate.md)。
 
 ## 适用场景 {#适用场景}
 
@@ -44,14 +46,7 @@ tuya_ble_nimble_stop()              // 4. 停止 BLE 广播
 iot_client_init_on_boarding_with_token(token)  // 6. 用 Token 激活设备
 ```
 
-:::warning 必须连接 MQTT，App 才判定配网成功
-**App 只有在检测到设备连接上涂鸦云 MQTT 通道（设备上线）后，才会判定配网成功。**
-仅完成 Token 激活、拿到 `devid` 等凭据但不连接 MQTT，App 端会显示配网失败/超时。
-
-因此这一点现在由默认行为保证——自动连接是默认开启的，无需额外配置；只要不设 `.mqtt_disable_auto_connect`，设备就会在激活完成后自动连接 MQTT（示例 `main/main.c` 中
-已如此配置）；若保持 `false`，则必须在激活成功后立即手动调用
-`iot_client_connect()`。
-:::
+App 收到设备 MQTT 上线状态后才确认配网成功。自动连接和手动连接的设置见[配网成功条件](./pair-overall.md#mqtt)。
 
 ## 关键代码 {#关键代码}
 
@@ -77,7 +72,7 @@ void app_main(void)
     iot_init_default(); // 在 BLE JSON 解析前初始化 PAL/cJSON 分配器
 
     tuya_ble_prov_cfg_t prov_cfg = {
-        .device_name = "TYBLE",         // BLE 广播名称（最长 5 字符，超出会被截断）
+        .device_name = "TYBLE",         // BLE 广播名称（最长 5 字节，超出会被截断）
         .product_key = PRODUCT_KEY,     // 产品 PID
         .uuid        = DEVICE_UUID,     // 设备 UUID
         .auth_key    = AUTH_KEY,        // 设备 Auth Key
@@ -100,7 +95,7 @@ void app_main(void)
 ### 配置文件 `app_config.h` {#配置文件-app_configh}
 
 ```c
-#define TUYA_BLE_DEVICE_NAME  "TYBLE"   // 最长 5 字符（TUYA_BLE_NAME_MAX_LEN），超出会被截断
+#define TUYA_BLE_DEVICE_NAME  "TYBLE"   // 最长 5 字节（TUYA_BLE_NAME_MAX_LEN），超出会被截断
 #define PRODUCT_KEY           "your_product_key"
 #define DEVICE_UUID           "your_uuid"
 #define AUTH_KEY              "your_auth_key"
@@ -124,7 +119,7 @@ int tuya_ble_nimble_start(const tuya_ble_prov_cfg_t *cfg);
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `device_name` | `const char *` | BLE 广播设备名（最长 5 字符 `TUYA_BLE_NAME_MAX_LEN`，超出部分被静默截断） |
+| `device_name` | `const char *` | BLE 广播设备名最多 5 字节（`TUYA_BLE_NAME_MAX_LEN`）。超出时可能截断 UTF-8 多字节字符。 |
 | `product_key` | `const char *` | 产品 PID |
 | `uuid` | `const char *` | 设备 UUID |
 | `auth_key` | `const char *` | 设备 Auth Key |
@@ -178,35 +173,10 @@ idf.py flash monitor
 - BLE 配网完成后应尽快停止 BLE 广播（`tuya_ble_nimble_stop`），避免与 WiFi 共存时的射频冲突。
 - Token 格式与其他配网方式一致：前两字符为 Region 编码。
 - 配网完成后的设备激活流程与[设备扫码配网](./scan-by-device.md)相同，使用 `iot_client_init_on_boarding_with_token()`。
-- 切勿在激活配置中设 `.mqtt_disable_auto_connect = true`：**App 以设备 MQTT 上线作为配网成功的判定条件**，不连接 MQTT 时 App 会显示配网失败/超时。
 - 需确保项目正确引用了 `modules/tuya-ble/` 和 `modules/iot-client/` 组件。
 
 ## BLE 核心移植约定 {#ble-核心移植约定}
 
-配置字符串必须在核心状态生命周期内有效，并以 NUL 结尾：`product_key` 为
-16 字节、`auth_key` 为 32 字节，`uuid` 为 16 字节或 20 个字母/数字。
-升级后重新编译调用方，公开状态结构的布局发生了变化。
+需要接入自己的 GATT 服务时，参见[协议栈移植示例](../guides/ble-porting.md#gatt)。
 
-在同一 BLE 执行上下文调用 `tuya_ble_prov_on_data()`、`tuya_ble_prov_tx_ready()`、
-`tuya_ble_prov_tick()` 和 `tuya_ble_prov_close()`。连接关闭、重新连接或协议栈重置时，
-调用 `close()` 清除会话密钥及排队数据；旧的 `reset_conn()` 仅重置传输状态。
-`set_paired(true)` 不授予凭据下发权限。
-
-通知默认最多 20 字节；MTU 协商后通过 `tuya_ble_prov_set_gatt_payload(state, mtu - 3)`
-更新实际预算。发送回调必须在返回前复制数据：返回 0 表示接受，
-`TUYA_BLE_SEND_BUSY` 表示未接受、稍后重试，其他值表示永久失败。
-端口定期传入单调毫秒时间；未完成传输在 10 秒后过期。NimBLE 示例在其事件队列上
-驱动重试和超时，不新增 MQTT 线程。凭据回调等待回复被传输层接受后才执行；
-等待期间忽略新的凭据请求，不替换待交付凭据，也不为新请求发送 ACK。
-Trsmitr 的乱序及超时诊断通过 SDK 日志 facade 输出。
-
-`tuya_ble_prov_cfg_ext_t.random_fn` 可选，用于提供能报告已填充字节数的 CSPRNG；
-短输出会使握手失败。未提供时，`tuya_ble_hal_random()` 必须完整填充缓冲区。
-
-配置扫描 provider 后会启用 WiFi 列表及状态查询能力声明；NimBLE 示例已配置 provider。
-端口工作任务执行 WiFi 扫描，通过队列复制原始 scan token 和结果，由 BLE 执行上下文交付给 SDK。
-取消后不立即中断无线扫描，旧任务结束并被处理前不接收新扫描，避免旧结果冒用新 token。
-状态查询仅返回固定 CFG 状态，没有主动阶段报告或完整 PSK3.0 activation exchange。
-SDK 通过 `0x801B` 透明通道或纯鸿蒙应用使用的 `0x0021` 直接配网命令接收 WiFi 凭据。
-`0x0021` 携带一段裸 JSON（尾部 NUL 结束符可选，不同 App 可能带或不带，SDK 两种都接收），成功应答为单字节 `0`。BLE 协议日志省略凭据内容。
-收到凭据后，应用继续使用配网 Token 完成云端激活。
+接入其他 BLE 协议栈时，请按 [SDK 移植约定](../reference/tuya-ble.md#lifecycle)实现收发、重试和会话清理。扫描任务与凭据应答见 [WiFi 配网接口](../reference/tuya-ble.md#wifi-provisioning)。

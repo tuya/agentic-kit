@@ -38,11 +38,12 @@ typedef struct {
     uint8_t       id;
     iot_dp_type_t type;
     int32_t       vmin, vmax;      /* value range (enforced) */
-    size_t        maxlen;          /* string/raw max length (0 = unbounded) */
+    size_t        maxlen;          /* string/raw max bytes, bitmap max bits (0 = unbounded) */
     char        **enum_range;      /* enum labels (owned) */
     size_t        enum_count;
     bool          dirty;
     bool          has_value;
+    bool          read_only;
     iot_dp_value_t cur;            /* cur.value.string/raw.data point into str_buf/raw_buf */
     char         *str_buf;         /* owned string storage */
     uint8_t      *raw_buf;         /* owned raw storage */
@@ -53,7 +54,6 @@ struct iot_dp_context {
     void           *mutex;         /* recursive */
     iot_dp_entry_t *entries;
     size_t          entry_count;
-    bool            loose;         /* schema NULL/empty/[] -> passthrough */
     iot_dp_callback_t            dp_cb;     void *dp_cb_user;
     iot_schema_update_callback_t schema_cb; void *schema_cb_user;
     iot_dp_save_callback_t       save_cb;   void *save_cb_user;
@@ -107,7 +107,6 @@ static struct iot_dp_context *dp_ensure_context(iot_client_t *client)
     const pal_t *pal = client->pal;
     struct iot_dp_context *ctx = (struct iot_dp_context *)client->dp_storage;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->loose = true;
     ctx->mutex = pal->mutex_create();
     if (!ctx->mutex) {
         IOT_LOGE("dp: mutex creation failed");
@@ -175,129 +174,201 @@ static bool dp_type_from_str(const char *s, iot_dp_type_t *out)
     else if (strcmp(s, "string") == 0) *out = IOT_DP_TYPE_STRING;
     else if (strcmp(s, "enum")   == 0) *out = IOT_DP_TYPE_ENUM;
     else if (strcmp(s, "raw")    == 0) *out = IOT_DP_TYPE_RAW;
+    else if (strcmp(s, "bitmap") == 0) *out = IOT_DP_TYPE_BITMAP;
     else return false;
     return true;
 }
 
-/* Parse a schema JSON array into a fresh entries array. Returns NULL (and
- * *count_out = 0) for loose mode (NULL/empty/[]/parse error/no valid entries). */
-static iot_dp_entry_t *dp_parse_schema(const pal_t *pal, const char *schema, size_t *count_out)
+static bool dp_schema_integer(const cJSON *number)
 {
-    *count_out = 0;
-    if (!schema || schema[0] == '\0') return NULL;
+    return cJSON_IsNumber(number) && number->valuedouble == number->valueint;
+}
 
-    cJSON *root = cJSON_Parse(schema);
-    if (!root) {
-        IOT_LOGW("dp: schema parse failed -> loose mode");
-        return NULL;
+static const char *dp_schema_type(const cJSON *item)
+{
+    const cJSON *prop = cJSON_GetObjectItemCaseSensitive(item, "property");
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(prop, "type");
+    /* "obj" describes the transfer category. Simplified schemas and raw DPs
+     * can supply the data type directly. */
+    return cJSON_GetStringValue(type ? type : cJSON_GetObjectItemCaseSensitive(item, "type"));
+}
+
+static bool dp_schema_unique_fields(const cJSON *object)
+{
+    const cJSON *field;
+    cJSON_ArrayForEach(field, object) {
+        for (const cJSON *prev = object->child; prev != field; prev = prev->next) {
+            if (!strcmp(prev->string, field->string)) return false;
+        }
     }
-    if (!cJSON_IsArray(root)) {
-        IOT_LOGW("dp: schema is not a JSON array -> loose mode");
-        cJSON_Delete(root);
-        return NULL;
+    return true;
+}
+
+static bool dp_schema_valid_entry(const cJSON *item)
+{
+    const cJSON *prop = cJSON_GetObjectItemCaseSensitive(item, "property");
+    const cJSON *mode = cJSON_GetObjectItemCaseSensitive(item, "mode");
+    if (!dp_schema_unique_fields(item) ||
+        (prop && (!cJSON_IsObject(prop) || !dp_schema_unique_fields(prop)))) return false;
+    if (mode && (!cJSON_IsString(mode) || (strcmp(mode->valuestring, "ro") &&
+        strcmp(mode->valuestring, "rw") && strcmp(mode->valuestring, "wr")))) return false;
+
+    const char *type = dp_schema_type(item);
+    iot_dp_type_t type_id;
+    if (!dp_type_from_str(type, &type_id)) return false;
+
+    const cJSON *category = cJSON_GetObjectItemCaseSensitive(item, "type");
+    if (category && (!cJSON_IsString(category) ||
+        (strcmp(category->valuestring, "obj") && strcmp(category->valuestring, type)))) return false;
+
+    /* Reject misplaced constraints instead of silently ignoring them. */
+    const char *const keys[] = {"min", "max", "scale", "step", "maxlen", "range"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if (cJSON_GetObjectItemCaseSensitive(item, keys[i])) return false;
     }
+    const cJSON *min = cJSON_GetObjectItemCaseSensitive(prop, "min");
+    const cJSON *max = cJSON_GetObjectItemCaseSensitive(prop, "max");
+    const cJSON *step = cJSON_GetObjectItemCaseSensitive(prop, "step");
+    const cJSON *scale = cJSON_GetObjectItemCaseSensitive(prop, "scale");
+    const cJSON *limit = cJSON_GetObjectItemCaseSensitive(prop, "maxlen");
+    if ((min && !dp_schema_integer(min)) || (max && !dp_schema_integer(max)) ||
+        (min && max && min->valueint > max->valueint) ||
+        (step && (!dp_schema_integer(step) || step->valueint <= 0)) ||
+        (scale && (!dp_schema_integer(scale) || scale->valueint < 0)) ||
+        (limit && (!dp_schema_integer(limit) || limit->valueint <= 0 ||
+                   (type_id == IOT_DP_TYPE_BITMAP && limit->valueint > 32)))) return false;
+
+    const cJSON *range = cJSON_GetObjectItemCaseSensitive(prop, "range");
+    if (type_id != IOT_DP_TYPE_ENUM) return !range;
+    if (!cJSON_IsArray(range) || !range->child) return false;
+    const cJSON *label;
+    cJSON_ArrayForEach(label, range) {
+        if (!cJSON_IsString(label) || !label->valuestring[0]) return false;
+        for (const cJSON *prev = range->child; prev != label; prev = prev->next) {
+            if (!strcmp(prev->valuestring, label->valuestring)) return false;
+        }
+    }
+    return true;
+}
+
+static bool dp_mark_id_seen(uint8_t *seen, uint8_t id)
+{
+    uint8_t bit = (uint8_t)(1u << (id % 8));
+    if (seen[id / 8] & bit) return false;
+    seen[id / 8] |= bit;
+    return true;
+}
+
+/* Caller owns the returned array. Returns NULL for a NULL, empty or invalid
+ * schema; every id in the result is an integer in 1..255 and unique. */
+static cJSON *dp_schema_parse_json(const char *schema)
+{
+    if (!schema || !*schema) return NULL;
+    cJSON *root = cJSON_ParseWithOpts(schema, NULL, true);
+    if (!cJSON_IsArray(root) || !root->child) goto invalid;
+    uint8_t seen[32] = {0};
+    const cJSON *entry;
+    cJSON_ArrayForEach(entry, root) {
+        if (!cJSON_IsObject(entry)) goto invalid;
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(entry, "id");
+        if (!dp_schema_integer(id) || id->valueint < 1 || id->valueint > 255 ||
+            !dp_mark_id_seen(seen, (uint8_t)id->valueint) ||
+            !dp_schema_valid_entry(entry)) goto invalid;
+    }
+    return root;
+invalid:
+    cJSON_Delete(root);
+    return NULL;
+}
+
+static int dp_parse_schema(const pal_t *pal, const char *schema,
+                            iot_dp_entry_t **entries_out, size_t *count_out)
+{
+    *entries_out = NULL;
+    *count_out = 0;
+    cJSON *root = dp_schema_parse_json(schema);
+    if (!root) return OPRT_DP_SCHEMA_PARSE_FAILED;
     int n = cJSON_GetArraySize(root);
-    if (n <= 0) {
-        cJSON_Delete(root);
-        return NULL;
-    }
 
     iot_dp_entry_t *entries = (iot_dp_entry_t *)pal->malloc(sizeof(iot_dp_entry_t) * (size_t)n);
     if (!entries) {
         IOT_LOGE("dp: alloc schema entries failed (%d DPs)", n);
         cJSON_Delete(root);
-        return NULL;
+        return OPRT_MALLOC_FAILED;
     }
     memset(entries, 0, sizeof(iot_dp_entry_t) * (size_t)n);
 
     size_t idx = 0;
     cJSON *item = NULL;
     cJSON_ArrayForEach(item, root) {
-        if (!cJSON_IsObject(item)) continue;
-        cJSON *jid   = cJSON_GetObjectItem(item, "id");
-        cJSON *prop  = cJSON_GetObjectItem(item, "property");
-        /* The Tuya schema nests the data type under property.type — the top-level
-         * "type" is a transfer category such as "obj". The simplified form used by
-         * some tooling/tests puts the data type at the top level instead. Prefer
-         * property.type, fall back to the top-level type. */
-        cJSON *jptype = cJSON_IsObject(prop) ? cJSON_GetObjectItem(prop, "type") : NULL;
-        cJSON *jtype  = cJSON_GetObjectItem(item, "type");
-        const char *type_str = cJSON_IsString(jptype) ? jptype->valuestring
-                             : (cJSON_IsString(jtype) ? jtype->valuestring : NULL);
+        const cJSON *prop = cJSON_GetObjectItemCaseSensitive(item, "property");
         iot_dp_type_t type;
-        if (!cJSON_IsNumber(jid) || !type_str || !dp_type_from_str(type_str, &type)) continue;
-        int id = jid->valueint;
-        if (id < 0 || id > 255) continue;
-
+        if (!dp_type_from_str(dp_schema_type(item), &type)) {
+            dp_entries_free(pal, entries, idx);
+            cJSON_Delete(root);
+            return OPRT_DP_SCHEMA_PARSE_FAILED;
+        }
         iot_dp_entry_t *e = &entries[idx];
-        e->id    = (uint8_t)id;
+        e->id = (uint8_t)cJSON_GetObjectItemCaseSensitive(item, "id")->valueint;
         e->type  = type;
         e->cur.type = type;
-        e->vmin  = INT32_MIN;
-        e->vmax  = INT32_MAX;
-
-        if (cJSON_IsObject(prop)) {
-            cJSON *p;
-            if ((p = cJSON_GetObjectItem(prop, "min"))    && cJSON_IsNumber(p)) e->vmin   = p->valueint;
-            if ((p = cJSON_GetObjectItem(prop, "max"))    && cJSON_IsNumber(p)) e->vmax   = p->valueint;
-            if ((p = cJSON_GetObjectItem(prop, "maxlen")) && cJSON_IsNumber(p) && p->valueint > 0)
-                e->maxlen = (size_t)p->valueint;
-
-            cJSON *range = cJSON_GetObjectItem(prop, "range");
-            if (type == IOT_DP_TYPE_ENUM && cJSON_IsArray(range)) {
-                int rc = cJSON_GetArraySize(range);
-                if (rc > 0) {
-                    e->enum_range = (char **)pal->malloc(sizeof(char *) * (size_t)rc);
-                    if (e->enum_range) {
-                        memset(e->enum_range, 0, sizeof(char *) * (size_t)rc);
-                        size_t k = 0;
-                        cJSON *rv = NULL;
-                        cJSON_ArrayForEach(rv, range) {
-                            if (cJSON_IsString(rv)) {
-                                char *dup = pal_strdup(pal, rv->valuestring);
-                                if (dup) e->enum_range[k++] = dup;
-                            }
-                        }
-                        e->enum_count = k;
-                    }
-                }
+        const char *mode = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item, "mode"));
+        e->read_only = mode && !strcmp(mode, "ro");
+        const cJSON *min = cJSON_GetObjectItemCaseSensitive(prop, "min");
+        const cJSON *max = cJSON_GetObjectItemCaseSensitive(prop, "max");
+        const cJSON *limit = cJSON_GetObjectItemCaseSensitive(prop, "maxlen");
+        e->vmin = min ? min->valueint : INT32_MIN;
+        e->vmax = max ? max->valueint : INT32_MAX;
+        e->maxlen = limit ? (size_t)limit->valueint : 0;
+        if (type == IOT_DP_TYPE_ENUM) {
+            const cJSON *range = cJSON_GetObjectItemCaseSensitive(prop, "range");
+            size_t count = (size_t)cJSON_GetArraySize(range);
+            e->enum_range = pal->malloc(sizeof(char *) * count);
+            if (!e->enum_range) goto alloc_failed;
+            const cJSON *rv;
+            cJSON_ArrayForEach(rv, range) {
+                char *label = pal_strdup(pal, rv->valuestring);
+                if (!label) goto alloc_failed;
+                e->enum_range[e->enum_count++] = label;
             }
         }
         idx++;
     }
     cJSON_Delete(root);
 
-    if (idx == 0) {
-        pal->free(entries);
-        return NULL;
-    }
+    *entries_out = entries;
     *count_out = idx;
-    return entries;
+    return OPRT_OK;
+
+alloc_failed:
+    IOT_LOGE("dp: could not allocate schema enum range");
+    dp_entries_free(pal, entries, idx + 1);
+    cJSON_Delete(root);
+    return OPRT_MALLOC_FAILED;
 }
 
-void iot_dp_rebuild(iot_client_t *client)
+int iot_dp_rebuild(iot_client_t *client)
 {
     struct iot_dp_context *ctx = dp_ensure_context(client);
-    if (!ctx) return;
+    if (!ctx) return OPRT_MALLOC_FAILED;
     const pal_t *pal = client->pal;
 
     /* Build the new registry OUTSIDE the lock, then swap under it. */
     size_t new_count = 0;
-    iot_dp_entry_t *new_entries = dp_parse_schema(pal, client->schema, &new_count);
-    bool loose = (new_entries == NULL);
+    iot_dp_entry_t *new_entries = NULL;
+    int rc = dp_parse_schema(pal, client->schema, &new_entries, &new_count);
+    if (rc != OPRT_OK) return rc;
 
     pal->mutex_lock(ctx->mutex);
     iot_dp_entry_t *old_entries = ctx->entries;
     size_t          old_count   = ctx->entry_count;
     ctx->entries     = new_entries;
     ctx->entry_count = new_count;
-    ctx->loose       = loose;
     pal->mutex_unlock(ctx->mutex);
 
     dp_entries_free(pal, old_entries, old_count);
-    /* Use the local copy, not ctx->loose, which is shared state read here without
-     * the lock. */
-    IOT_LOGI("dp: registry rebuilt (%zu DPs, %s)", new_count, loose ? "loose" : "schema");
+    IOT_LOGI("dp: registry rebuilt (%zu DPs)", new_count);
+    return OPRT_OK;
 }
 
 /* ============================================================================
@@ -318,17 +389,16 @@ static int dp_validate(const iot_dp_entry_t *e, const iot_dp_value_t *v)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
     case IOT_DP_TYPE_ENUM:
-        /* A negative index is never valid (even for a range-less enum, which would
-         * otherwise pass the strict iot_dp_validate_json gate); upper-bound only
-         * when the schema carries a range[]. */
-        if (v->value.enum_index < 0)
-            return OPRT_DP_VALUE_OUT_OF_RANGE;
-        if (e->enum_count > 0 && (size_t)v->value.enum_index >= e->enum_count)
+        if (v->value.enum_index < 0 || (size_t)v->value.enum_index >= e->enum_count)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
     case IOT_DP_TYPE_RAW:
         if (!v->value.raw.data && v->value.raw.len > 0) return OPRT_DP_TYPE_MISMATCH;
         if (e->maxlen > 0 && v->value.raw.len > e->maxlen)
+            return OPRT_DP_VALUE_OUT_OF_RANGE;
+        break;
+    case IOT_DP_TYPE_BITMAP:
+        if (e->maxlen > 0 && e->maxlen < 32 && (v->value.bitmap >> e->maxlen) != 0)
             return OPRT_DP_VALUE_OUT_OF_RANGE;
         break;
     case IOT_DP_TYPE_BOOL:
@@ -350,6 +420,9 @@ static int dp_store(const pal_t *pal, iot_dp_entry_t *e, const iot_dp_value_t *v
         break;
     case IOT_DP_TYPE_ENUM:
         e->cur.value.enum_index = v->value.enum_index;
+        break;
+    case IOT_DP_TYPE_BITMAP:
+        e->cur.value.bitmap = v->value.bitmap;
         break;
     case IOT_DP_TYPE_STRING: {
         char *copy = pal_strdup(pal, v->value.string ? v->value.string : "");
@@ -387,10 +460,9 @@ static int dp_store(const pal_t *pal, iot_dp_entry_t *e, const iot_dp_value_t *v
 
 /* Apply a typed value (lock held). Schema "mode" is not enforced: the device may
  * set/report any DP, and downlink may set any DP. */
-static int dp_apply_value(struct iot_dp_context *ctx, const pal_t *pal, uint8_t id,
+static int dp_apply_value(const pal_t *pal, iot_dp_entry_t *e,
                           const iot_dp_value_t *v, bool mark_dirty)
 {
-    iot_dp_entry_t *e = dp_find(ctx, id);
     if (!e) return OPRT_DP_INVALID_ID;
     int rt = dp_validate(e, v);
     if (rt != OPRT_OK) return rt;
@@ -400,73 +472,81 @@ static int dp_apply_value(struct iot_dp_context *ctx, const pal_t *pal, uint8_t 
     return OPRT_OK;
 }
 
-/* Coerce a cJSON value into the entry type and apply it (lock held). When
- * check_only is true, the value is coerced and validated against the schema but
- * NOT stored (no cache mutation, no dirty) — used to vet a persisted dp_state. */
-static int dp_apply_json(struct iot_dp_context *ctx, const pal_t *pal, uint8_t id,
-                         const cJSON *jv, bool mark_dirty, bool check_only)
+static int dp_enum_index_for_label(const iot_dp_entry_t *entry, const char *label)
 {
-    iot_dp_entry_t *e = dp_find(ctx, id);
-    if (!e) return OPRT_DP_INVALID_ID;
+    for (size_t i = 0; i < entry->enum_count; i++) {
+        if (strcmp(entry->enum_range[i], label) == 0) return (int)i;
+    }
+    return -1;
+}
 
-    iot_dp_value_t v;
-    memset(&v, 0, sizeof(v));
-    v.type = e->type;
-    uint8_t *raw_tmp = NULL;
-    int rt = OPRT_OK;
-
+/* Decode against the current schema (lock held). STRING borrows from jv.
+ * On success the caller frees any decoded RAW buffer with the PAL. */
+static int dp_decode_json_value(const pal_t *pal, const iot_dp_entry_t *e,
+                                const cJSON *jv, iot_dp_value_t *v)
+{
+    v->type = e->type;
     switch (e->type) {
     case IOT_DP_TYPE_BOOL:
         if (!cJSON_IsBool(jv)) return OPRT_DP_TYPE_MISMATCH;
-        v.value.boolean = cJSON_IsTrue(jv);
+        v->value.boolean = cJSON_IsTrue(jv);
         break;
     case IOT_DP_TYPE_VALUE: {
         if (!cJSON_IsNumber(jv)) return OPRT_DP_TYPE_MISMATCH;
-        /* Range-check the full-precision number before narrowing. cJSON's valueint
-         * saturates/truncates, so reading it directly would silently clamp an
-         * out-of-int32 (or fractional) input into the valid band instead of
-         * rejecting it. */
+        /* Check the original number before narrowing, since cJSON's valueint
+         * can clamp or truncate a value outside the schema's bounds. */
         double d = jv->valuedouble;
         if (d < (double)e->vmin || d > (double)e->vmax) return OPRT_DP_VALUE_OUT_OF_RANGE;
-        v.value.integer = (int32_t)d;
+        v->value.integer = (int32_t)d;
         break;
     }
     case IOT_DP_TYPE_STRING:
         if (!cJSON_IsString(jv)) return OPRT_DP_TYPE_MISMATCH;
-        v.value.string = jv->valuestring;
+        v->value.string = jv->valuestring;
         break;
     case IOT_DP_TYPE_ENUM:
         if (cJSON_IsString(jv)) {
-            int found = -1;
-            for (size_t k = 0; k < e->enum_count; k++) {
-                if (e->enum_range[k] && strcmp(e->enum_range[k], jv->valuestring) == 0) {
-                    found = (int)k;
-                    break;
-                }
-            }
+            int found = dp_enum_index_for_label(e, jv->valuestring);
             if (found < 0) return OPRT_DP_VALUE_OUT_OF_RANGE;
-            v.value.enum_index = found;
+            v->value.enum_index = found;
         } else if (cJSON_IsNumber(jv)) {
-            v.value.enum_index = jv->valueint;
+            v->value.enum_index = jv->valueint;
         } else {
             return OPRT_DP_TYPE_MISMATCH;
         }
         break;
     case IOT_DP_TYPE_RAW: {
         if (!cJSON_IsString(jv)) return OPRT_DP_TYPE_MISMATCH;
-        size_t rlen = 0;
-        rt = dp_base64_decode(pal, jv->valuestring, &raw_tmp, &rlen);
+        uint8_t *raw;
+        int rt = dp_base64_decode(pal, jv->valuestring, &raw, &v->value.raw.len);
         if (rt != OPRT_OK) return rt;
-        v.value.raw.data = raw_tmp;
-        v.value.raw.len  = rlen;
+        v->value.raw.data = raw;
+        break;
+    }
+    case IOT_DP_TYPE_BITMAP: {
+        if (!cJSON_IsNumber(jv)) return OPRT_DP_TYPE_MISMATCH;
+        double d = jv->valuedouble;
+        if (!(d >= 0.0 && d <= (double)UINT32_MAX)) return OPRT_DP_VALUE_OUT_OF_RANGE;
+        uint32_t mask = (uint32_t)d;
+        if ((double)mask != d) return OPRT_DP_TYPE_MISMATCH;
+        v->value.bitmap = mask;
         break;
     }
     }
+    return OPRT_OK;
+}
 
-    rt = dp_validate(e, &v);
-    if (rt == OPRT_OK && !check_only) rt = dp_store(pal, e, &v);
-    if (rt == OPRT_OK && !check_only && mark_dirty) e->dirty = true;
-    if (raw_tmp) pal->free(raw_tmp);
+/* check_only validates a persisted value without storing it (lock held). */
+static int dp_apply_json(const pal_t *pal, iot_dp_entry_t *e, const cJSON *jv, bool check_only)
+{
+    if (!e) return OPRT_DP_INVALID_ID;
+
+    iot_dp_value_t v = {0};
+    int rt = dp_decode_json_value(pal, e, jv, &v);
+    if (rt != OPRT_OK) return rt;
+
+    rt = check_only ? dp_validate(e, &v) : dp_apply_value(pal, e, &v, /*dirty*/false);
+    if (v.type == IOT_DP_TYPE_RAW && v.value.raw.data) pal->free((void *)v.value.raw.data);
     return rt;
 }
 
@@ -507,19 +587,17 @@ static int dp_add_value(cJSON *dps, const char *key, const iot_dp_entry_t *e, co
         if (!added) return OPRT_MALLOC_FAILED;
         break;
     }
+    case IOT_DP_TYPE_BITMAP:
+        if (!cJSON_AddNumberToObject(dps, key, (double)e->cur.value.bitmap)) return OPRT_MALLOC_FAILED;
+        break;
     }
     return OPRT_OK;
 }
 
-/* Build {"dps":{...}} of all has_value DPs (lock held). pal-allocated; caller frees.
- * When include_raw is false, raw DPs are omitted: raw carries transient binary
- * frames that must not be persisted/restored. They are still reported uplink (see
- * dp_build_report_json) and preserved across a schema upgrade (include_raw=true). */
-static char *dp_build_state_json(iot_client_t *client, bool include_raw)
+/* Build a persistence snapshot of the known non-raw DPs (lock held).
+ * The returned JSON is PAL-owned. */
+static char *dp_build_state_json_for(const pal_t *pal, struct iot_dp_context *ctx)
 {
-    struct iot_dp_context *ctx = client->dp;
-    const pal_t *pal = client->pal;
-
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
     cJSON *dps = cJSON_CreateObject();
@@ -528,8 +606,7 @@ static char *dp_build_state_json(iot_client_t *client, bool include_raw)
 
     for (size_t i = 0; i < ctx->entry_count; i++) {
         iot_dp_entry_t *e = &ctx->entries[i];
-        if (!e->has_value) continue;
-        if (!include_raw && e->type == IOT_DP_TYPE_RAW) continue;
+        if (!e->has_value || e->type == IOT_DP_TYPE_RAW) continue;
         char key[8];
         snprintf(key, sizeof(key), "%u", (unsigned)e->id);
         if (dp_add_value(dps, key, e, pal) != OPRT_OK) { cJSON_Delete(root); return NULL; }
@@ -541,6 +618,11 @@ static char *dp_build_state_json(iot_client_t *client, bool include_raw)
     char *s = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return s;
+}
+
+static char *dp_build_state_json(iot_client_t *client)
+{
+    return dp_build_state_json_for(client->pal, client->dp);
 }
 
 /* Build a {"protocol":3,"t":..,"data":{"dps":{...}}} report (lock held). */
@@ -598,7 +680,7 @@ static void dp_fire_save(iot_client_t *client)
     pal->mutex_lock(ctx->mutex);
     iot_dp_save_callback_t cb = ctx->save_cb;
     void *user = ctx->save_cb_user;
-    char *json = cb ? dp_build_state_json(client, /*include_raw*/false) : NULL;
+    char *json = cb ? dp_build_state_json(client) : NULL;
     pal->mutex_unlock(ctx->mutex);
 
     if (cb && json) cb(json, user);
@@ -657,11 +739,31 @@ int iot_dp_set(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *value)
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
-    int rt = dp_apply_value(ctx, pal, dp_id, value, /*dirty*/true);
+    int rt = dp_apply_value(pal, dp_find(ctx, dp_id), value, /*dirty*/true);
     pal->mutex_unlock(ctx->mutex);
 
     if (rt == OPRT_OK) dp_fire_save(client);
     return rt;
+}
+
+int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
+                           iot_dp_type_t *type, bool *read_only)
+{
+    if (!client || !type || !read_only) return OPRT_INVALID_PARAMETER;
+    struct iot_dp_context *ctx = client->dp;
+    if (!ctx) return OPRT_DP_INVALID_ID;
+
+    const pal_t *pal = client->pal;
+    pal->mutex_lock(ctx->mutex);
+    const iot_dp_entry_t *entry = dp_find(ctx, dp_id);
+    int rc = OPRT_DP_INVALID_ID;
+    if (entry) {
+        *type = entry->type;
+        *read_only = entry->read_only;
+        rc = OPRT_OK;
+    }
+    pal->mutex_unlock(ctx->mutex);
+    return rc;
 }
 
 int iot_dp_get(iot_client_t *client, uint8_t dp_id, iot_dp_value_t *out)
@@ -753,13 +855,14 @@ int iot_dp_report(iot_client_t *client, uint8_t dp_id, const iot_dp_value_t *val
 
     pal->mutex_lock(ctx->mutex);
     /* Keep the value dirty if building the report fails. */
-    int rt = dp_apply_value(ctx, pal, dp_id, value, /*dirty*/true);
+    iot_dp_entry_t *entry = dp_find(ctx, dp_id);
+    int rt = dp_apply_value(pal, entry, value, /*dirty*/true);
     char *json = NULL;
     size_t cnt = 0;
     if (rt == OPRT_OK) {
         json = dp_build_report_json(client, DP_SEL_ONE, dp_id, &cnt);
         if (!json) rt = OPRT_MALLOC_FAILED;
-        else dp_find(ctx, dp_id)->dirty = false;
+        else entry->dirty = false;
     }
     pal->mutex_unlock(ctx->mutex);
 
@@ -786,6 +889,10 @@ static int dp_report_impl(iot_client_t *client, dp_sel_t sel)
     size_t  ncleared = 0;
 
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        return OPRT_DP_INVALID_ID;
+    }
     size_t cnt = 0;
     char *json = dp_build_report_json(client, sel, 0, &cnt);
     /* Clear the dirty bits we are about to publish, under the SAME lock that built
@@ -833,7 +940,11 @@ int iot_dp_dump_json(iot_client_t *client, char **out_json)
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
-    char *json = dp_build_state_json(client, /*include_raw*/false);
+    if (!ctx->entry_count) {
+        pal->mutex_unlock(ctx->mutex);
+        return OPRT_DP_INVALID_ID;
+    }
+    char *json = dp_build_state_json(client);
     pal->mutex_unlock(ctx->mutex);
 
     if (!json) return OPRT_MALLOC_FAILED;
@@ -841,16 +952,27 @@ int iot_dp_dump_json(iot_client_t *client, char **out_json)
     return OPRT_OK;
 }
 
-int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
+static int dp_parse_canonical_id(const char *key, uint8_t *id)
+{
+    if (!key || key[0] < '1' || key[0] > '9') return OPRT_INVALID_PARAMETER;
+    char *end;
+    unsigned long value = strtoul(key, &end, 10);
+    if (value > UINT8_MAX) return OPRT_DP_INVALID_ID;
+    if (*end != '\0') return OPRT_INVALID_PARAMETER;
+    *id = (uint8_t)value;
+    return OPRT_OK;
+}
+
+static int dp_process_snapshot(iot_client_t *client, const char *dp_state_json, bool check_only)
 {
     if (!client || !dp_state_json) return OPRT_INVALID_PARAMETER;
     struct iot_dp_context *ctx = client->dp;
     if (!ctx) return OPRT_UNINITIALIZED;
     const pal_t *pal = client->pal;
 
-    cJSON *root = cJSON_Parse(dp_state_json);
+    cJSON *root = cJSON_ParseWithOpts(dp_state_json, NULL, true);
     if (!root) {
-        IOT_LOGW("dp: validate JSON parse failed");
+        IOT_LOGW("dp: snapshot JSON parse failed");
         return OPRT_DP_SCHEMA_PARSE_FAILED;
     }
     cJSON *dps = cJSON_GetObjectItem(root, "dps");
@@ -859,61 +981,198 @@ int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
         return OPRT_INVALID_PARAMETER;
     }
 
-    int rt = OPRT_OK;
+    int result = OPRT_OK;
+    uint8_t seen[32] = {0};
+    iot_dp_entry_t *pending = NULL;
+    size_t count = 0;
     pal->mutex_lock(ctx->mutex);
+    if (!ctx->entry_count) {
+        result = OPRT_DP_INVALID_ID;
+        goto done;
+    }
+    if (!check_only && dps->child) {
+        size_t capacity = (size_t)cJSON_GetArraySize(dps);
+        if (capacity > ctx->entry_count) capacity = ctx->entry_count;
+        pending = pal->malloc(capacity * sizeof(*pending));
+        if (!pending) {
+            result = OPRT_MALLOC_FAILED;
+            goto done;
+        }
+    }
+
     cJSON *kv = NULL;
     cJSON_ArrayForEach(kv, dps) {
-        if (!kv->string) continue;
-        int id = atoi(kv->string);
-        if (id < 0 || id > 255) { rt = OPRT_DP_INVALID_ID; break; }
-        rt = dp_apply_json(ctx, pal, (uint8_t)id, kv, /*dirty*/false, /*check_only*/true);
-        if (rt != OPRT_OK) {
-            IOT_LOGW("dp: validate dp %d failed (%d)", id, rt);
-            break;
+        uint8_t id;
+        if (dp_parse_canonical_id(kv->string, &id) != OPRT_OK) {
+            result = OPRT_DP_INVALID_ID;
+            goto done;
+        }
+        if (!dp_mark_id_seen(seen, id)) {
+            result = OPRT_INVALID_PARAMETER;
+            goto done;
+        }
+        iot_dp_entry_t *entry = dp_find(ctx, id);
+        if (!entry) {
+            result = OPRT_DP_INVALID_ID;
+            goto done;
+        }
+        if (!check_only) {
+            /* Each registered ID occurs at most once. Borrow schema metadata
+             * but keep new value storage separate until the whole batch passes. */
+            pending[count] = *entry;
+            entry = &pending[count++];
+            entry->str_buf = NULL;
+            entry->raw_buf = NULL;
+            entry->raw_len = 0;
+        }
+        result = dp_apply_json(pal, entry, kv, check_only);
+        if (result != OPRT_OK) goto done;
+    }
+
+done:
+    for (size_t i = 0; i < count; ++i) {
+        if (result == OPRT_OK) {
+            iot_dp_entry_t *entry = dp_find(ctx, pending[i].id);
+            dp_entry_free_buffers(pal, entry);
+            *entry = pending[i];
+        } else {
+            dp_entry_free_buffers(pal, &pending[i]);
         }
     }
     pal->mutex_unlock(ctx->mutex);
-
+    if (pending) pal->free(pending);
     cJSON_Delete(root);
-    return rt;
+    return result;
+}
+
+int iot_dp_validate_json(iot_client_t *client, const char *dp_state_json)
+{
+    return dp_process_snapshot(client, dp_state_json, /*check_only=*/true);
 }
 
 int iot_dp_restore_json(iot_client_t *client, const char *dp_state_json)
 {
-    if (!client || !dp_state_json) return OPRT_INVALID_PARAMETER;
-    struct iot_dp_context *ctx = client->dp;
-    if (!ctx) return OPRT_UNINITIALIZED;
-    const pal_t *pal = client->pal;
-
-    cJSON *root = cJSON_Parse(dp_state_json);
-    if (!root) {
-        IOT_LOGW("dp: restore JSON parse failed");
-        return OPRT_DP_SCHEMA_PARSE_FAILED;
-    }
-    cJSON *dps = cJSON_GetObjectItem(root, "dps");
-    if (!cJSON_IsObject(dps)) {
-        cJSON_Delete(root);
-        return OPRT_INVALID_PARAMETER;
-    }
-
-    pal->mutex_lock(ctx->mutex);
-    cJSON *kv = NULL;
-    cJSON_ArrayForEach(kv, dps) {
-        if (!kv->string) continue;
-        int id = atoi(kv->string);
-        if (id < 0 || id > 255) continue;
-        int rt = dp_apply_json(ctx, pal, (uint8_t)id, kv, /*dirty*/false, /*check_only*/false);
-        if (rt != OPRT_OK) IOT_LOGW("dp: restore dp %d skipped (%d)", id, rt);
-    }
-    pal->mutex_unlock(ctx->mutex);
-
-    cJSON_Delete(root);
-    return OPRT_OK;   /* lenient: never fails on individual entries */
+    return dp_process_snapshot(client, dp_state_json, /*check_only=*/false);
 }
 
 /* ============================================================================
  * Public: schema upgrade
  * ============================================================================ */
+
+/* Fill value-less entries. The caller serializes access to a live registry. */
+static int dp_seed_defaults(const pal_t *pal, iot_dp_entry_t *entries, size_t count)
+{
+    int result = OPRT_OK;
+    for (size_t i = 0; i < count; i++) {
+        iot_dp_entry_t *e = &entries[i];
+        if (e->has_value) continue;
+
+        iot_dp_value_t v = {.type = e->type};
+        switch (e->type) {
+        case IOT_DP_TYPE_VALUE:
+            v.value.integer = 0;
+            if (e->vmin > 0) v.value.integer = e->vmin;
+            else if (e->vmax < 0) v.value.integer = e->vmax;
+            break;
+        case IOT_DP_TYPE_STRING:
+            v.value.string = "";
+            break;
+        case IOT_DP_TYPE_BOOL:
+            v.value.boolean = false;
+            break;
+        case IOT_DP_TYPE_ENUM:
+            v.value.enum_index = 0;
+            break;
+        case IOT_DP_TYPE_RAW:
+            v.value.raw.data = NULL;
+            v.value.raw.len = 0;
+            break;
+        case IOT_DP_TYPE_BITMAP:
+            v.value.bitmap = 0;
+            break;
+        }
+        int rc = dp_validate(e, &v);
+        if (rc == OPRT_OK) rc = dp_store(pal, e, &v);
+        if (rc == OPRT_OK) e->dirty = true;
+        else result = rc;
+    }
+    return result;
+}
+
+/* Copy compatible current values into the candidate with their dirty bits.
+ * An enum label keeps its meaning even when its index moves. */
+static int dp_preserve_upgrade_values(const pal_t *pal, struct iot_dp_context *active,
+                                      iot_dp_entry_t *entries, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        iot_dp_entry_t *entry = &entries[i];
+        const iot_dp_entry_t *old = dp_find(active, entry->id);
+        if (!old || !old->has_value || old->type != entry->type) continue;
+
+        iot_dp_value_t value = old->cur;
+        if (entry->type == IOT_DP_TYPE_ENUM) {
+            int old_index = value.value.enum_index;
+            if (old_index < 0 || (size_t)old_index >= old->enum_count) continue;
+            value.value.enum_index = dp_enum_index_for_label(entry, old->enum_range[old_index]);
+        }
+        if (dp_validate(entry, &value) != OPRT_OK) continue;
+
+        int rc = dp_store(pal, entry, &value);
+        if (rc != OPRT_OK) return rc;
+        entry->dirty = old->dirty;
+    }
+    return OPRT_OK;
+}
+
+int iot_dp_install_schema_upgrade(iot_client_t *client, char *schema)
+{
+    if (!client || !schema) return OPRT_INVALID_PARAMETER;
+    const pal_t *pal = client->pal;
+    iot_dp_entry_t *entries = NULL;
+    size_t count = 0;
+    int rc = dp_parse_schema(pal, schema, &entries, &count);
+    if (rc != OPRT_OK) return rc;
+
+    /* Take the current values and commit under the same lock so a concurrent
+     * write cannot be lost between preparing the registry and installing it. */
+    struct iot_dp_context *ctx = client->dp;
+    if (ctx) {
+        pal->mutex_lock(ctx->mutex);
+        rc = dp_preserve_upgrade_values(pal, ctx, entries, count);
+    }
+    if (rc == OPRT_OK) rc = dp_seed_defaults(pal, entries, count);
+    if (rc != OPRT_OK) goto failed;
+
+    if (!ctx) {
+        ctx = dp_ensure_context(client);
+        if (!ctx) {
+            rc = OPRT_MALLOC_FAILED;
+            goto failed;
+        }
+        pal->mutex_lock(ctx->mutex);
+    }
+
+    char *previous_schema = client->schema;
+    iot_dp_entry_t *previous_entries = ctx->entries;
+    size_t previous_count = ctx->entry_count;
+    client->schema = schema;
+    ctx->entries = entries;
+    ctx->entry_count = count;
+    iot_schema_update_callback_t cb = ctx->schema_cb;
+    void *user = ctx->schema_cb_user;
+    pal->mutex_unlock(ctx->mutex);
+
+    pal->free(previous_schema);
+    dp_entries_free(pal, previous_entries, previous_count);
+    IOT_LOGI("dp: schema upgrade installed (%zu DPs)", count);
+    if (cb) cb(client->schema_id, schema, user);
+    return OPRT_OK;
+
+failed:
+    if (ctx) pal->mutex_unlock(ctx->mutex);
+    dp_entries_free(pal, entries, count);
+    return rc;
+}
 
 int iot_dp_schema_check_update(iot_client_t *client)
 {
@@ -952,50 +1211,14 @@ int iot_dp_schema_check_update(iot_client_t *client)
         return OPRT_OK;   /* no newer schema */
     }
 
-    char *new_schema = pal_strdup(pal, resp.schema);
-    if (!new_schema) {
-        IOT_LOGE("dp: schema copy alloc failed");
-        atop_schema_newest_response_free(pal, &resp);
-        return OPRT_MALLOC_FAILED;
+    rt = iot_dp_install_schema_upgrade(client, resp.schema);
+    if (rt == OPRT_OK) {
+        resp.schema = NULL;  /* Ownership moved to the client. */
+    } else {
+        IOT_LOGW("dp: schema upgrade rejected (%d)", rt);
     }
     atop_schema_newest_response_free(pal, &resp);
-
-    /* Non-destructive upgrade: snapshot current values, swap to the new schema,
-     * rebuild, restore the snapshot (DPs that still exist keep their values;
-     * removed/retyped ids are skipped), then default any newly-added DPs.
-     * include_raw=true: this is an in-memory round-trip, not persistence, so live
-     * raw values survive the rebuild even though they are never persisted.
-     *
-     * The whole free/swap/rebuild/restore/defaults sequence runs under the DP lock
-     * so a concurrent get/report never observes a half-built registry and
-     * client->schema is never freed while iot_dp_rebuild reads it. The PAL mutex is
-     * recursive, so the nested locks taken by rebuild/restore/init_defaults are
-     * fine, and none of them fires a user callback under the lock. */
-    struct iot_dp_context *ctx = client->dp;   /* NULL only pre-init (single-threaded) */
-    if (ctx) pal->mutex_lock(ctx->mutex);
-
-    char *snapshot = ctx ? dp_build_state_json(client, /*include_raw*/true) : NULL;
-
-    if (client->schema) pal->free(client->schema);
-    client->schema = new_schema;
-    iot_dp_rebuild(client);
-    if (snapshot) {
-        iot_dp_restore_json(client, snapshot);
-        pal->free(snapshot);
-    }
-    iot_dp_init_defaults(client);            /* only fills the new (still value-less) DPs */
-
-    iot_schema_update_callback_t cb = NULL;
-    void *user = NULL;
-    if (client->dp) {
-        cb = client->dp->schema_cb;
-        user = client->dp->schema_cb_user;
-    }
-    if (ctx) pal->mutex_unlock(ctx->mutex);
-
-    /* Notify the application to persist the new schema (fire outside the lock). */
-    if (cb) cb(client->schema_id, client->schema, user);
-    return OPRT_OK;
+    return rt;
 }
 
 /* ============================================================================
@@ -1030,6 +1253,157 @@ static void dp_value_snapshot_free(const pal_t *pal, iot_dp_value_t *v)
         pal->free((void *)v->value.raw.data);
 }
 
+int iot_dp_apply_local_batch(iot_client_t *client, const iot_dp_write_t *writes, size_t count)
+{
+    if (!client || !writes || count == 0 || count > UINT8_MAX) {
+        IOT_LOGW("dp: local batch not committed: invalid arguments (count=%zu)", count);
+        return OPRT_INVALID_PARAMETER;
+    }
+    struct iot_dp_context *ctx = client->dp;
+    if (!ctx) {
+        IOT_LOGW("dp: local batch not committed: DP context uninitialized");
+        return OPRT_UNINITIALIZED;
+    }
+
+    uint8_t changed[UINT8_MAX];
+    uint8_t seen[32] = {0};
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t id = writes[i].dp_id;
+        if (id == 0) return OPRT_DP_INVALID_ID;
+        if (!dp_mark_id_seen(seen, id)) {
+            IOT_LOGW("dp: local batch rejected: duplicate DP id %u", (unsigned)id);
+            return OPRT_INVALID_PARAMETER;
+        }
+        changed[i] = id;
+    }
+
+    const pal_t *pal = client->pal;
+    int rt = OPRT_OK;
+    size_t nchanged = 0;
+    iot_dp_value_t *snap = NULL;
+    char *save_json = NULL;
+    iot_dp_callback_t cb = NULL;
+    iot_dp_save_callback_t save_cb = NULL;
+    void *cb_user = NULL, *save_user = NULL;
+    struct iot_dp_context staged;
+    memset(&staged, 0, sizeof(staged));
+
+    pal->mutex_lock(ctx->mutex);
+    if (ctx->entry_count == 0) {
+        IOT_LOGW("dp: local batch rejected: no usable schema");
+        rt = OPRT_DP_INVALID_ID;
+        goto done;
+    }
+    staged = *ctx;
+    staged.entries = pal->malloc(sizeof(*staged.entries) * ctx->entry_count);
+    if (!staged.entries) {
+        IOT_LOGE("dp: local batch staging allocation failed (entries=%zu, bytes=%zu)",
+                 ctx->entry_count, sizeof(*staged.entries) * ctx->entry_count);
+        rt = OPRT_MALLOC_FAILED;
+        goto done;
+    }
+    memcpy(staged.entries, ctx->entries, sizeof(*staged.entries) * ctx->entry_count);
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t id = changed[i];
+        iot_dp_entry_t *e = dp_find(&staged, id);
+        if (!e) {
+            IOT_LOGW("dp: local batch rejected: DP id %u absent from schema", (unsigned)id);
+            rt = OPRT_DP_INVALID_ID;
+            goto done;
+        }
+        e->str_buf = NULL;
+        e->raw_buf = NULL;
+        e->raw_len = 0;
+        ++nchanged;
+        rt = dp_apply_value(pal, e, &writes[i].value, true);
+        if (rt != OPRT_OK) {
+            if (rt == OPRT_MALLOC_FAILED)
+                IOT_LOGE("dp: local batch DP allocation failed (id=%u, type=%d)", (unsigned)id, e->type);
+            else if (rt == OPRT_DP_TYPE_MISMATCH)
+                IOT_LOGW("dp: local batch rejected: DP type or value mismatch (id=%u, type=%d)",
+                         (unsigned)id, e->type);
+            else if (rt == OPRT_DP_VALUE_OUT_OF_RANGE)
+                IOT_LOGW("dp: local batch rejected: DP outside schema range or length (id=%u, type=%d)",
+                         (unsigned)id, e->type);
+            else
+                IOT_LOGW("dp: local batch rejected: DP validation failed (id=%u, rc=%d)", (unsigned)id, rt);
+            goto done;
+        }
+        IOT_LOGD("dp: local batch DP staged (id=%u, type=%d)", (unsigned)id, e->type);
+    }
+    cb = ctx->dp_cb;
+    cb_user = ctx->dp_cb_user;
+    save_cb = ctx->save_cb;
+    save_user = ctx->save_cb_user;
+    if (cb) {
+        snap = pal->malloc(sizeof(*snap) * count);
+        if (!snap) {
+            IOT_LOGE("dp: local batch notification snapshot allocation failed (count=%zu, bytes=%zu)",
+                     count, sizeof(*snap) * count);
+            rt = OPRT_MALLOC_FAILED;
+            goto done;
+        }
+        memset(snap, 0, sizeof(*snap) * count);
+        for (size_t i = 0; i < count; ++i) {
+            iot_dp_entry_t *e = dp_find(&staged, changed[i]);
+            dp_value_snapshot(pal, e, &snap[i]);
+            if ((e->type == IOT_DP_TYPE_STRING && !snap[i].value.string) ||
+                (e->type == IOT_DP_TYPE_RAW && snap[i].value.raw.len != e->raw_len)) {
+                IOT_LOGE("dp: local batch notification value snapshot allocation failed (id=%u, type=%d)",
+                         (unsigned)e->id, e->type);
+                rt = OPRT_MALLOC_FAILED;
+                goto done;
+            }
+        }
+    }
+    if (save_cb) {
+        save_json = dp_build_state_json_for(pal, &staged);
+        if (!save_json) {
+            IOT_LOGE("dp: local batch save snapshot allocation failed (count=%zu)", count);
+            rt = OPRT_MALLOC_FAILED;
+            goto done;
+        }
+    }
+    /* Every fallible operation precedes the commit, including notification
+     * snapshots. Move owned buffers without allocating while holding the lock. */
+    for (size_t i = 0; i < count; ++i) {
+        iot_dp_entry_t *e = dp_find(ctx, changed[i]);
+        iot_dp_entry_t *s = dp_find(&staged, changed[i]);
+        dp_entry_free_buffers(pal, e);
+        e->cur = s->cur;
+        e->str_buf = s->str_buf;
+        e->raw_buf = s->raw_buf;
+        e->raw_len = s->raw_len;
+        e->has_value = true;
+        e->dirty = true;
+        s->str_buf = NULL;
+        s->raw_buf = NULL;
+    }
+done:
+    pal->mutex_unlock(ctx->mutex);
+    if (staged.entries) {
+        for (size_t i = 0; i < nchanged; ++i)
+            dp_entry_free_buffers(pal, dp_find(&staged, changed[i]));
+        pal->free(staged.entries);
+    }
+    /* Save the committed batch before an application DP callback can perform
+     * another write. Both notifications borrow independent, stable snapshots. */
+    if (rt == OPRT_OK) {
+        IOT_LOGD("dp: local batch committed (count=%zu, marked_dirty=%zu, save_callback=%d, dp_callback=%d)",
+                 count, count, save_cb != NULL, cb != NULL);
+        if (save_cb) save_cb(save_json, save_user);
+        if (cb) for (size_t i = 0; i < count; ++i) cb(changed[i], &snap[i], cb_user);
+    } else {
+        IOT_LOGW("dp: local batch not committed (count=%zu, rc=%d)", count, rt);
+    }
+    if (save_json) pal->free(save_json);
+    if (snap) {
+        for (size_t i = 0; i < count; ++i) dp_value_snapshot_free(pal, &snap[i]);
+        pal->free(snap);
+    }
+    return rt;
+}
+
 bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t topic_len,
                               const uint8_t *bytes, size_t len)
 {
@@ -1039,11 +1413,10 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
     if (!ctx) return false;
     const pal_t *pal = client->pal;
 
-    bool loose;
     pal->mutex_lock(ctx->mutex);
-    loose = ctx->loose;
+    bool empty = ctx->entry_count == 0;
     pal->mutex_unlock(ctx->mutex);
-    if (loose) return false;
+    if (empty) return false;
     if (!bytes || len == 0) return false;
 
     cJSON *root = cJSON_ParseWithLength((const char *)bytes, len);
@@ -1072,7 +1445,7 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
                 if (!kv->string) continue;
                 int id = atoi(kv->string);
                 if (id < 0 || id > 255) continue;
-                int rt = dp_apply_json(ctx, pal, (uint8_t)id, kv, /*dirty*/false, /*check_only*/false);
+                int rt = dp_apply_json(pal, dp_find(ctx, (uint8_t)id), kv, /*check_only*/false);
                 if (rt == OPRT_OK) {
                     if (nchanged < sizeof(changed)) changed[nchanged++] = (uint8_t)id;
                 } else {
@@ -1121,48 +1494,16 @@ bool iot_dp_dispatch_downlink(iot_client_t *client, const char *topic, size_t to
  * Internal: first-activation defaults
  * ============================================================================ */
 
-/* Seed every value-less DP with a schema-derived default. Used only on first
- * activation (on-boarding) so the device has a complete initial DP state to
- * report. Marks each default dirty (the cloud has never seen these values). */
-void iot_dp_init_defaults(iot_client_t *client)
+int iot_dp_init_defaults(iot_client_t *client)
 {
     struct iot_dp_context *ctx = client ? client->dp : NULL;
-    if (!ctx) return;
+    if (!ctx) return OPRT_UNINITIALIZED;
     const pal_t *pal = client->pal;
 
     pal->mutex_lock(ctx->mutex);
-    for (size_t i = 0; i < ctx->entry_count; i++) {
-        iot_dp_entry_t *e = &ctx->entries[i];
-        if (e->has_value) continue;
-
-        iot_dp_value_t v;
-        memset(&v, 0, sizeof(v));
-        v.type = e->type;
-        switch (e->type) {
-        case IOT_DP_TYPE_BOOL:
-            v.value.boolean = false;
-            break;
-        case IOT_DP_TYPE_VALUE: {
-            int32_t d = 0;                       /* 0, clamped into [min,max] */
-            if (d < e->vmin) d = e->vmin;
-            if (d > e->vmax) d = e->vmax;
-            v.value.integer = d;
-            break;
-        }
-        case IOT_DP_TYPE_ENUM:
-            v.value.enum_index = 0;              /* first range entry */
-            break;
-        case IOT_DP_TYPE_STRING:
-            v.value.string = "";
-            break;
-        case IOT_DP_TYPE_RAW:
-            v.value.raw.data = NULL;
-            v.value.raw.len = 0;
-            break;
-        }
-        if (dp_store(pal, e, &v) == OPRT_OK) e->dirty = true;
-    }
+    int result = dp_seed_defaults(pal, ctx->entries, ctx->entry_count);
     pal->mutex_unlock(ctx->mutex);
+    return result;
 }
 
 /* ============================================================================

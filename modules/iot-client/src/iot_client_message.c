@@ -28,8 +28,7 @@ static void mqtt_message_handler(const char *topic, size_t topic_len,
                            decrypted, &decrypted_len);
     if (ret == 0 && decrypted_len > 0) {
         /* Check for cloud device-remove (protocol 11) before DP dispatch:
-         * reset notices must work in loose mode (no schema) and must not
-         * leak into the DP layer or raw message callback. */
+         * reset notices must never reach the DP layer or raw message callback. */
         if (iot_client_message_handle_reset(client, decrypted, decrypted_len)) {
             /* consumed: reset notices never reach the DP layer or raw callback */
         } else if (iot_client_message_handle_ota_confirm(client, decrypted, decrypted_len)) {

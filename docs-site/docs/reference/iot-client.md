@@ -162,7 +162,7 @@ IoT Client 模块（CMake 目标 `tuya_iot_client`，产物 `libtuya_iot_client.
 | `reset_user_data` | `void *` | 透传给 `reset_callback` 的用户指针，可为 NULL |
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | APP 确认 OTA 升级（protocol 15）通知回调，可为 NULL。注册后 protocol 15 消息由 SDK 消费，不再进入 `message_callback` |
 | `ota_confirm_user_data` | `void *` | 透传给 `ota_confirm_callback` 的用户指针，可为 NULL |
-| `schema` | `const char *` | 重启时用于恢复的 DP schema JSON（调用方持有，NULL = 不恢复 / 宽松模式） |
+| `schema` | `const char *` | 调用方持有的可选 DP schema 数组 |
 | `schema_id` | `const char *` | 持久化的 schema id（schema 升级查询的稳定 key，可为 NULL） |
 | `dp_state` | `const char *` | 持久化的 DP 当前状态 `{"dps":{...}}`，用于恢复（不置脏、不上报，可为 NULL） |
 | `sw_ver` | `const char *` | 应用固件版本号（如 `"1.2.3"`），`iot_client_init` 时自动上报供云端 OTA 比较；NULL 表示使用 SDK 默认 `IOT_SDK_SW_VER`。详见 [OTA 升级](../guides/ota-upgrade.md) |
@@ -229,9 +229,55 @@ int iot_init_default(void);
 iot_client_t *iot_client_init(const iot_client_config_t *config);
 ```
 
+云端激活和普通初始化都会校验整个 schema。缺失或无效时会记录警告并跳过 DP 快照恢复，`client->schema` 为 `NULL`，DP 读写、上报和快照操作返回 `OPRT_DP_INVALID_ID`。MQTT、OTA 和 AI 仍可使用。
+
 使用已有设备凭据（devid, secret_key, local_key）初始化 IoT 客户端，解析 MQTT/HTTPS 端点。默认会自动建立 MQTT 连接；设 `mqtt_disable_auto_connect = true` 则需手动调用 [`iot_client_connect()`](#iot_client_connect)。**注意**：自动连接失败时 `iot_client_init()` 会释放 client 并返回 `NULL`，所以开机时网络可能未就绪的设备应显式关闭自动连接、自行重连。
 
 **返回值：** 成功返回 `iot_client_t *`；失败返回 `NULL`。
+
+---
+
+### `iot_client_init_local` {#iot_client_init_local}
+
+```c
+iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+```
+
+为纯本地设备安装已激活的凭据（`devid`、`secret_key`、`local_key`）。三项凭据均须非空。初始化不触发 IoT DNS、ATOP 或 MQTT 操作。使用完毕后通过 [`iot_client_deinit()`](#iot_client_deinit) 释放。
+
+`schema` 为 `NULL` 或空字符串时，客户端保留凭据，跳过 `dp_state` 恢复，DP 读写、上报和快照操作返回 `OPRT_DP_INVALID_ID`。提供非空 schema 时，SDK 校验整个 schema 和可选的 DP 快照，恢复已保存的值，其余 DP 使用默认值。
+
+成功返回离线 `iot_client_t *`。凭据缺失、非空 schema 无效、快照不匹配或内存分配失败时返回 `NULL`。
+
+---
+
+### `iot_dp_apply_local_batch` {#iot_dp_apply_local_batch}
+
+```c
+#include "iot_dp.h"
+
+int iot_dp_apply_local_batch(iot_client_t *client,
+                             const iot_dp_write_t *writes, size_t count);
+```
+
+用于处理来自 BLE 等本地控制通道、已由应用鉴权的 DP 写入请求。每批提交 1 到 255 条 `iot_dp_write_t`，DP ID 须在 1 到 255 之间且不能重复。设备主动更新单个 DP 时使用 `iot_dp_set()`。
+
+提交前会先对整批完成 schema 校验、存储和回调快照准备。成功时将涉及 DP 标记为 dirty，先触发一次持久化保存回调，再按请求顺序逐个触发 DP 回调（RAW 类型不写入持久化快照）。任一项校验或准备失败时，现有 DP 状态与 dirty 标记保持不变，且不触发任何回调。访问权限校验与云端上报仍由应用负责。
+
+**返回值：** `OPRT_OK` 成功；空指针、空批次、超长批次或重复 ID 返回 `OPRT_INVALID_PARAMETER`；DP 上下文未就绪返回 `OPRT_UNINITIALIZED`；ID 非法返回 `OPRT_DP_INVALID_ID`；类型或范围不匹配返回 `OPRT_DP_TYPE_MISMATCH` / `OPRT_DP_VALUE_OUT_OF_RANGE`；内存分配失败返回 `OPRT_MALLOC_FAILED`。
+
+---
+
+### `iot_dp_get_schema_info` {#iot_dp_get_schema_info}
+
+```c
+int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
+                           iot_dp_type_t *type, bool *read_only);
+```
+
+查询已注册 DP 在当前 schema 中的数据类型以及访问模式是否为只读（`"ro"`），在 DP 尚未有缓存值时也可调用。本地控制适配器可在提交本地批次前核对报文类型并拦截只读写入；应在应用所属上下文上与 schema 升级及后续写入串行执行。声明于 `modules/iot-client/include/iot_dp.h`。
+
+**返回值：** `OPRT_OK` 成功；参数无效返回 `OPRT_INVALID_PARAMETER`；DP 未注册返回 `OPRT_DP_INVALID_ID`。
 
 ---
 
@@ -243,7 +289,9 @@ iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config
 
 阻塞等待 App 扫码激活。内部通过 MQTT 监听激活事件，激活成功后返回包含 `devid`、`secret_key`、`local_key` 的客户端实例。
 
-**返回值：** 成功返回 `iot_client_t *`；超时或失败返回 `NULL`。
+云端激活成功后，即使设备首次连接 MQTT 失败，函数也会返回已激活的客户端。应用可以保存凭据和 schema，再用同一个客户端调用 `iot_client_connect()`。要在首次设备 MQTT 连接前保存凭据，请设置 `mqtt_disable_auto_connect = true`，保存后再连接。
+
+**返回值：** 激活成功返回 `iot_client_t *`，等待超时、激活失败或客户端初始化失败时返回 `NULL`。
 
 ---
 
@@ -261,7 +309,7 @@ iot_client_t *iot_client_init_on_boarding_with_token(
 - `config` — 配网配置
 - `token` — 激活 Token（格式：`{region}{token}{secret}`，如 `AYH73H8u7Ap4pX`）
 
-**返回值：** 成功返回 `iot_client_t *`；失败返回 `NULL`。
+**返回值：** 激活成功返回 `iot_client_t *`，首次设备 MQTT 连接失败时仍保留激活凭据和 schema，恢复方式与二维码激活相同。激活或客户端初始化失败时返回 `NULL`。
 
 ---
 
@@ -377,16 +425,19 @@ void iot_client_deinit(iot_client_t *client);
 int iot_client_connect(iot_client_t *client);
 ```
 
-连接 MQTT broker 并订阅设备入站 topic。两种场景需要调用：
+连接 MQTT broker 并订阅设备入站 topic。已连接时直接返回 `OPRT_OK`。以下场景需要调用：
 
 1. 初始化/激活时设了 `mqtt_disable_auto_connect = true`，需要自行建链；
-2. 链路断开后重连——与 [`iot_client_disconnect()`](#iot_client_disconnect) 配对用在应用自己的重连循环里。
+2. 云端激活成功后，重试失败的首次设备 MQTT 连接；
+3. 链路断开后重连——与 [`iot_client_disconnect()`](#iot_client_disconnect) 配对用在应用自己的重连循环里。
 
 **不会自动重试，也不会自动刷新 CA 证书**：TLS 握手失败会直接返回 `OPRT_TLS_HANDSHAKE_FAILED`。证书恢复由应用负责——收到该错误码后需先用 `iot_get_ca_certificate()` 重新获取并重新赋值 `client->cacert`，再发起重连；否则 broker 证书轮换后，重连循环会对同一个注定失败的握手无限重试。可参考 `examples/posix/dp-management/` 的写法。
 
-**参数：** `client` — IoT 客户端实例（需已设置 `mqtt_url` 和 `devid`）
+如果 `client` 已具备 `devid` 但尚未解析 `mqtt_url`（例如激活后的首次 IoT DNS 查询临时失败，或客户端由 `iot_client_init_local()` 创建），本函数会先重新查询 IoT DNS，再建立 MQTT 连接。
 
-**返回值：** `OPRT_OK` 成功；`OPRT_INVALID_PARAMETER` 表示 client / URL / devid 缺失；其他为错误码。
+**参数：** `client` — IoT 客户端实例（需已设置 `devid`）
+
+**返回值：** `OPRT_OK` 成功；`OPRT_INVALID_PARAMETER` 表示 client 或 devid 缺失；其他为 DNS 或 MQTT 错误码。
 
 ---
 

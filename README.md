@@ -21,7 +21,7 @@ Multimodal device-side SDK for connecting smart hardware to the Tuya AI platform
 | RTC TCP Client | `tuya_ai.h` | tRTC (Tuya RTC protocol), TCP implementation, fully open sourced with PAL portability |
 | RTC Client | `stm_open.h` | tRTC (Tuya RTC protocol), UDP implementation, pre-compiled static library |
 | IoT Client | `iot_client.h`, `iot_dp.h`, `iot_ota.h` | Device activation, MQTT, session token; Data Point (DP) management (schema validation / cache / up- & downlink / persistence); OTA firmware upgrade (cloud protocol) |
-| Tuya BLE | `tuya_ble_prov.h` | BLE provisioning (ESP-IDF) |
+| Tuya BLE | `tuya_ble_prov.h` | BLE Provisioning, single-mode binding and Bound control |
 | Business Client | `tuya_biz_client.h`, `tuya_ai_role.h` | Typed cloud business APIs: AI role queries, selection, editing and deletion, plus language/timbre queries; uses public IoT ATOP and PAL |
 
 ## Prerequisites
@@ -71,6 +71,18 @@ Then run:
 ./build-examples/ota_demo
 ```
 
+### BLE single-point examples
+
+Each ESP-IDF project builds independently. Both product examples include binding.
+
+| Project | Product ID | What to verify |
+| --- | --- | --- |
+| [BLE Single-Point Provisioning](examples/esp-idf/pair/pair-by-ble-only/README.md) | `9ss6zuxt` (configurable) | Binding, reconnect, 8-DP panel control and `0x001D`/`0x0023` passthrough echo |
+| [AI earphones](examples/esp-idf/ble-only/ai-earphones/README.md) | `judaytxe` | 35 DPs, ES7210 capture and Opus uplink, ES8311 playback of Opus downlink audio |
+| [SmartCurtain](examples/esp-idf/ble-only/curtain/README.md) | `b9pa4ubn` | 19 DPs, curtain commands and status reports. Supply a motor driver for physical movement. |
+
+On a host, run `(cd build-examples && ./ble_only_activate)` to verify binding and reconnect offline. See the [BLE Single-Point Provisioning tutorial](docs-site/i18n/en/docusaurus-plugin-content-docs/current/tutorials/ble-only-activate.md).
+
 ## Contributing
 
 This repository accepts both GitHub PRs and GitLab MRs. Final review and merging happen in GitLab;
@@ -86,7 +98,7 @@ modules/
   rtc-tcp-client/     # tRTC TCP implementation (open source)
   rtc-client/         # tRTC UDP implementation (pre-compiled libs)
   iot-client/         # Device activation, MQTT, token, Data Point (DP) management
-  tuya-ble/           # BLE provisioning
+  tuya-ble/           # BLE Provisioning and Bound control
 examples/
   posix/              # macOS/Linux examples
   esp-idf/            # ESP32 examples

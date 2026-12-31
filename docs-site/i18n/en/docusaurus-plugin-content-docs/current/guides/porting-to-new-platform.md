@@ -6,7 +6,7 @@ sidebar_position: 3
 
 # Port to a New Platform
 
-The RTC TCP Client uses a PAL (Platform Abstraction Layer) for cross-platform portability. To port the SDK to a new platform, implement the interfaces defined in `pal.h`.
+This guide covers the Platform Abstraction Layer (PAL) interfaces in `pal.h`. For advertising, GATT and timer events, see [Port a BLE stack](./ble-porting.md).
 
 ## PAL Interface Overview {#pal-接口总览}
 

@@ -112,13 +112,15 @@ DP 在[涂鸦 IoT 平台](https://iot.tuya.com)上随产品功能定义创建：
 
 schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`（rw/ro/wr）与 `property`（数据类型与约束），由激活响应或平台导出获得。
 
+没有可用 schema 时，云端激活和普通初始化仍可继续，DP 功能不可用。
+
 ### schema 进入设备的三条途径 {#schema-进入设备的三条途径}
 
 | 途径 | 时机 | 说明 |
 | --- | --- | --- |
 | 首次激活 | 激活响应 | 携带 schema 与 schema_id（见 `examples/posix/pair/api-activate/`） |
 | 重启回灌 | 启动时 | 通过 `iot_client_config_t` 的 `schema`/`schema_id`/`dp_state` 回灌，`iot_client_init()` 自动重建 DP registry 并恢复状态（不置 dirty、不上报） |
-| 运行期升级 | 周期轮询 | `iot_dp_schema_check_update()` 拉取最新 schema，保留仍存在 DP 的当前值、新增 DP 填默认值，并触发升级回调 |
+| 运行期升级 | 周期轮询 | `iot_dp_schema_check_update()` 保留兼容值和待上报标记，填充默认值，成功提交 schema 和 DP 状态后触发升级回调 |
 
 ### 设备侧 schema {#设备侧-schema}
 
@@ -145,15 +147,16 @@ schema 是平台产品功能定义的 JSON 表达，逐 DP 描述 `id`、`mode`�
 | Enum | `IOT_DP_TYPE_ENUM` | schema `range[]` 的下标 |
 | String | `IOT_DP_TYPE_STRING` | UTF-8 字符串，可选 maxlen |
 | Raw | `IOT_DP_TYPE_RAW` | 不透明字节，可选 maxlen |
-| Fault | —— | 当前版本未单独建模 |
+| Fault | `IOT_DP_TYPE_BITMAP` | `uint32_t` 无符号位图，可选 maxlen（1–32 位） |
 
-约束映射：`property.min`/`max` → vmin/vmax（强校验）；枚举 `range` → 合法值表；raw/string 的 `maxlen`。
+约束映射：`property.min`/`max` → vmin/vmax（强校验）；枚举 `range` → 合法值表；raw/string 的 `maxlen`（字节数）；bitmap 的 `maxlen`（位数，1–32）。
 
 ### 核心 API {#核心-api}
 
 | API | 用途 |
 | --- | --- |
 | `iot_dp_set()` | 本地写值并置 dirty，不上报 |
+| [`iot_dp_apply_local_batch()`](../reference/iot-client.md#iot_dp_apply_local_batch) | 原子提交已鉴权的本地 DP 写入批次，触发保存和 DP 回调，不自动上报 |
 | `iot_dp_get()` | 读当前缓存值 |
 | `iot_dp_report()` | 校验单个 DP 并将上报入队 |
 | `iot_dp_report_all()` | 将所有已知 DP 的上报入队。**连接或重连成功后由应用调用一次** |
@@ -211,7 +214,7 @@ while (g_running) {
 }
 ```
 
-<div className="doc-callout doc-callout--neutral"><b>行为要点</b><p><b>schema 的 mode 不强制</b>——mode 是云端/App 侧提示，设备 SDK 不校验：设备可以 set/上报任意 DP，云端也可下发任意 DP。</p><p><b>id/type 必须与平台产品定义一致</b>，否则云端拒绝上报。</p><p><b>RAW 以 base64 上报，且不进入持久化快照</b>（dump/restore 往返会丢失 RAW）。</p><p><b>连接/重连后必须 report_all</b>——恢复的值不会自动上报；上报失败自动保留 dirty 位待重试；payload 超限返回 <code>OPRT_DP_PAYLOAD_TOO_LARGE</code>，需用 <code>iot_dp_report()</code> 拆分；schema 为空/缺失时进入 loose 透传模式（不校验直接过）。</p></div>
+<div className="doc-callout doc-callout--neutral"><b>行为要点</b><p><b>schema 的 mode 不强制</b>——mode 是云端/App 侧提示，设备 SDK 不校验：设备可以 set/上报任意 DP，云端也可下发任意 DP。</p><p><b>id/type 必须与平台产品定义一致</b>，否则云端拒绝上报。</p><p><b>RAW 以 base64 上报，且不进入持久化快照</b>（dump/restore 往返会丢失 RAW）。</p><p><b>连接/重连后必须 report_all</b>——恢复的值不会自动上报；上报失败自动保留 dirty 位待重试；payload 超限返回 <code>OPRT_DP_PAYLOAD_TOO_LARGE</code>，需用 <code>iot_dp_report()</code> 拆分。</p></div>
 
 完整可运行示例见 `examples/posix/dp-management/`；激活时获取 schema 见 `examples/posix/pair/api-activate/`；AI 会话中使用 DP 见 `examples/posix/ai/rtc-tcp-client/agent_trigger_demo.c`。跨重启保存与恢复 DP 状态的完整做法见 [DP 状态持久化](./dp-persistence.md)。
 

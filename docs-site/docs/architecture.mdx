@@ -34,9 +34,11 @@ Agentic-kit 是 AI 智能设备的端侧 SDK，负责设备与涂鸦云平台之
   <thead><tr><th>模块</th><th>头文件</th><th>协议</th><th>职责</th></tr></thead>
   <tbody>
     <tr><td><strong>iot-client</strong></td><td><code>iot_client.h</code></td><td>HTTP / MQTT</td><td>设备激活、MQTT 长连接、会话令牌获取、数据点上报</td></tr>
-    <tr><td><strong>tuya-ble</strong></td><td><code>tuya_ble_prov.h</code></td><td>BLE</td><td>蓝牙配网</td></tr>
+    <tr><td><strong>tuya-ble</strong></td><td><code>tuya_ble_prov.h</code></td><td>BLE</td><td>WiFi 配网、单模绑定、本地 DP 控制与双向语音传输</td></tr>
   </tbody>
 </table>
+
+接入蓝牙设备时，先[对照 BLE 接入路径](./reference/tuya-ble.md#overview)。使用其他协议栈时，参见 [GATT 事件映射](./guides/ble-porting.md#gatt)。
 
 ### RTC 通信模块 {#rtc-通信模块}
 
@@ -76,7 +78,7 @@ Agentic-kit 是 AI 智能设备的端侧 SDK，负责设备与涂鸦云平台之
 │   ├── iot-client/         # IoT 客户端（激活、MQTT、token）
 │   │   ├── include/iot_client.h
 │   │   └── src/
-│   └── tuya-ble/           # BLE 配网模块
+│   └── tuya-ble/           # BLE 配网、绑定与本地控制
 ├── examples/
 │   ├── posix/              # macOS/Linux 示例
 │   │   ├── ai/
@@ -85,13 +87,16 @@ Agentic-kit 是 AI 智能设备的端侧 SDK，负责设备与涂鸦云平台之
 │   │   ├── pair/
 │   │   │   ├── scan-by-device/    # 设备扫码配网
 │   │   │   ├── scan-by-app/       # App 扫码配网
+│   │   │   ├── ble-only-activate/ # BLE 单点配网回环
 │   │   │   └── api-activate/      # OpenAPI 激活
 │   │   └── res/                   # 测试资源文件
 │   └── esp-idf/            # ESP-IDF 示例
 │       ├── ai/
 │       │   └── rtc-tcp-client/    # ESP32 语音聊天
+│       ├── ble-only/              # AI 耳机和窗帘
 │       └── pair/
-│           ├── pair-by-ble/       # BLE 蓝牙配网
+│           ├── pair-by-ble/       # BLE 辅助 WiFi 配网
+│           ├── pair-by-ble-only/  # BLE 单点配网、DP 控制与透传回显
 │           └── scan-by-app/       # App 扫码配网
 ├── pal/                    # Platform Abstraction Layer
 ├── common/                 # 公共工具代码

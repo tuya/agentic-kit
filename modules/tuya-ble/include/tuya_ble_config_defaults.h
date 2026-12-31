@@ -19,9 +19,8 @@
 /* Optional per-module log ceiling. Defaults to the SDK-wide ceiling and can
  * only LOWER tuya-ble below it: the effective ceiling is the smaller of the
  * two, so a value above AGENTIC_KIT_LOG_LEVEL is clamped to it right below.
- * Gates the SDK-internal TUYA_BLE_HAL_LOG* binding in src/tuya_ble_internal.h.
- * The ceiling applies at the level a line actually emits at, so LOGI (which
- * dispatches at debug) needs 4, not 3. */
+ * Gates the SDK-internal TUYA_BLE_HAL_LOG* binding in src/tuya_ble_internal.h
+ * (1=error, 2=warn, 3=info, 4=debug/hexdump). */
 #ifndef AGENTIC_KIT_TUYA_BLE_LOG_LEVEL
 #define AGENTIC_KIT_TUYA_BLE_LOG_LEVEL AGENTIC_KIT_LOG_LEVEL
 #endif

@@ -161,7 +161,7 @@ Initialization configuration for an activated device.
 | `reset_user_data` | `void *` | User pointer passed through to `reset_callback`; can be NULL |
 | `ota_confirm_callback` | `iot_ota_confirm_callback_t` | Callback for App-confirmed OTA upgrade notifications (protocol 15); can be NULL. Once registered, protocol 15 messages are consumed by the SDK and are no longer delivered to `message_callback` |
 | `ota_confirm_user_data` | `void *` | User pointer passed through to `ota_confirm_callback`; can be NULL |
-| `schema` | `const char *` | Data Point (DP) Schema JSON used to restore the Schema after restart; owned by the caller (`NULL` = do not restore / loose mode) |
+| `schema` | `const char *` | Optional caller-owned DP schema array |
 | `schema_id` | `const char *` | Persisted Schema ID (the stable key for Schema upgrade queries; can be NULL) |
 | `dp_state` | `const char *` | Persisted current DP state, `{"dps":{...}}`, used for restoration (does not mark DPs dirty or Report them; can be NULL) |
 | `sw_ver` | `const char *` | Application firmware version (such as `"1.2.3"`), automatically reported during `iot_client_init` for cloud OTA comparison; NULL uses the SDK default `IOT_SDK_SW_VER`. See [OTA Upgrade](../guides/ota-upgrade.md) |
@@ -228,9 +228,55 @@ Initializes the IoT SDK's platform abstraction layer (PAL) and **must be called 
 iot_client_t *iot_client_init(const iot_client_config_t *config);
 ```
 
+Cloud Activation and restart validate the entire schema. Missing or invalid schemas log a warning and skip DP restoration. The client sets `schema` to `NULL` and DP reads, writes, reports and snapshot operations return `OPRT_DP_INVALID_ID`. MQTT, OTA and AI remain available.
+
 Initializes the IoT Client with existing device credentials (devid, secret_key, local_key) and resolves the MQTT/HTTPS endpoints. By default, it establishes the MQTT connection automatically; when `mqtt_disable_auto_connect = true`, you must call [`iot_client_connect()`](#iot_client_connect) manually. **Note:** If automatic connection fails, `iot_client_init()` releases the client and returns `NULL`. Devices whose network might not be ready at startup should therefore explicitly disable automatic connection and manage reconnection themselves.
 
 **Return value:** An `iot_client_t *` on success; `NULL` on failure.
+
+---
+
+### `iot_client_init_local` {#iot_client_init_local}
+
+```c
+iot_client_t *iot_client_init_local(const iot_client_config_t *config);
+```
+
+Installs Activation credentials (`devid`, `secret_key`, `local_key`) for a local-only device without performing any IoT DNS, ATOP, or MQTT operations. All three credentials must be nonempty. Release the returned client with [`iot_client_deinit()`](#iot_client_deinit).
+
+With a `NULL` or empty `schema`, the client retains credentials and skips `dp_state` restoration. DP reads, writes, reports and snapshot operations return `OPRT_DP_INVALID_ID`. With a nonempty schema, the SDK validates the entire schema and any supplied snapshot, restores saved values and fills in defaults for the remaining DPs.
+
+Returns a local `iot_client_t *` on success or `NULL` for invalid credentials, an invalid nonempty schema, a mismatched snapshot or allocation failure.
+
+---
+
+### `iot_dp_apply_local_batch` {#iot_dp_apply_local_batch}
+
+```c
+#include "iot_dp.h"
+
+int iot_dp_apply_local_batch(iot_client_t *client,
+                             const iot_dp_write_t *writes, size_t count);
+```
+
+Atomically applies an authenticated batch of typed DP writes from a local control transport (such as BLE). Supply 1 to 255 `iot_dp_write_t` entries with unique DP IDs in 1–255. Use `iot_dp_set()` for a device-initiated update to a single DP.
+
+The full batch is validated against the schema and its storage and notification snapshots are staged before commit. On success, each supplied DP is marked dirty, the persistence save callback fires once, and the DP callback fires once per supplied DP in request order (RAW DPs are omitted from the persistence snapshot). On any validation or allocation failure, existing DP state and dirty flags remain untouched and no callback fires. Access-mode enforcement and cloud reporting remain the application's responsibility.
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for NULL arguments, an empty or oversized batch, or duplicate IDs; `OPRT_UNINITIALIZED` when the DP context is unavailable; `OPRT_DP_INVALID_ID` for an unknown/zero ID; `OPRT_DP_TYPE_MISMATCH` or `OPRT_DP_VALUE_OUT_OF_RANGE` for schema violations; `OPRT_MALLOC_FAILED` on allocation failure.
+
+---
+
+### `iot_dp_get_schema_info` {#iot_dp_get_schema_info}
+
+```c
+int iot_dp_get_schema_info(iot_client_t *client, uint8_t dp_id,
+                           iot_dp_type_t *type, bool *read_only);
+```
+
+Reads a registered DP's schema type and whether its access mode is `"ro"`, even before the DP has a cached value. A local control adapter can use it to check wire types and reject writes to read-only DPs before applying a batch; serialize this check with schema upgrades and the subsequent write on the application owner context. Declared in `modules/iot-client/include/iot_dp.h`.
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` for invalid arguments; `OPRT_DP_INVALID_ID` for an unregistered ID.
 
 ---
 
@@ -242,7 +288,9 @@ iot_client_t *iot_client_init_on_boarding(const iot_on_boarding_config_t *config
 
 Blocks while waiting for App QR-code Activation. Internally, it listens for the Activation event over MQTT and, after successful Activation, returns a client instance containing `devid`, `secret_key`, and `local_key`.
 
-**Return value:** An `iot_client_t *` on success; `NULL` on timeout or failure.
+If cloud Activation succeeds and the first device MQTT connection fails, the function returns the activated client. Save its credentials and schema, then retry with `iot_client_connect()` on the same client. To persist the Activation artefact before the first device MQTT attempt, set `mqtt_disable_auto_connect = true`, save the artefact, and connect explicitly.
+
+**Return value:** An activated `iot_client_t *`, or `NULL` on timeout, Activation failure, or client initialization failure.
 
 ---
 
@@ -260,7 +308,7 @@ Starts Activation directly with a known Activation Token, skipping the MQTT wait
 - `config` - Provisioning configuration
 - `token` - Activation Token (format: `{region}{token}{secret}`, for example `AYH73H8u7Ap4pX`)
 
-**Return value:** An `iot_client_t *` on success; `NULL` on failure.
+**Return value:** An activated `iot_client_t *` that retains the credentials and schema if the first device MQTT connection fails, with the same retry behavior as QR code Activation. Returns `NULL` on Activation or client initialization failure.
 
 ---
 
@@ -376,16 +424,19 @@ Deinitializes the IoT Client, disconnects MQTT, and releases all resources.
 int iot_client_connect(iot_client_t *client);
 ```
 
-Connects to the MQTT broker and subscribes to the device's inbound topic. Call it in either of these cases:
+Connects to the MQTT broker and subscribes to the device's inbound topic. Returns `OPRT_OK` immediately if already connected. Call it in these cases:
 
 1. `mqtt_disable_auto_connect = true` was set during initialization/Activation, so the application must establish the connection;
-2. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
+2. Retrying the first device MQTT connection after successful cloud Activation;
+3. Reconnecting after the connection is lost--pair it with [`iot_client_disconnect()`](#iot_client_disconnect) in the application's own reconnection loop.
 
 **It does not retry automatically or refresh the CA certificate automatically**: a TLS handshake failure returns `OPRT_TLS_HANDSHAKE_FAILED` immediately. Certificate recovery is the application's responsibility. After receiving this error, first use `iot_get_ca_certificate()` to retrieve the certificate again and reassign `client->cacert`, then reconnect. Otherwise, after a broker certificate rotation, the reconnection loop retries the same handshake that is guaranteed to fail forever. See `examples/posix/dp-management/` for an example.
 
-**Parameter:** `client` - IoT Client instance (with `mqtt_url` and `devid` already set)
+If `client` has a `devid` but no resolved `mqtt_url` yet (for example after a transient IoT DNS failure during Activation or on a client created by `iot_client_init_local()`), this call resolves endpoints through IoT DNS before connecting to MQTT.
 
-**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if client / URL / devid is missing; otherwise an error code.
+**Parameter:** `client` - IoT Client instance (with `devid` set)
+
+**Return values:** `OPRT_OK` on success; `OPRT_INVALID_PARAMETER` if client or devid is missing; otherwise a DNS or MQTT error code.
 
 ---
 

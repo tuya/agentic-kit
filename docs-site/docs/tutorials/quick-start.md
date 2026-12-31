@@ -68,7 +68,9 @@ cmake .. && make
 
 #### ESP-IDF 系统示例 {#esp-idf-系统示例}
 
-ESP-IDF 示例位于 `examples/esp-idf/` 目录下，使用 ESP-IDF 构建系统：
+需要通过手机传递 WiFi 凭据时，使用 [BLE 辅助 WiFi 配网](./pair-by-ble.md)。仅通过蓝牙连接的设备请从[BLE 单点配网工程选择表](./ble-only-activate.md#panel-validation)进入绑定、耳机或窗帘示例。
+
+以下命令编译并烧录 ESP-IDF 语音聊天示例。
 
 ```sh
 cd examples/esp-idf/ai/rtc-tcp-client

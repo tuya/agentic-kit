@@ -29,7 +29,10 @@ _Avoid_: attribute, property, point, tag.
 
 **Schema**:
 A product's complete, versioned set of DP definitions — each DP's id, type, access mode,
-and value constraints — carried as a JSON array.
+and value constraints — carried as a nonempty JSON array. Every DP must
+be valid for the registry to be installed. Cloud Activation and restart can
+continue without DP operations. Local Activation accepts an omitted schema
+but rejects a nonempty invalid schema.
 _Avoid_: model, profile, template.
 
 **Schema ID**:
@@ -38,7 +41,7 @@ the key used to fetch the newest schema.
 _Avoid_: product key (a different credential).
 
 **DP type**:
-The data kind of a DP: one of `bool`, `value` (integer), `string`, `enum`, `raw`.
+The data kind of a DP: one of `bool`, `value` (integer), `string`, `enum`, `raw`, `bitmap`.
 
 **Access mode**:
 A DP's read/write direction from the cloud/app's point of view: `ro` (report-only —
@@ -74,9 +77,24 @@ validates and exposes the notice; the application owns playback interruption,
 Event correlation, and any TAI action.
 _Avoid_: DP set, TAI Event, injected callback.
 
+**Local DP control**:
+An application-authenticated BLE request applied as an array of
+`iot_dp_write_t` entries through `iot_dp_apply_local_batch()`.
+It shares the schema, DP state and application
+DP callback with cloud downlink, but marks its writes dirty for a later cloud
+report. The complete batch and notification snapshots are prepared before
+commit; failures leave state unchanged. Persistence fires before DP callbacks,
+outside the lock. The application owns authentication and channel reporting.
+Each DP ID must be unique within the batch.
+Transport adapters can read a registered DP's type and read-only metadata with
+`iot_dp_get_schema_info()` before normalizing their input.
+_Avoid_: cloud downlink (its writes remain clean), Report (an outbound action).
+
 **Activation** (on-boarding):
 First-time provisioning that authenticates the device and returns its credentials
-(devid / secret_key / local_key) together with its schema and schema id.
+(devid / secret_key / local_key) and, when available, its schema and schema ID.
+Token and QR code Activation retain these credentials even if the first device
+MQTT connection fails. The application can persist them and retry the connection.
 _Avoid_: pairing, registration, binding (those are app/cloud-side terms).
 
 **OpenSDK Activation**:
@@ -84,6 +102,12 @@ Cloud Activation using the factory uuid and authkey without a provisioning token
 The application supplies the region. ATOP carries the fixed `open_sdk` token and
 the `opensdk` option. The returned client retains its credentials if the first
 device MQTT connection fails. The application can persist them and retry.
+**Local Activation**:
+Installation of an existing Activation artefact through `iot_client_init_local()`.
+It restores DP state against the supplied schema and fills in schema defaults.
+With a NULL or empty schema it retains credentials and skips DP restoration.
+The device does not need network access for installation or local DP control.
+See [ADR 0004](docs/adr/0004-activation-installation-is-shared.md).
 
 **Activation artefact**:
 The device ID, secret key, and local key with the corresponding schema and schema ID
@@ -107,6 +131,9 @@ _Avoid_: device state, sync state.
 **Schema upgrade**:
 Replacing the device's schema with a newer version for the same Schema ID, fetched by
 the application polling the cloud (there is no MQTT schema-change notification).
+The IoT Client commits the new schema and DP state together, preserving compatible
+values and pending reports. A rejected candidate leaves the active schema and DP state intact.
+See [ADR 0005](docs/adr/0005-schema-upgrade-is-atomic.md).
 _Avoid_: migration, update (too generic).
 
 **ATOP interface**:

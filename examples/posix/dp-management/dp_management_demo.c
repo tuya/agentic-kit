@@ -11,7 +11,7 @@
  *   1. Read the schema (schema.json) and DP state (dp_state.json) from separate files.
  *   2. iot_client_init() with mqtt_disable_auto_connect=true -> DP registry built from schema.
  *      Then validate the DP state against the schema and restore it only if it
- *      fully conforms (iot_dp_validate_json), discarding a stale/mismatched file.
+ *      fully conforms (iot_dp_restore_json), discarding a stale/mismatched file.
  *   3. Fetch the MQTT CA via IoT DNS, then iot_client_connect().
  *   4. iot_dp_report_all() right after connect (the cloud only learns state from
  *      reports; "report on connect" is mandatory app behaviour — see the ADR).
@@ -129,6 +129,9 @@ static void format_dp_value(const iot_dp_value_t *v, char *out, size_t out_len)
             snprintf(out + off, out_len - (size_t)off, "..");
         break;
     }
+    case IOT_DP_TYPE_BITMAP:
+        snprintf(out, out_len, "bitmap=0x%lX", (unsigned long)v->value.bitmap);
+        break;
     default:                 snprintf(out, out_len, "?"); break;
     }
 }
@@ -156,13 +159,19 @@ static void on_dp_save(const char *dp_state_json, void *user_data)
     write_text_file(DP_STATE_PATH, dp_state_json);
 }
 
-/* A newer schema was fetched for our schema_id -> persist it so the next boot
- * restores the upgraded definitions. */
+/* Persist the committed schema with the DP snapshot it describes. */
 static void on_schema_update(const char *schema_id, const char *new_schema, void *user_data)
 {
-    (void)user_data;
+    iot_client_t *client = user_data;
+    char *snapshot = NULL;
+    if (iot_dp_dump_json(client, &snapshot) != OPRT_OK) {
+        fprintf(stderr, "[%s] could not export DP state after schema upgrade\n", TAG);
+        return;
+    }
     printf("[%s] schema upgrade for id=%s -> %s\n", TAG, schema_id ? schema_id : "", SCHEMA_PATH);
     write_text_file(SCHEMA_PATH, new_schema);
+    on_dp_save(snapshot, NULL);
+    client->pal->free(snapshot);
 }
 
 /* Cloud device-remove notice (protocol 11). Fired on the MQTT process thread;
@@ -334,12 +343,11 @@ int demo_dp_management_run(const char *devid,
      * from an older schema, hand-edited junk, etc. is dropped rather than
      * partially applied). The next save will overwrite it with valid state. */
     if (saved_state) {
-        int vrc = iot_dp_validate_json(client, saved_state);
+        int vrc = iot_dp_restore_json(client, saved_state);
         if (vrc == OPRT_OK) {
-            iot_dp_restore_json(client, saved_state);
             printf("[%s] DP state matches schema — restored\n", TAG);
         } else {
-            printf("[%s] DP state does not match schema (rc=%d) — discarded\n", TAG, vrc);
+            printf("[%s] DP state restore failed (rc=%d)\n", TAG, vrc);
         }
         free(saved_state);
     }
@@ -347,7 +355,7 @@ int demo_dp_management_run(const char *devid,
     /* 3. Register the three DP callbacks. */
     iot_dp_set_callback(client, on_dp_downlink, NULL);
     iot_dp_set_save_callback(client, on_dp_save, NULL);
-    iot_dp_set_schema_update_callback(client, on_schema_update, NULL);
+    iot_dp_set_schema_update_callback(client, on_schema_update, client);
 
     /* 4. CA + connect + report-on-connect. */
     ensure_mqtt_ca(client);

@@ -87,13 +87,14 @@ iot_client_t *client = iot_client_init(&cfg);
 
 运行期也可随时显式调 `iot_dp_restore_json(client, json)` 达到同样效果。
 
+恢复和校验都要求 DPID 使用不带前导零的十进制数字（1–255），且不能重复。任何一项无效，整份快照都不会写入缓存。Schema 有效时，如果传入的非空 `dp_state` 恢复失败，`iot_client_init()` 和 `iot_client_init_local()` 都会返回 `NULL`。请保留原快照用于排查。
+
 ## 上报由应用负责 {#上报由应用负责}
 
 恢复的值只填本地缓存,**SDK 不会自动上报**。请在每次(重)连成功后由应用调一次 `iot_dp_report_all()` 刷新云端缓存,否则 App 端看到的是旧状态。详见 [iot-client 参考](../reference/iot-client.md)。
 
 ## schema 升级时的持久化 {#schema-升级时的持久化}
 
-应用周期调用 `iot_dp_schema_check_update()` 轮询最新 schema。若有更新,SDK 会**保留仍存在的 DP 的当前值、给新增 DP 填默认值**,然后触发 `iot_schema_update_callback_t`。在该回调里:
+应用周期调用 `iot_dp_schema_check_update()` 轮询最新 schema。SDK 会保留兼容的 DP 值和待上报标记，为新增或不再兼容的 DP 填充默认值，再一次提交新 schema 和 DP 状态。准备失败时函数返回错误，当前的 schema、DP 值和待上报标记保持原状。
 
-1. 把新的 `schema` 覆盖持久化(`schema_id` 不变,无需重写);
-2. 建议随后调一次 `iot_dp_report_all()` 做一次全量同步。
+成功提交后，`iot_schema_update_callback_t` 可以通过 `iot_dp_dump_json()` 取得新 schema 对应的快照。将 schema 和快照一起保存，`schema_id` 沿用原值。应用可随后调用 `iot_dp_report_all()` 进行全量上报。
