@@ -8,30 +8,19 @@ Tuya provides **2 free developer authorization codes** for each product for devi
 
 Sign in to the [Tuya IoT Platform](https://iot.tuya.com), go to **Product Development**, and click **Create Product**.
 
-Select a category and enter the basic information:
-
 ![Open Product Development and choose Create Product](./images/create-product.png)
 
-*The figures in this sequence are schematic guides, not screenshots. They summarize the source platform actions; current English UI labels and account eligibility have not been verified.*
+Under **Standard Category**, select **Others**, then select **Custom AI Devices** and complete the basic information:
 
-### 2. Select a module {#2-选择模组}
+![Select Custom AI Devices under Others in Standard Category](./images/create-ak-product.png)
 
-On the hardware type page, **select any module**.
+### 2. Claim authorization codes {#2-领取授权码}
 
-:::tip
-You must select a module before the "Claim Authorization Codes" entry link appears on the page.
-:::
+On the **Hardware Development** page, select **Agentic Kit** as the development option, then click the **Get 2 Free Licenses** link that appears below.
 
-![Select a cloud access module in Hardware Development to reveal the claim entry](./images/pick-module.png)
+![Select Agentic Kit in Hardware Development and click the Get 2 Free Licenses link](./images/pick-module-and-click.png)
 
-### 3. Claim authorization codes {#3-领取授权码}
-
-After selecting a module, the **Claim 2 Activation Codes for Free** link appears at the top of the page. Click the link.
-
-![Claim authorization codes](./images/click-claim.png)
-
-
-On the selection page, choose "Authorization Code List" as the delivery format.
+On this page, choose "Authorization Code List" as the delivery format.
 
 ![Choose Authorization Code List as the delivery format, then confirm the claim](./images/authkey-type-select.png)
 
